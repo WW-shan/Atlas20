@@ -127,3 +127,9 @@ def test_signal_replay_can_pin_the_archived_ready_payload_without_current_hash_c
         "sha256:" + "a" * 64
     )
     assert "--require-top50-current-inputs" not in command
+
+
+def test_build_command_requests_append_only_target_events() -> None:
+    command = build_command(end_date="2026-11-13", track="ls104-g175-m090")
+
+    assert "--preserve-existing-target-events" in command

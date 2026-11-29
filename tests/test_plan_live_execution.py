@@ -806,3 +806,97 @@ def test_zero_ninety_margin_cap_keeps_a_full_ls104_book_almost_unscaled() -> Non
     assert capped.expected_gross_notional == pytest.approx(873.7864, abs=1e-4)
     assert legacy.expected_gross_notional == pytest.approx(825.2427, abs=1e-4)
     assert capped.expected_gross_notional > legacy.expected_gross_notional
+
+
+def test_live_plan_rejects_restated_target_before_loading_market_files(
+    tmp_path, monkeypatch
+) -> None:
+    from atlas20.derivatives.live_chain import (
+        LS104_G175_M090_FROZEN_CONFIG,
+        LS104_G175_M090_MANIFEST_TOP_LEVEL,
+        LS104_G175_M090_SPEC,
+        file_sha256,
+    )
+
+    targets = tmp_path / "oos_targets.csv"
+    targets.write_text(
+        "signal_date,execution_hint,asset,target_weight,change_weight,action\n"
+        "2026-11-27T00:00:00Z,2026-11-28T01:05:00Z,avalanche-2,-0.125,-0.125,OPEN\n",
+        encoding="utf-8",
+    )
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "tracked_spec": LS104_G175_M090_SPEC,
+                "frozen_config": LS104_G175_M090_FROZEN_CONFIG,
+                **LS104_G175_M090_MANIFEST_TOP_LEVEL,
+                "signal_end_date": "2026-11-27",
+                "index_end_date": "2026-11-27",
+                "targets_file": targets.name,
+                "targets_sha256": file_sha256(targets),
+            }
+        ),
+        encoding="utf-8",
+    )
+    state = tmp_path / "state.json"
+    state.write_text(
+        json.dumps(
+            {
+                "last_key": f"{LS104_G175_M090_SPEC}|2026-11-27|old-hash|2026-11-28",
+                "last_status": "ok",
+                "runs": [
+                    {
+                        "key": f"{LS104_G175_M090_SPEC}|2026-11-27|old-hash|2026-11-28",
+                        "status": "ok",
+                    }
+                ],
+                "active_event": {
+                    "track_spec": LS104_G175_M090_SPEC,
+                    "signal_date": "2026-11-27",
+                    "targets_sha256": "old-hash",
+                    "position_status": "ok",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        plan_live_execution,
+        "load_symbol_map",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("market files must not load for a restated target")
+        ),
+    )
+    monkeypatch.setattr(
+        plan_live_execution.requests,
+        "Session",
+        lambda: (_ for _ in ()).throw(
+            AssertionError("network must not start for a restated target")
+        ),
+    )
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "plan_live_execution.py",
+            "--live",
+            "--spec",
+            LS104_G175_M090_SPEC,
+            "--targets-file",
+            str(targets),
+            "--manifest-file",
+            str(manifest),
+            "--execution-state-file",
+            str(state),
+            "--leverage",
+            "4.0",
+            "--max-gross-multiple",
+            "1.75",
+            "--max-margin-utilization",
+            "0.90",
+        ],
+    )
+
+    with pytest.raises(SystemExit, match="stale target event"):
+        plan_live_execution.main()

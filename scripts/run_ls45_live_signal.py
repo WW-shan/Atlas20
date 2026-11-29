@@ -105,6 +105,7 @@ def build_command(
         "--execution-price-snap",
         "floor",
         "--contract-specs-from-symbol-map",
+        "--preserve-existing-target-events",
         "--min-rebalance-usdt",
         "5",
         "--normalize-isolated-margin",

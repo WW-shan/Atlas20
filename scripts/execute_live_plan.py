@@ -532,6 +532,7 @@ def _event_plan_mode(
     active_event: dict[str, Any] | None,
     bootstrap_track: bool = False,
     target_signal_date: object | None = None,
+    target_identity: object | None = None,
     manifest_signal_end_date: object | None = None,
 ) -> str:
     """Choose how a run may use the target book.
@@ -539,62 +540,82 @@ def _event_plan_mode(
     ``fresh`` is the first application of the newest event and is sized from
     the event's weights and current equity.  ``complete`` resumes an event that
     was persisted as partial and must use its frozen quantities.  ``execute``
-    applies an older, not-yet-applied target event after a missed or delayed
-    cycle; its quantities are recomputed from the frozen event weights at the
-    current execution mark, because no completed live application exists to
-    anchor a quantity.  ``maintain`` keeps same-side drift and permits only
-    risk-reducing/account-maintenance work.
+    applies a newer event when the active event is older.  ``maintain`` keeps
+    same-side drift and permits only risk-reducing/account-maintenance work.
 
-    ``pending`` means the target ledger is ahead of the manifest's evaluated
-    data day.  That is a mixed snapshot and must be rebuilt, not traded.  A
-    target event that is merely older than the latest completed data day is
-    *not* pending: normal event-driven carry days, and next-day recovery after a
-    missed event, both legitimately have this shape.
+    A target that is older than the latest evaluated data day is never caught
+    up.  It is valid only when the persisted active event owns that exact date
+    and content hash; otherwise the run must fail closed as ``stale``.  A target
+    ahead of the manifest is a mixed snapshot and is ``pending``.  Stale and
+    pending decisions are deliberately made before any venue or market access.
     """
+
+    def event_date(value: object | None) -> object | None:
+        if value in (None, ""):
+            return None
+        try:
+            return pd.Timestamp(value).date()
+        except (TypeError, ValueError):
+            return None
+
+    target_date = event_date(target_signal_date)
+    manifest_date = event_date(manifest_signal_end_date)
+    active_date = (
+        event_date(active_event.get("signal_date"))
+        if isinstance(active_event, dict)
+        else None
+    )
+    active_identity = (
+        str(active_event.get("targets_sha256") or "")
+        if isinstance(active_event, dict)
+        else ""
+    )
+    target_identity_text = (
+        str(target_identity or "")
+        if target_identity is not None
+        else ""
+    )
+    identity_matches = (
+        not target_identity_text or not active_identity or active_identity == target_identity_text
+    )
+    active_owns_target = (
+        isinstance(active_event, dict)
+        and (target_date is None or active_date == target_date)
+        and identity_matches
+    )
 
     if not isinstance(active_event, dict):
         if bootstrap_track:
             return "fresh"
-        if fresh_target_event:
-            return "fresh"
-        target_date = (
-            pd.Timestamp(target_signal_date).date()
-            if target_signal_date not in (None, "")
-            else None
-        )
-        manifest_date = (
-            pd.Timestamp(manifest_signal_end_date).date()
-            if manifest_signal_end_date not in (None, "")
-            else None
-        )
-        if (
-            target_date is not None
-            and manifest_date is not None
-            and target_date > manifest_date
-        ):
-            return "pending"
-        if target_date is not None and manifest_date is not None and target_date < manifest_date:
-            return "execute"
-        return "maintain"
-    if str(active_event.get("position_status") or "") != "ok":
-        return "complete"
-    target_date = (
-        pd.Timestamp(target_signal_date).date()
-        if target_signal_date not in (None, "")
-        else None
-    )
-    active_date = pd.Timestamp(str(active_event.get("signal_date") or "")).date()
-    manifest_date = (
-        pd.Timestamp(manifest_signal_end_date).date()
-        if manifest_signal_end_date not in (None, "")
-        else None
-    )
+        if target_date is not None and manifest_date is not None:
+            if target_date > manifest_date:
+                return "pending"
+            if target_date < manifest_date:
+                return "stale"
+        return "fresh" if fresh_target_event else "maintain"
+
     if target_date is not None and manifest_date is not None and target_date > manifest_date:
         return "pending"
-    if target_date is not None and active_date < target_date:
-        return "execute"
-    return "maintain"
 
+    if target_date is not None and manifest_date is not None and target_date < manifest_date:
+        # A frozen event ledger only appends a row when the target book changes.
+        # If the active event still owns the unchanged latest row, a newer
+        # evaluated data day is normal carry, not a missed event.
+        if active_owns_target:
+            return "complete" if str(active_event.get("position_status") or "") != "ok" else "maintain"
+        return "stale"
+
+    if target_date is not None and active_date is not None:
+        if active_date < target_date:
+            return "execute"
+        if active_date > target_date:
+            return "stale"
+        if not identity_matches:
+            return "stale"
+
+    if not active_owns_target:
+        return "stale"
+    return "complete" if str(active_event.get("position_status") or "") != "ok" else "maintain"
 
 def _bootstrap_track_issues(
     *,
@@ -2750,6 +2771,41 @@ def _main(args: argparse.Namespace) -> int:
         args.targets_file,
         content=targets_content,
     )
+    target_identity = (
+        str(manifest.get("targets_sha256") or "")
+        if manifest is not None
+        else ""
+    )
+    active_event = state.get("active_event")
+    fresh_target_event = (
+        _target_event_is_fresh(signal_date, manifest)
+        if manifest is not None
+        else False
+    )
+    early_plan_mode = _event_plan_mode(
+        fresh_target_event=fresh_target_event,
+        active_event=active_event if isinstance(active_event, dict) else None,
+        bootstrap_track=bool(args.bootstrap_track),
+        target_signal_date=signal_date,
+        target_identity=target_identity,
+        manifest_signal_end_date=manifest.get("signal_end_date") if manifest else None,
+    )
+    if early_plan_mode == "pending":
+        raise SystemExit(
+            "pending target ledger/manifest snapshot is inconsistent: "
+            f"target={pd.Timestamp(signal_date).date()}, "
+            f"active={active_event.get('signal_date') if isinstance(active_event, dict) else '<none>'}, "
+            f"manifest={manifest.get('signal_end_date') if manifest else '<none>'}; "
+            "rebuild the frozen signal or review the mixed snapshot before trading"
+        )
+    if early_plan_mode == "stale":
+        raise SystemExit(
+            "stale target event: the target event is not owned by the active "
+            f"event (target={pd.Timestamp(signal_date).date()}, "
+            f"active={active_event.get('signal_date') if isinstance(active_event, dict) else '<none>'}, "
+            f"active_sha={active_event.get('targets_sha256') if isinstance(active_event, dict) else '<none>'!r}, "
+            f"target_sha={target_identity!r}); archive and rebuild the frozen signal before trading"
+        )
     if manifest is not None and (args.live or args.require_data_audit):
         required_assets = {
             str(record["asset"]) for record in book.to_dict("records")
@@ -2788,11 +2844,6 @@ def _main(args: argparse.Namespace) -> int:
             )
         if manifest.get("data_audit_passed") is not True:
             raise SystemExit("manifest records a failed data audit; refusing to execute")
-    fresh_target_event = (
-        _target_event_is_fresh(signal_date, manifest)
-        if manifest is not None
-        else False
-    )
     try:
         execution_hint = _effective_execution_hint(
             signal_end_date=manifest.get("signal_end_date") if manifest else None,
@@ -2945,11 +2996,6 @@ def _main(args: argparse.Namespace) -> int:
     # signal date would skip every unchanged day; keying only on the run day
     # lets a stale no-op block a later catch-up after the book is rebuilt.
     run_day = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-    target_identity = (
-        str(manifest.get("targets_sha256") or "")
-        if manifest is not None
-        else ""
-    )
     key = _execution_key(
         args.spec,
         str(signal_date.date()),
@@ -3053,16 +3099,17 @@ def _main(args: argparse.Namespace) -> int:
         hold_mode = client.hold_mode()
 
     existing_active_event = state.get("active_event")
-    existing_active_event_ok = (
-        isinstance(existing_active_event, dict)
-        and str(existing_active_event.get("signal_date") or "")
-        == str(pd.Timestamp(signal_date).date())
-        and str(existing_active_event.get("targets_sha256") or "")
-        == str(target_identity)
-    )
-    plan_active_event = existing_active_event if existing_active_event_ok else None
+    plan_active_event = existing_active_event if isinstance(existing_active_event, dict) else None
     if isinstance(plan_active_event, dict):
         plan_active_event = _record_stopped_fills(plan_active_event, stop_fills)
+    active_event_owns_target = (
+        isinstance(plan_active_event, dict)
+        and str(plan_active_event.get("signal_date") or "") == str(signal_date.date())
+        and (
+            not target_identity
+            or str(plan_active_event.get("targets_sha256") or "") == target_identity
+        )
+    )
     # Any stop found in today's reconciliation scan blocks a same-run reopen,
     # even when the process had not yet persisted the event's applied_at.  A
     # later target event can authorize the symbol again; this run cannot.
@@ -3084,6 +3131,7 @@ def _main(args: argparse.Namespace) -> int:
         active_event=plan_active_event if isinstance(plan_active_event, dict) else None,
         bootstrap_track=bootstrap_track,
         target_signal_date=signal_date,
+        target_identity=target_identity,
         manifest_signal_end_date=manifest.get("signal_end_date") if manifest else None,
     )
     if plan_mode == "pending":
@@ -3093,6 +3141,13 @@ def _main(args: argparse.Namespace) -> int:
             f"active={((plan_active_event or {}).get('signal_date') if isinstance(plan_active_event, dict) else None) or '<none>'}, "
             f"manifest={manifest.get('signal_end_date') if manifest else '<none>'}; "
             "rebuild the frozen signal or review the mixed snapshot before trading"
+        )
+    if plan_mode == "stale":
+        raise SystemExit(
+            "stale target event: the frozen target was restated after its signal "
+            f"date was already applied (target={pd.Timestamp(signal_date).date()}, "
+            f"active={plan_active_event.get('targets_sha256')!r}, "
+            f"targets={target_identity!r}); archive and rebuild the signal before trading"
         )
 
     plan_quantities: dict[str, float] | None = None
@@ -3237,7 +3292,7 @@ def _main(args: argparse.Namespace) -> int:
                 "新的 open/increase 已被阻断，请复核并处理现有仓位"
             )
 
-    if isinstance(plan_active_event, dict) and existing_active_event_ok:
+    if active_event_owns_target and plan_mode in {"maintain", "complete"}:
         active_event = dict(plan_active_event)
     elif plan_mode in {"fresh", "execute"} or bootstrap_track:
         active_event = _active_event_record(

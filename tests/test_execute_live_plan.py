@@ -654,6 +654,120 @@ def test_live_execution_parses_targets_from_the_manifest_bound_snapshot(
         execute_live_plan._main(args)
 
 
+@pytest.mark.parametrize("force", [False, True])
+def test_executor_refuses_restated_target_for_an_already_applied_signal_date(
+    tmp_path: Path, monkeypatch, force: bool
+) -> None:
+    from atlas20.derivatives.live_chain import (
+        LS104_G175_M090_FROZEN_CONFIG,
+        LS104_G175_M090_MANIFEST_TOP_LEVEL,
+        LS104_G175_M090_SPEC,
+        file_sha256,
+    )
+
+    targets = tmp_path / "oos_targets.csv"
+    targets.write_text(
+        "signal_date,execution_hint,asset,target_weight,change_weight,action\n"
+        "2026-11-27T00:00:00Z,2026-11-28T01:05:00Z,avalanche-2,-0.125,-0.125,OPEN\n",
+        encoding="utf-8",
+    )
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps(
+            _valid_manifest_payload(
+                tracked_spec=LS104_G175_M090_SPEC,
+                frozen_config=LS104_G175_M090_FROZEN_CONFIG,
+                **LS104_G175_M090_MANIFEST_TOP_LEVEL,
+                targets_file=targets.name,
+                targets_sha256=file_sha256(targets),
+                data_fingerprint="sha256:test",
+                data_audit_passed=True,
+                last_mark="2026-11-29T00:00:00+00:00",
+            )
+        ),
+        encoding="utf-8",
+    )
+    state = {
+        "active_event": {
+            "track_spec": LS104_G175_M090_SPEC,
+            "signal_date": "2026-11-27",
+            "targets_sha256": "ea13cf9259083d8e3d3fb31ea0a91dce2472b348af318f38d555d6f4447da33e",
+            "position_status": "ok",
+        }
+    }
+    monkeypatch.setattr(execute_live_plan, "_read_state", lambda _path: state)
+    monkeypatch.setattr(
+        execute_live_plan,
+        "_require_existing_state_payload",
+        lambda *_args: None,
+    )
+    monkeypatch.setattr(execute_live_plan, "_require_state_track", lambda *_args: None)
+    monkeypatch.setattr(
+        execute_live_plan,
+        "fetch_public_instruments",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("network setup must not start for a restated applied event")
+        ),
+    )
+    monkeypatch.setattr(
+        execute_live_plan,
+        "_executable_universe_commitment_issue",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        execute_live_plan,
+        "audit_derivatives_data",
+        lambda *_args, **_kwargs: type(
+            "_Audit",
+            (),
+            {
+                "passed": True,
+                "hard_failures": [],
+                "provenance": {"fingerprint": "sha256:test"},
+            },
+        )(),
+    )
+    monkeypatch.setattr(
+        execute_live_plan,
+        "build_execution_plan",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("planner must not run for a restated applied event")
+        ),
+    )
+    monkeypatch.setattr(
+        execute_live_plan,
+        "execute_plan",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("executor must not run for a restated applied event")
+        ),
+    )
+    argv = [
+        "--live",
+        "--require-isolated",
+        "--spec",
+        LS104_G175_M090_SPEC,
+        "--targets-file",
+        str(targets),
+        "--manifest-file",
+        str(manifest),
+        "--state-file",
+        str(tmp_path / "state.json"),
+        "--leverage",
+        "4.0",
+        "--max-gross-multiple",
+        "1.75",
+        "--max-margin-utilization",
+        "0.90",
+        "--allow-late-execution",
+        "--allow-stale-signal",
+    ]
+    if force:
+        argv.append("--force")
+
+    with pytest.raises(SystemExit, match="stale target event"):
+        execute_live_plan._main(execute_live_plan.parse_args(argv))
+
+
 def test_unmapped_live_position_fails_closed() -> None:
     with pytest.raises(RuntimeError, match="not in the frozen symbol map"):
         account_state_from_bitget(_PositionClient(), {"near": "NEARUSDT"})  # type: ignore[arg-type]
@@ -2049,6 +2163,14 @@ def test_live_execution_uses_the_daily_manifest_hint_for_an_unchanged_event_book
     event_signal_date = pd.Timestamp(now - pd.Timedelta(days=8))
     event_hint = event_signal_date + pd.Timedelta(days=1, hours=3)
     signal_end = (now - pd.Timedelta(hours=27)).date()
+    targets = tmp_path / "oos_targets.csv"
+    targets.write_text(
+        "signal_date,execution_hint,asset,target_weight,change_weight,action\n"
+        "2026-11-13T00:00:00Z,2026-11-14T01:05:00Z,near,0.0,0.0,CLOSE\n",
+        encoding="utf-8",
+    )
+    from atlas20.derivatives.live_chain import file_sha256
+
     manifest = tmp_path / "manifest.json"
     manifest.write_text(
         json.dumps(
@@ -2056,7 +2178,29 @@ def test_live_execution_uses_the_daily_manifest_hint_for_an_unchanged_event_book
                 last_mark=now.isoformat(),
                 index_end_date=signal_end.isoformat(),
                 signal_end_date=signal_end.isoformat(),
+                targets_file=targets.name,
+                targets_sha256=file_sha256(targets),
             )
+        ),
+        encoding="utf-8",
+    )
+    state_path = tmp_path / "state.json"
+    state_path.write_text(
+        json.dumps(
+            {
+                "last_key": (
+                    "PR2026-11-LS45-H5-LS23-PROFITLOCK-STRONGER21|"
+                    f"{event_signal_date.date()}|{file_sha256(targets)}|{signal_end.isoformat()}"
+                ),
+                "last_status": "ok",
+                "runs": [],
+                "active_event": {
+                    "track_spec": "PR2026-11-LS45-H5-LS23-PROFITLOCK-STRONGER21",
+                    "signal_date": str(event_signal_date.date()),
+                    "targets_sha256": file_sha256(targets),
+                    "position_status": "ok",
+                },
+            }
         ),
         encoding="utf-8",
     )
@@ -2076,7 +2220,9 @@ def test_live_execution_uses_the_daily_manifest_hint_for_an_unchanged_event_book
         return "stop after capturing the effective execution hint"
 
     monkeypatch.setattr(execute_live_plan, "_execution_window_error", stop_at_window_check)
-    args = execute_live_plan.parse_args(["--manifest-file", str(manifest)])
+    args = execute_live_plan.parse_args(
+        ["--manifest-file", str(manifest), "--targets-file", str(targets), "--state-file", str(state_path)]
+    )
 
     with pytest.raises(SystemExit, match="stop after capturing"):
         execute_live_plan._main(args)
@@ -3296,35 +3442,17 @@ def test_next_day_partial_event_wires_frozen_quantities_into_the_plan(
     assert seen["kwargs"]["target_quantities"] == {"near": -10.0}
 
 
-def test_delayed_latest_event_is_executed_and_replaces_the_old_active_event(
+def test_delayed_latest_event_is_rejected_before_network_setup(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """A missed latest event must execute, not remain on the old active book."""
+    """A missed event must alert and fail closed, never execute on a later cycle."""
 
-    from atlas20.derivatives.data_audit import DataAuditReport
-    from atlas20.derivatives.execution import AccountState, ContractSpec
     from atlas20.derivatives.live_chain import (
         LS45_G125_FROZEN_CONFIG,
         LS45_G125_MANIFEST_TOP_LEVEL,
         LS45_G125_SPEC,
         file_sha256,
     )
-
-    class _Client:
-        def account_info(self):
-            return {"userId": "account-a"}
-
-        def account_assets(self):
-            return {
-                "usdtEquity": "500",
-                "assets": [{"coin": "USDT", "available": "500", "balance": "500"}],
-            }
-
-        def current_positions(self):
-            return []
-
-        def hold_mode(self):
-            return "hedge_mode"
 
     targets = tmp_path / "oos_targets.csv"
     targets.write_text(
@@ -3352,16 +3480,9 @@ def test_delayed_latest_event_is_executed_and_replaces_the_old_active_event(
         encoding="utf-8",
     )
     state_path = tmp_path / "state.json"
-    old_key = f"{LS45_G125_SPEC}|2026-11-13|old-target|2026-11-15"
     state_path.write_text(
         json.dumps(
             {
-                "account_fingerprint": "account-a",
-                "last_key": old_key,
-                "last_status": "ok",
-                "last_run_mode": "execution",
-                "last_run_at": "2026-11-15T01:10:00+00:00",
-                "runs": [{"key": old_key}],
                 "active_event": {
                     "track_spec": LS45_G125_SPEC,
                     "signal_date": "2026-11-13",
@@ -3369,109 +3490,47 @@ def test_delayed_latest_event_is_executed_and_replaces_the_old_active_event(
                     "target_weights": {"near": -0.1},
                     "target_quantities": {"NEARUSDT": 10.0},
                     "position_status": "ok",
-                },
+                }
             }
         ),
         encoding="utf-8",
     )
-
-    seen: dict[str, object] = {}
-    persisted: dict[str, object] = {}
-
-    real_build_execution_plan = execute_live_plan.build_execution_plan
-
-    def capture_plan(_account, _targets, _specs, _prices, **kwargs):
-        seen.update(kwargs)
-        # Let the real planner build the delayed event at current equity.
-        return real_build_execution_plan(
-            _account,
-            _targets,
-            _specs,
-            _prices,
-            **kwargs,
-        )
-
-    def capture_persist(**kwargs):
-        persisted.update(kwargs)
-
-    monkeypatch.setenv("ATLAS20_BITGET_API_KEY", "test-key")
-    monkeypatch.setenv("ATLAS20_BITGET_SECRET_KEY", "test-secret")
-    monkeypatch.setenv("ATLAS20_BITGET_PASSPHRASE", "test-pass")
-    monkeypatch.setattr(execute_live_plan, "BitgetPrivateClient", lambda _: _Client())
-    monkeypatch.setattr(execute_live_plan, "account_fingerprint", lambda _: "account-a")
+    monkeypatch.setattr(execute_live_plan, "_read_state", lambda _path: json.loads(state_path.read_text()))
+    monkeypatch.setattr(execute_live_plan, "_require_existing_state_payload", lambda *_args: None)
+    monkeypatch.setattr(execute_live_plan, "_require_state_track", lambda *_args: None)
     monkeypatch.setattr(
         execute_live_plan,
-        "account_state_binding_issue",
+        "_executable_universe_commitment_issue",
         lambda *_args, **_kwargs: None,
     )
     monkeypatch.setattr(
         execute_live_plan,
-        "account_state_from_bitget",
-        lambda *_: AccountState(equity=500.0, available_margin=500.0),
-    )
-    monkeypatch.setattr(
-        execute_live_plan,
         "audit_derivatives_data",
-        lambda *_args, **_kwargs: DataAuditReport(
-            passed=True,
-            provenance={"fingerprint": "sha256:current"},
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("data audit must not start for a missed event")
         ),
     )
     monkeypatch.setattr(
         execute_live_plan,
         "load_symbol_map",
-        lambda _: {"near": "NEARUSDT"},
-    )
-    monkeypatch.setattr(execute_live_plan, "fetch_public_instruments", lambda _: [])
-    monkeypatch.setattr(
-        execute_live_plan,
-        "specs_from_instruments",
-        lambda *_: {"near": ContractSpec("NEARUSDT", min_order_qty=1.0)},
-    )
-    monkeypatch.setattr(execute_live_plan, "missing_contract_specs", lambda *_: [])
-    monkeypatch.setattr(execute_live_plan, "load_journal", lambda _: pd.DataFrame())
-    monkeypatch.setattr(
-        execute_live_plan,
-        "_recover_venue_stop_fills",
-        lambda *_args, **_kwargs: ([], []),
-    )
-    monkeypatch.setattr(
-        execute_live_plan,
-        "_live_quote_snapshot",
-        lambda *_args, **_kwargs: ({"NEARUSDT": 5.0}, {}, []),
-    )
-    monkeypatch.setattr(
-        execute_live_plan,
-        "_execution_window_error",
-        lambda **_kwargs: None,
-    )
-    monkeypatch.setattr(execute_live_plan, "build_execution_plan", capture_plan)
-    monkeypatch.setattr(
-        execute_live_plan,
-        "execute_plan",
-        lambda *_args, **_kwargs: ExecutionReport(
-            signal_date="2026-11-20",
-            equity_before=500.0,
-            equity_after=500.0,
-            available_after=500.0,
-            balance_after=500.0,
-            positions_after=[],
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("market setup must not start for a missed event")
         ),
     )
-    monkeypatch.setattr(execute_live_plan, "_event_completion_issues", lambda *_, **__: [])
     monkeypatch.setattr(
         execute_live_plan,
-        "_closed_funding_for_report",
-        lambda *_args, **_kwargs: ({}, []),
+        "BitgetPrivateClient",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("venue access must not start for a missed event")
+        ),
     )
-    monkeypatch.setattr(execute_live_plan, "_persist_run_result", capture_persist)
-
     args = execute_live_plan.parse_args(
         [
             "--live",
             "--require-isolated",
             "--allow-late-execution",
             "--allow-stale-signal",
+            "--force",
             "--spec",
             LS45_G125_SPEC,
             "--targets-file",
@@ -3489,14 +3548,8 @@ def test_delayed_latest_event_is_executed_and_replaces_the_old_active_event(
         ]
     )
 
-    assert execute_live_plan._main(args) == 0
-    assert seen["rebalance_to_target"] is True
-    assert seen["target_quantities"] is None
-    active_event = persisted["active_event"]
-    assert active_event["signal_date"] == "2026-11-20"
-    assert active_event["targets_sha256"] == target_identity
-    assert active_event["target_quantities"] == {"NEARUSDT": pytest.approx(12.5)}
-
+    with pytest.raises(SystemExit, match="stale target event"):
+        execute_live_plan._main(args)
 
 def test_event_plan_mode_uses_frozen_quantities_only_for_a_partial_active_event() -> None:
     partial = {
@@ -4165,15 +4218,15 @@ def test_same_day_retry_replaces_funding_with_the_full_day_recomputation() -> No
     assert merged.funding_total == pytest.approx(-0.03)
 
 
-def test_delayed_target_event_is_not_silently_downgraded_to_maintain() -> None:
-    """A missed prior event must be applied, never silently maintained."""
+def test_delayed_target_event_is_rejected_instead_of_caught_up() -> None:
+    """A missed prior event must alert, not be executed on a later cycle."""
 
     assert execute_live_plan._event_plan_mode(
         fresh_target_event=False,
         active_event={"position_status": "ok", "signal_date": "2026-11-13"},
         target_signal_date="2026-11-20",
         manifest_signal_end_date="2026-11-21",
-    ) == "execute"
+    ) == "stale"
 
 
 def test_same_target_event_is_not_pending_when_data_advances() -> None:
@@ -4207,22 +4260,15 @@ def test_fresh_target_event_remains_fresh_under_the_new_arguments() -> None:
     ) == "fresh"
 
 
-def test_unapplied_target_event_is_executed_on_the_next_available_cycle() -> None:
-    """A target event remains actionable until the next target event replaces it.
-
-    The frozen target file is an event ledger, so its latest row can be older
-    than the manifest's latest evaluated day during a normal carry day (or the
-    next day after a missed event).  The active state may be older still.  That
-    is a pending *application*, not an indefinitely pending target: execute the
-    current frozen book before it is superseded.
-    """
+def test_unapplied_target_event_is_not_caught_up_on_a_later_cycle() -> None:
+    """An unowned old event must fail closed rather than be applied late."""
 
     assert execute_live_plan._event_plan_mode(
         fresh_target_event=False,
         active_event={"position_status": "ok", "signal_date": "2026-11-13"},
         target_signal_date="2026-11-20",
         manifest_signal_end_date="2026-11-21",
-    ) == "execute"
+    ) == "stale"
 
 
 def test_target_ledger_ahead_of_the_manifest_is_pending() -> None:
@@ -4236,16 +4282,264 @@ def test_target_ledger_ahead_of_the_manifest_is_pending() -> None:
     ) == "pending"
 
 
-def test_target_event_execution_is_not_the_same_as_fresh_equity_rebalance() -> None:
-    """A delayed event uses the frozen weights, not the old active quantities."""
+def test_latest_target_event_with_older_active_uses_a_fresh_event_execution() -> None:
+    """The current manifest event may execute even when the old active hash differs."""
 
     active_event = {
         "position_status": "ok",
         "signal_date": "2026-11-13",
+        "targets_sha256": "old-target",
     }
+    assert execute_live_plan._event_plan_mode(
+        fresh_target_event=True,
+        active_event=active_event,
+        target_signal_date="2026-11-20",
+        target_identity="new-target",
+        manifest_signal_end_date="2026-11-20",
+    ) == "execute"
+
+
+def test_stale_restated_target_is_not_executable_on_a_later_manifest_day() -> None:
+    stale_active = {
+        "position_status": "ok",
+        "signal_date": "2026-11-27",
+        "targets_sha256": "ea13cf9259083d8e3d3fb31ea0a91dce2472b348af318f38d555d6f4447da33e",
+    }
+
+    assert execute_live_plan._event_plan_mode(
+        fresh_target_event=False,
+        active_event=stale_active,
+        target_signal_date="2026-11-27",
+        target_identity="87e9b758f0ca7608373d42f0e96974e85f08bc85d612b14f4c4754cd5176a9e4",
+        manifest_signal_end_date="2026-11-28",
+    ) == "stale"
+
+
+def test_stale_restated_target_is_rejected_before_network_setup(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from atlas20.derivatives.live_chain import (
+        LS104_G175_M090_FROZEN_CONFIG,
+        LS104_G175_M090_MANIFEST_TOP_LEVEL,
+        LS104_G175_M090_SPEC,
+        file_sha256,
+    )
+
+    targets = tmp_path / "oos_targets.csv"
+    targets.write_text(
+        "signal_date,execution_hint,asset,target_weight,change_weight,action\n"
+        "2026-11-27T00:00:00Z,2026-11-28T01:05:00Z,avalanche-2,-0.125,-0.125,OPEN\n",
+        encoding="utf-8",
+    )
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps(
+            _valid_manifest_payload(
+                tracked_spec=LS104_G175_M090_SPEC,
+                frozen_config=LS104_G175_M090_FROZEN_CONFIG,
+                **LS104_G175_M090_MANIFEST_TOP_LEVEL,
+                targets_file=targets.name,
+                targets_sha256=file_sha256(targets),
+                data_fingerprint="sha256:test",
+                data_audit_passed=True,
+                last_mark="2026-11-29T00:00:00+00:00",
+                signal_end_date="2026-11-28",
+                index_end_date="2026-11-28",
+            )
+        ),
+        encoding="utf-8",
+    )
+    state = {
+        "active_event": {
+            "track_spec": LS104_G175_M090_SPEC,
+            "signal_date": "2026-11-27",
+            "targets_sha256": "ea13cf9259083d8e3d3fb31ea0a91dce2472b348af318f38d555d6f4447da33e",
+            "position_status": "ok",
+        }
+    }
+    monkeypatch.setattr(execute_live_plan, "_read_state", lambda _path: state)
+    monkeypatch.setattr(
+        execute_live_plan,
+        "_require_existing_state_payload",
+        lambda *_args: None,
+    )
+    monkeypatch.setattr(execute_live_plan, "_require_state_track", lambda *_args: None)
+    monkeypatch.setattr(
+        execute_live_plan,
+        "_executable_universe_commitment_issue",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        execute_live_plan,
+        "audit_derivatives_data",
+        lambda *_args, **_kwargs: type(
+            "_Audit",
+            (),
+            {
+                "passed": True,
+                "hard_failures": [],
+                "provenance": {"fingerprint": "sha256:test"},
+            },
+        )(),
+    )
+    monkeypatch.setattr(
+        execute_live_plan,
+        "load_symbol_map",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("stale target must fail before market setup")
+        ),
+    )
+    monkeypatch.setattr(
+        execute_live_plan,
+        "BitgetPrivateClient",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("stale target must fail before venue access")
+        ),
+    )
+    argv = [
+        "--live",
+        "--require-isolated",
+        "--spec",
+        LS104_G175_M090_SPEC,
+        "--targets-file",
+        str(targets),
+        "--manifest-file",
+        str(manifest),
+        "--state-file",
+        str(tmp_path / "state.json"),
+        "--leverage",
+        "4.0",
+        "--max-gross-multiple",
+        "1.75",
+        "--max-margin-utilization",
+        "0.90",
+        "--allow-late-execution",
+        "--allow-stale-signal",
+        "--force",
+    ]
+
+    with pytest.raises(SystemExit, match="stale target event"):
+        execute_live_plan._main(execute_live_plan.parse_args(argv))
+
+
+def test_delayed_newer_target_is_stale_despite_changed_identity() -> None:
+    active_event = {
+        "position_status": "ok",
+        "signal_date": "2026-11-27",
+        "targets_sha256": "ea13cf9259083d8e3d3fb31ea0a91dce2472b348af318f38d555d6f4447da33e",
+    }
+
     assert execute_live_plan._event_plan_mode(
         fresh_target_event=False,
         active_event=active_event,
-        target_signal_date="2026-11-20",
-        manifest_signal_end_date="2026-11-21",
-    ) == "execute"
+        target_signal_date="2026-11-29",
+        target_identity="87e9b758f0ca7608373d42f0e96974e85f08bc85d612b14f4c4754cd5176a9e4",
+        manifest_signal_end_date="2026-11-30",
+    ) == "stale"
+
+
+def test_stale_event_identity_fails_before_timing_checks(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from atlas20.derivatives.live_chain import (
+        LS104_G175_M090_FROZEN_CONFIG,
+        LS104_G175_M090_MANIFEST_TOP_LEVEL,
+        LS104_G175_M090_SPEC,
+        file_sha256,
+    )
+
+    targets = tmp_path / "oos_targets.csv"
+    targets.write_text(
+        "signal_date,execution_hint,asset,target_weight,change_weight,action\n"
+        "2026-11-27T00:00:00Z,2026-11-28T01:05:00Z,avalanche-2,-0.125,-0.125,OPEN\n",
+        encoding="utf-8",
+    )
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(
+        json.dumps(
+            _valid_manifest_payload(
+                tracked_spec=LS104_G175_M090_SPEC,
+                frozen_config=LS104_G175_M090_FROZEN_CONFIG,
+                **LS104_G175_M090_MANIFEST_TOP_LEVEL,
+                targets_file=targets.name,
+                targets_sha256=file_sha256(targets),
+                data_fingerprint="sha256:test",
+                data_audit_passed=True,
+                last_mark=datetime.now(timezone.utc).isoformat(),
+                signal_end_date="2026-11-27",
+                index_end_date="2026-11-27",
+            )
+        ),
+        encoding="utf-8",
+    )
+    state = {
+        "active_event": {
+            "track_spec": LS104_G175_M090_SPEC,
+            "signal_date": "2026-11-27",
+            "targets_sha256": "ea13cf9259083d8e3d3fb31ea0a91dce2472b348af318f38d555d6f4447da33e",
+            "position_status": "ok",
+        }
+    }
+    monkeypatch.setattr(execute_live_plan, "_read_state", lambda _path: state)
+    monkeypatch.setattr(
+        execute_live_plan,
+        "_require_existing_state_payload",
+        lambda *_args: None,
+    )
+    monkeypatch.setattr(execute_live_plan, "_require_state_track", lambda *_args: None)
+    monkeypatch.setattr(
+        execute_live_plan,
+        "_executable_universe_commitment_issue",
+        lambda *_args, **_kwargs: None,
+    )
+    monkeypatch.setattr(
+        execute_live_plan,
+        "audit_derivatives_data",
+        lambda *_args, **_kwargs: type(
+            "_Audit",
+            (),
+            {
+                "passed": True,
+                "hard_failures": [],
+                "provenance": {"fingerprint": "sha256:test"},
+            },
+        )(),
+    )
+    monkeypatch.setattr(
+        execute_live_plan,
+        "_execution_window_error",
+        lambda **_kwargs: (_ for _ in ()).throw(
+            AssertionError("stale target must fail before the timing window")
+        ),
+    )
+    monkeypatch.setattr(
+        execute_live_plan,
+        "load_symbol_map",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(
+            AssertionError("stale target must fail before market setup")
+        ),
+    )
+    argv = [
+        "--live",
+        "--require-isolated",
+        "--spec",
+        LS104_G175_M090_SPEC,
+        "--targets-file",
+        str(targets),
+        "--manifest-file",
+        str(manifest),
+        "--state-file",
+        str(tmp_path / "state.json"),
+        "--leverage",
+        "4.0",
+        "--max-gross-multiple",
+        "1.75",
+        "--max-margin-utilization",
+        "0.90",
+        "--allow-late-execution",
+        "--allow-stale-signal",
+        "--force",
+    ]
+
+    with pytest.raises(SystemExit, match="stale target event"):
+        execute_live_plan._main(execute_live_plan.parse_args(argv))

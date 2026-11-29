@@ -29,6 +29,7 @@ from scripts.audit_live_track import (
     _short_stop_duplicate_issues,
     _short_stop_liquidation_issues,
     _position_target_issues,
+    _restated_target_event_issues,
     _short_stop_gaps,
     _strategy_stop_history_issues,
     _short_stop_expectation_gaps,
@@ -2329,3 +2330,26 @@ def test_data_audit_boundary_rejects_a_manifest_without_last_mark() -> None:
 
     with pytest.raises(ValueError, match="last_mark"):
         audit_live_track._data_audit_required_through({})
+
+
+def test_audit_rejects_same_signal_date_with_multiple_successful_target_hashes() -> None:
+    spec = "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090"
+    state = {
+        "last_key": f"{spec}|2026-11-27|new-hash|2026-11-29",
+        "last_status": "ok",
+        "runs": [
+            {
+                "key": f"{spec}|2026-11-27|old-hash|2026-11-28",
+                "status": "ok",
+            },
+            {
+                "key": f"{spec}|2026-11-27|new-hash|2026-11-29",
+                "status": "ok",
+            },
+        ],
+    }
+
+    issues = _restated_target_event_issues(state, spec)
+
+    assert any("2026-11-27" in issue for issue in issues)
+    assert any("old-hash" in issue and "new-hash" in issue for issue in issues)

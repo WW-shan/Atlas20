@@ -234,6 +234,40 @@ def test_load_ready_top20_rejects_top20_member_that_differs_from_top50(
         )
 
 
+def test_load_ready_top20_history_includes_each_authenticated_ready_day(
+    tmp_path,
+) -> None:
+    from atlas20.derivatives import top50_readiness as readiness
+    from atlas20.derivatives.top50_readiness import load_ready_top20_history
+
+    current_path, _panel, _metadata, _symbol_map = _write_ready_payload(
+        tmp_path,
+        as_of="2026-11-15",
+    )
+    current_payload = json.loads(current_path.read_text(encoding="utf-8"))
+    previous_payload = {**current_payload, "as_of": "2026-11-14"}
+    previous_payload["fingerprint"] = readiness._payload_fingerprint(previous_payload)
+    ready_dir = tmp_path / "ready"
+    ready_dir.mkdir()
+    (ready_dir / "2026-11-14.json").write_text(
+        json.dumps(previous_payload),
+        encoding="utf-8",
+    )
+    archived_current = ready_dir / "2026-11-15.json"
+    archived_current.write_text(json.dumps(current_payload), encoding="utf-8")
+    current_path.unlink()
+    current_path.write_text(json.dumps(current_payload), encoding="utf-8")
+
+    current, history = load_ready_top20_history(
+        current_path,
+        expected_as_of=date(2026, 11, 15),
+    )
+
+    assert current.as_of == date(2026, 11, 15)
+    assert sorted(history) == [date(2026, 11, 14), date(2026, 11, 15)]
+    assert history[date(2026, 11, 14)].fingerprint == previous_payload["fingerprint"]
+
+
 def test_bind_executable_top20_backfills_a_missing_contract_into_the_signal_universe() -> None:
     from atlas20.derivatives.top50_readiness import (
         ReadyTop20,
@@ -294,6 +328,114 @@ def test_bind_executable_top20_backfills_a_missing_contract_into_the_signal_univ
         f"coin-{rank}" for rank in executable
     ]
     assert current["universe_rank"].tolist() == list(range(1, 21))
+
+
+def test_bind_executable_top20_history_freezes_each_ready_day(tmp_path) -> None:
+    from atlas20.derivatives.top50_readiness import (
+        ReadyTop20,
+        SelectionMember,
+        bind_executable_top20_history,
+    )
+
+    dates = pd.date_range("2026-11-14", periods=3, freq="D")
+    universe = pd.DataFrame(
+        [
+            {
+                "rebalance_date": day,
+                "coin_id": f"coin-{rank}",
+                "universe_rank": rank,
+            }
+            for day in dates
+            for rank in range(1, 61)
+        ]
+    )
+
+    def _ready(as_of: date, *, first: int) -> ReadyTop20:
+        ranks = list(range(first, first + 20))
+        return ReadyTop20(
+            as_of=as_of,
+            fingerprint="sha256:" + "a" * 64,
+            source_fingerprint="sha256:" + "b" * 64,
+            source_path=tmp_path / f"{as_of}.json",
+            source_sha256="sha256:" + "c" * 64,
+            members=tuple(
+                SelectionMember(
+                    final_rank=final_rank,
+                    original_rank=original_rank,
+                    coin_id=f"coin-{original_rank}",
+                    symbol=f"C{original_rank}",
+                    bitget_symbol=f"C{original_rank}USDT",
+                    panel_symbol=f"C{original_rank}",
+                )
+                for final_rank, original_rank in enumerate(ranks, start=1)
+            ),
+            skipped=(),
+            input_files={},
+        )
+
+    ready_by_date = {
+        date(2026, 11, 14): _ready(date(2026, 11, 14), first=11),
+        date(2026, 11, 15): _ready(date(2026, 11, 15), first=21),
+        date(2026, 11, 16): _ready(date(2026, 11, 16), first=31),
+    }
+
+    bound = bind_executable_top20_history(universe, ready_by_date)
+
+    for day, ready in ready_by_date.items():
+        members = bound.loc[
+            bound["rebalance_date"] == pd.Timestamp(day)
+        ].sort_values("universe_rank")
+        assert members["coin_id"].tolist() == [
+            member.coin_id for member in ready.members
+        ]
+
+
+def test_bind_executable_top20_history_fails_closed_on_missing_covered_day(
+    tmp_path,
+) -> None:
+    from atlas20.derivatives.top50_readiness import (
+        ReadyTop20,
+        SelectionMember,
+        bind_executable_top20_history,
+    )
+
+    universe = pd.DataFrame(
+        [
+            {
+                "rebalance_date": day,
+                "coin_id": f"coin-{rank}",
+                "universe_rank": rank,
+            }
+            for day in pd.date_range("2026-11-14", periods=3, freq="D")
+            for rank in range(1, 61)
+        ]
+    )
+    ready = ReadyTop20(
+        as_of=date(2026, 11, 14),
+        fingerprint="sha256:" + "a" * 64,
+        source_fingerprint="sha256:" + "b" * 64,
+        source_path=tmp_path / "2026-11-14.json",
+        source_sha256="sha256:" + "c" * 64,
+        members=tuple(
+            SelectionMember(
+                final_rank=rank,
+                original_rank=rank,
+                coin_id=f"coin-{rank}",
+                symbol=f"C{rank}",
+                bitget_symbol=f"C{rank}USDT",
+                panel_symbol=f"C{rank}",
+            )
+            for rank in range(1, 21)
+        ),
+        skipped=(),
+        input_files={},
+    )
+
+    with pytest.raises(ValueError, match="missing READY snapshot.*2026-11-15"):
+        bind_executable_top20_history(
+            universe,
+            {date(2026, 11, 14): ready},
+        )
 
 
 def test_executable_top20_can_change_the_same_cycle_phase_signal_target() -> None:

@@ -327,6 +327,76 @@ def _target_event_is_fresh(
     return pd.Timestamp(signal_date).date() == pd.Timestamp(signal_end_date).date()
 
 
+def _read_plan_state(path: Path) -> dict[str, Any] | None:
+    """Read the execution state used by the pre-market event guard."""
+
+    state_path = Path(path)
+    if not state_path.is_file():
+        return None
+    try:
+        payload = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise SystemExit(
+            f"execution state could not be read: {state_path}: {exc}"
+        ) from exc
+    if not isinstance(payload, dict):
+        raise SystemExit(f"execution state is not a JSON object: {state_path}")
+    return payload
+
+
+def _target_event_restatement_issue(
+    state: Mapping[str, object],
+    *,
+    spec: str,
+    signal_date: pd.Timestamp,
+    target_identity: str,
+    signal_end_date: pd.Timestamp | None,
+) -> str | None:
+    """Reject a historical target before any market or venue access.
+
+    A fresh target may advance the active event to a newer signal date.  The
+    same signal date, however, must keep one immutable target identity.  A
+    missed older target is not caught up; it is surfaced as stale instead.
+    """
+
+    state_issue = execution_state_track_issue(state, spec)
+    if state_issue is not None:
+        return f"execution state does not belong to {spec}: {state_issue}"
+    event = state.get("active_event")
+    if not isinstance(event, Mapping):
+        return None
+    raw_event_signal = event.get("signal_date")
+    if raw_event_signal in (None, ""):
+        return "execution state active_event has no signal_date"
+    try:
+        event_day = pd.Timestamp(str(raw_event_signal)).date()
+        target_day = pd.Timestamp(signal_date).date()
+    except (TypeError, ValueError):
+        return f"execution state active_event has invalid signal_date: {raw_event_signal!r}"
+    event_identity = str(event.get("targets_sha256") or "")
+    target_identity = str(target_identity or "")
+    if event_day == target_day:
+        if event_identity != target_identity:
+            return (
+                "stale target event: frozen target was restated for "
+                f"signal_date={target_day}, active={event_identity!r}, "
+                f"target={target_identity!r}"
+            )
+        return None
+    if event_day < target_day:
+        if _target_event_is_fresh(signal_date, signal_end_date):
+            # This is a genuinely newer event, not a delayed historical event.
+            return None
+        return (
+            "stale target event: latest target day is older than the evaluated "
+            f"data day (target={target_day}, active={event_day}); no catch-up"
+        )
+    return (
+        "stale target event: active event is newer than the target book "
+        f"(target={target_day}, active={event_day})"
+    )
+
+
 def _active_event_plan_quantities(
     state_path: Path,
     *,
@@ -855,7 +925,6 @@ def main() -> None:
         )
         if targets_hash_issue is not None:
             raise SystemExit(targets_hash_issue)
-    symbols_by_asset = load_symbol_map(args.symbol_map)
     signal_date, ledger_execution_hint, book = load_latest_targets(
         args.targets_file,
         content=targets_content,
@@ -865,6 +934,30 @@ def main() -> None:
         payload=manifest,
     )
     fresh_target_event = _target_event_is_fresh(signal_date, signal_end_date)
+    target_identity = str(manifest.get("targets_sha256") or "") if manifest else ""
+    if args.execution_state_file is not None:
+        plan_state = _read_plan_state(args.execution_state_file)
+        if plan_state is not None:
+            event_issue = _target_event_restatement_issue(
+                plan_state,
+                spec=args.spec,
+                signal_date=signal_date,
+                target_identity=target_identity,
+                signal_end_date=signal_end_date,
+            )
+            if event_issue is not None:
+                raise SystemExit(event_issue)
+        if args.live and not fresh_target_event and plan_state is None:
+            raise SystemExit(
+                "live execution planning without a fresh target event requires "
+                f"a readable --execution-state-file; got {args.execution_state_file}"
+            )
+    elif args.live and not fresh_target_event:
+        raise SystemExit(
+            "live execution planning without a fresh target event requires "
+            "--execution-state-file; refusing to load market data"
+        )
+    symbols_by_asset = load_symbol_map(args.symbol_map)
     execution_hint = pd.Timestamp(
         live_execution_hint_for_signal(signal_end_date or signal_date)
     )
@@ -882,7 +975,6 @@ def main() -> None:
             f"{float(args.max_gross_multiple):g}x spec cap"
         )
     relevant_symbols = spec_symbol_universe(symbols_by_asset, targets)
-    target_identity = str(manifest.get("targets_sha256") or "") if manifest else ""
     active_event_quantities: dict[str, float] | None = None
     active_event_partial = False
     if args.execution_state_file is not None and not fresh_target_event:

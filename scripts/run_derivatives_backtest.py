@@ -214,13 +214,38 @@ def _has_execution_mark(
     return bool(len(later) and later[0] - execution_time <= pd.Timedelta(hours=1))
 
 
+def _has_signal_mark(
+    mark_candles: dict[str, pd.DataFrame],
+    asset: str,
+    date: pd.Timestamp,
+) -> bool:
+    """Return whether the signal day's completed mark is available.
+
+    A daily signal is built from the completed signal-day bar at 23:00 UTC.
+    The next-day 01:00 execution bar is an execution input, not a signal input;
+    requiring it during signal construction makes the same signal date restate
+    after the T+1 bar arrives.
+    """
+
+    frame = mark_candles.get(asset)
+    if frame is None:
+        return False
+    signal_time = pd.Timestamp(date)
+    if signal_time.tzinfo is None:
+        signal_time = signal_time.tz_localize("UTC")
+    else:
+        signal_time = signal_time.tz_convert("UTC")
+    signal_time = signal_time.normalize() + pd.Timedelta(hours=23)
+    return signal_time in frame.index
+
+
 def _short_mark_available(
     mark_candles: dict[str, pd.DataFrame],
     asset: str,
     date: pd.Timestamp,
 ) -> bool:
-    """Keep a short out of dates where its own fill mark is unavailable."""
-    return _has_execution_mark(mark_candles, asset, date)
+    """Keep a short out of dates without a completed signal-day mark."""
+    return _has_signal_mark(mark_candles, asset, date)
 
 
 def _restrict_targets(
@@ -232,20 +257,23 @@ def _restrict_targets(
     execution_minute: int = 0,
     execution_price_snap: str = "ceil",
 ) -> tuple[dict[pd.Timestamp, pd.Series], pd.Series]:
-    """Drop unavailable Bitget assets to cash without renormalizing the book."""
+    """Drop unavailable Bitget assets to cash without renormalizing the book.
+
+    The execution clock parameters remain for API compatibility with the
+    research runner, but target eligibility is frozen from the signal-day mark
+    only.  Execution-bar availability is checked separately by the engine and
+    the live executor.
+    """
     restricted: dict[pd.Timestamp, pd.Series] = {}
     dropped_rows: list[dict[str, object]] = []
     for date, weights in targets.items():
         weights = pd.to_numeric(weights, errors="coerce").fillna(0.0)
         keep_mask = weights.index.isin(available) & pd.Index(
             [
-                _has_execution_mark(
+                _has_signal_mark(
                     mark_candles,
                     str(asset),
                     pd.Timestamp(date),
-                    execution_hour=execution_hour,
-                    execution_minute=execution_minute,
-                    execution_price_snap=execution_price_snap,
                 )
                 for asset in weights.index
             ]

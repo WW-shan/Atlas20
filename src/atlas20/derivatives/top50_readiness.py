@@ -340,6 +340,98 @@ def load_ready_top20(
     )
 
 
+def load_ready_top20_history(
+    path: Path,
+    *,
+    expected_as_of: date | None = None,
+    expected_fingerprint: str | None = None,
+    panel_path: Path | None = None,
+    metadata_path: Path | None = None,
+    symbol_map_path: Path | None = None,
+    require_current_inputs: bool = False,
+) -> tuple[ReadyTop20, dict[date, ReadyTop20]]:
+    """Load one pinned READY payload and every archived READY day it covers.
+
+    The current payload is authenticated exactly like :func:`load_ready_top20`.
+    Historical archives are immutable inputs to a point-in-time replay, so they
+    are authenticated by their own payload fingerprint and date rather than by
+    today's mutable panel, metadata and symbol map files.
+    """
+
+    current = load_ready_top20(
+        path,
+        expected_as_of=expected_as_of,
+        expected_fingerprint=expected_fingerprint,
+        panel_path=panel_path,
+        metadata_path=metadata_path,
+        symbol_map_path=symbol_map_path,
+        require_current_inputs=require_current_inputs,
+    )
+    history_dir = (
+        current.source_path.parent
+        if current.source_path.parent.name == "ready"
+        else current.source_path.parent / "ready"
+    )
+    history: dict[date, ReadyTop20] = {}
+    if history_dir.is_dir():
+        for archived_path in sorted(history_dir.glob("*.json")):
+            try:
+                archived_day = date.fromisoformat(archived_path.stem)
+            except ValueError as exc:
+                raise ValueError(
+                    f"ready Top20 archive has an invalid date filename: {archived_path.name}"
+                ) from exc
+            if archived_day > current.as_of:
+                continue
+            if archived_path.resolve() == current.source_path.resolve():
+                history[archived_day] = current
+                continue
+            archived = load_ready_top20(
+                archived_path,
+                expected_as_of=archived_day,
+            )
+            if archived_day == current.as_of and (
+                archived.fingerprint != current.fingerprint
+                or archived.source_sha256 != current.source_sha256
+            ):
+                raise ValueError(
+                    "current READY payload differs from its archived snapshot"
+                )
+            history[archived_day] = archived
+    history.setdefault(current.as_of, current)
+    return current, dict(sorted(history.items()))
+
+
+def _bind_ready_snapshot(
+    snapshot: pd.DataFrame,
+    ready: ReadyTop20,
+    *,
+    day: pd.Timestamp,
+) -> pd.DataFrame:
+    """Replace one day's candidate ranks with an authenticated READY Top20."""
+
+    if not ready.members:
+        raise ValueError("ready Top20 has no executable members")
+    if len(ready.members) != TOP20_SIZE:
+        raise ValueError("ready Top20 must contain exactly twenty members")
+    if snapshot["coin_id"].duplicated().any():
+        raise ValueError(f"universe has duplicate coin_id on {day.date()}")
+    by_coin = snapshot.set_index("coin_id", drop=False)
+    missing = [member.coin_id for member in ready.members if member.coin_id not in by_coin.index]
+    if missing:
+        raise ValueError(
+            "ready Top20 member(s) are absent from the candidate market universe: "
+            + ", ".join(missing)
+        )
+    selected: list[pd.Series] = []
+    for member in ready.members:
+        row = by_coin.loc[member.coin_id].copy()
+        row["universe_rank"] = member.final_rank
+        row["original_rank"] = member.original_rank
+        selected.append(row)
+    return pd.DataFrame(selected).reset_index(drop=True)
+
+
 def bind_executable_top20(
     universe: pd.DataFrame,
     ready: ReadyTop20,
@@ -357,11 +449,6 @@ def bind_executable_top20(
     missing_columns = required.difference(universe.columns)
     if missing_columns:
         raise ValueError(f"universe is missing columns {sorted(missing_columns)}")
-    if not ready.members:
-        raise ValueError("ready Top20 has no executable members")
-    if len(ready.members) != TOP20_SIZE:
-        raise ValueError("ready Top20 must contain exactly twenty members")
-
     work = universe.copy()
     work["rebalance_date"] = (
         pd.to_datetime(work["rebalance_date"], utc=True)
@@ -387,26 +474,81 @@ def bind_executable_top20(
         snapshot["universe_rank"] = range(1, len(snapshot) + 1)
         rows.append(snapshot)
 
-    current = work.loc[work["rebalance_date"] == signal_date].copy()
-    if current["coin_id"].duplicated().any():
-        raise ValueError(f"universe has duplicate coin_id on {signal_date.date()}")
-    by_coin = current.set_index("coin_id", drop=False)
-    missing = [member.coin_id for member in ready.members if member.coin_id not in by_coin.index]
-    if missing:
-        raise ValueError(
-            "ready Top20 member(s) are absent from the candidate market universe: "
-            + ", ".join(missing)
-        )
-    selected: list[pd.Series] = []
-    for member in ready.members:
-        row = by_coin.loc[member.coin_id].copy()
-        row["universe_rank"] = member.final_rank
-        row["original_rank"] = member.original_rank
-        selected.append(row)
-    current = pd.DataFrame(selected).reset_index(drop=True)
+    current = _bind_ready_snapshot(
+        work.loc[work["rebalance_date"] == signal_date].copy(),
+        ready,
+        day=signal_date,
+    )
     rows.append(current)
     if not rows:
         raise ValueError("universe has no snapshots to bind")
+    return (
+        pd.concat(rows, ignore_index=True)
+        .sort_values(["rebalance_date", "universe_rank"], kind="stable")
+        .reset_index(drop=True)
+    )
+
+
+def bind_executable_top20_history(
+    universe: pd.DataFrame,
+    ready_by_date: Mapping[date, ReadyTop20],
+) -> pd.DataFrame:
+    """Bind every READY-covered day to the membership published that day.
+
+    Dates before the earliest archived READY snapshot retain the ordinary
+    point-in-time CMC Top20.  From that day through the universe end, a missing
+    READY archive is a hard error: falling back to a later or ordinary universe
+    would silently restate an already observed signal.
+    """
+
+    required = {"rebalance_date", "coin_id", "universe_rank"}
+    missing_columns = required.difference(universe.columns)
+    if missing_columns:
+        raise ValueError(f"universe is missing columns {sorted(missing_columns)}")
+    if not ready_by_date:
+        raise ValueError("ready Top20 history is empty")
+
+    work = universe.copy()
+    work["rebalance_date"] = (
+        pd.to_datetime(work["rebalance_date"], utc=True)
+        .dt.tz_convert(None)
+        .dt.normalize()
+    )
+    work["coin_id"] = work["coin_id"].astype(str)
+    work["universe_rank"] = pd.to_numeric(work["universe_rank"], errors="raise").astype(int)
+    dates = sorted(pd.DatetimeIndex(work["rebalance_date"].unique()))
+    if not dates:
+        raise ValueError("universe has no snapshots to bind")
+    universe_days = {day.date() for day in dates}
+    for ready_day, ready in ready_by_date.items():
+        if ready.as_of != ready_day:
+            raise ValueError(
+                f"ready Top20 history key {ready_day} does not match payload as_of {ready.as_of}"
+            )
+        if ready_day not in universe_days:
+            raise ValueError(
+                f"READY snapshot {ready_day} has no candidate universe snapshot"
+            )
+
+    earliest_ready = min(ready_by_date)
+    rows: list[pd.DataFrame] = []
+    for day in dates:
+        snapshot = work.loc[work["rebalance_date"] == day].sort_values(
+            "universe_rank", kind="stable"
+        ).copy()
+        if day.date() < earliest_ready:
+            snapshot = snapshot.head(TOP20_SIZE).copy()
+            if snapshot["coin_id"].duplicated().any():
+                raise ValueError(f"universe has duplicate coin_id on {day.date()}")
+            snapshot["universe_rank"] = range(1, len(snapshot) + 1)
+        else:
+            ready = ready_by_date.get(day.date())
+            if ready is None:
+                raise ValueError(
+                    f"missing READY snapshot for {day.date()} while binding executable universe"
+                )
+            snapshot = _bind_ready_snapshot(snapshot, ready, day=day)
+        rows.append(snapshot)
     return (
         pd.concat(rows, ignore_index=True)
         .sort_values(["rebalance_date", "universe_rank"], kind="stable")
@@ -2139,6 +2281,7 @@ __all__ = [
     "audit_failures_by_member",
     "audit_selected_top50",
     "bind_executable_top20",
+    "bind_executable_top20_history",
     "build_notification_events",
     "check_funding_coverage",
     "check_mark_coverage",
@@ -2151,6 +2294,7 @@ __all__ = [
     "format_event_message",
     "load_state",
     "load_ready_top20",
+    "load_ready_top20_history",
     "notification_key",
     "publish_readiness_payload",
     "queue_notification_events",

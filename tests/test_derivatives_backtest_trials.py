@@ -1248,3 +1248,75 @@ def test_suppress_long_targets_while_reversal_short_removes_active_asset() -> No
     assert suppressed[d2].empty
     assert suppressed[d7].to_dict() == {"C": pytest.approx(0.50)}
     assert suppressed[d10].to_dict() == {"C": pytest.approx(0.50)}
+
+
+def test_signal_mark_availability_uses_the_completed_signal_day_not_t_plus_one() -> None:
+    from scripts.run_derivatives_backtest import (
+        _has_execution_mark,
+        _has_signal_mark,
+        _restrict_targets,
+        _short_mark_available,
+    )
+
+    signal = pd.Timestamp("2026-11-27", tz="UTC")
+    frame = pd.DataFrame(
+        {"open": [100.0], "high": [100.0], "low": [100.0], "close": [100.0]},
+        index=pd.DatetimeIndex(["2026-11-27T23:00:00Z"]),
+    )
+    candles = {"bitcoin": frame}
+    targets = {signal: pd.Series({"bitcoin": 0.5})}
+
+    assert _has_signal_mark(candles, "bitcoin", signal)
+    assert _short_mark_available(candles, "bitcoin", signal)
+    restricted, dropped = _restrict_targets(targets, {"bitcoin"}, candles)
+    assert restricted[signal]["bitcoin"] == pytest.approx(0.5)
+    assert dropped.empty
+
+    assert not _has_execution_mark(
+        candles,
+        "bitcoin",
+        signal,
+        execution_hour=1,
+        execution_minute=5,
+        execution_price_snap="floor",
+    )
+
+
+def test_signal_mark_availability_does_not_restate_after_the_execution_bar_arrives() -> None:
+    from scripts.run_derivatives_backtest import _restrict_targets
+
+    signal = pd.Timestamp("2026-11-27", tz="UTC")
+    signal_frame = pd.DataFrame(
+        {"open": [100.0], "high": [100.0], "low": [100.0], "close": [100.0]},
+        index=pd.DatetimeIndex(["2026-11-27T23:00:00Z"]),
+    )
+    execution_frame = pd.concat(
+        [
+            pd.DataFrame(
+                {"open": [99.0], "high": [99.0], "low": [99.0], "close": [99.0]},
+                index=pd.DatetimeIndex(["2026-11-27T23:00:00Z"]),
+            ),
+            pd.DataFrame(
+                {"open": [101.0], "high": [101.0], "low": [101.0], "close": [101.0]},
+                index=pd.DatetimeIndex(["2026-11-28T01:00:00Z"]),
+            ),
+        ]
+    )
+    targets = {signal: pd.Series({"bitcoin": 0.5, "ethereum": -0.25})}
+
+    before, _ = _restrict_targets(
+        targets,
+        {"bitcoin", "ethereum"},
+        {"bitcoin": signal_frame, "ethereum": execution_frame.iloc[:1]},
+    )
+    after, _ = _restrict_targets(
+        targets,
+        {"bitcoin", "ethereum"},
+        {"bitcoin": signal_frame, "ethereum": execution_frame},
+    )
+
+    assert before[signal].to_dict() == {
+        "bitcoin": pytest.approx(0.5),
+        "ethereum": pytest.approx(-0.25),
+    }
+    assert after[signal].to_dict() == before[signal].to_dict()

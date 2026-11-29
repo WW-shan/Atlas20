@@ -595,3 +595,69 @@ def test_contract_spec_provenance_names_the_snapshot_without_claiming_history() 
         "contract_spec_source": "ideal_unquantized",
         "contract_spec_coverage": "not_quantized",
     }
+
+
+def test_preserve_existing_target_events_rejects_a_restated_historical_row() -> None:
+    from scripts.run_derivatives_shadow import _preserve_existing_target_events
+
+    old = pd.DataFrame(
+        [
+            {
+                "signal_date": "2026-11-27T00:00:00Z",
+                "execution_hint": "2026-11-28T01:05:00Z",
+                "asset": "avalanche-2",
+                "side": "short",
+                "target_weight": -0.125,
+                "target_notional_per_1k": -125.0,
+                "change_weight": -0.125,
+                "change_notional_per_1k": -125.0,
+                "action": "OPEN",
+            }
+        ]
+    )
+    changed = old.copy()
+    changed.loc[0, "target_weight"] = -0.25
+
+    with pytest.raises(ValueError, match="restat|changed|changed"):
+        _preserve_existing_target_events(old, changed)
+
+
+def test_preserve_existing_target_events_appends_only_new_signal_dates() -> None:
+    from scripts.run_derivatives_shadow import _preserve_existing_target_events
+
+    old = pd.DataFrame(
+        [
+            {
+                "signal_date": "2026-11-27T00:00:00Z",
+                "execution_hint": "2026-11-28T01:05:00Z",
+                "asset": "avalanche-2",
+                "side": "short",
+                "target_weight": -0.125,
+                "target_notional_per_1k": -125.0,
+                "change_weight": -0.125,
+                "change_notional_per_1k": -125.0,
+                "action": "OPEN",
+            }
+        ]
+    )
+    new = old.copy()
+    new.loc[len(new)] = {
+        "signal_date": "2026-11-28T00:00:00Z",
+        "execution_hint": "2026-11-29T01:05:00Z",
+        "asset": "monero",
+        "side": "short",
+        "target_weight": -0.125,
+        "target_notional_per_1k": -125.0,
+        "change_weight": -0.125,
+        "change_notional_per_1k": -125.0,
+        "action": "OPEN",
+    }
+
+    merged, appended = _preserve_existing_target_events(old, new)
+
+    assert appended is True
+    assert merged.loc[0, "target_weight"] == pytest.approx(-0.125)
+    assert set(merged["signal_date"].astype(str)) == {
+        "2026-11-27T00:00:00Z",
+        "2026-11-28T00:00:00Z",
+    }

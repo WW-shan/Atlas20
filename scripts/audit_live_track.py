@@ -753,6 +753,83 @@ def _state_track_issue(state: Mapping[str, object], expected_spec: str) -> str |
     )
 
 
+def _restated_target_event_issues(
+    state: Mapping[str, object],
+    expected_spec: str,
+) -> list[str]:
+    """Detect multiple target identities recorded for one signal date.
+
+    An execution key contains ``spec|signal_date|targets_sha256|run_day``.
+    Retrying the same frozen event is valid; applying a different hash for an
+    already recorded signal date is a historical restatement and must fail the
+    live audit even when the current files were rewritten into a self-consistent
+    snapshot.
+    """
+
+    successful: dict[str, set[str]] = {}
+    attempted: dict[str, set[str]] = {}
+
+    def add(mapping: dict[str, set[str]], key: object) -> None:
+        if not isinstance(key, str):
+            return
+        parts = key.split("|")
+        if len(parts) != 4:
+            return
+        spec, signal_day, target_identity, _run_day = parts
+        if spec != expected_spec or not signal_day or not target_identity:
+            return
+        mapping.setdefault(signal_day, set()).add(target_identity)
+
+    runs = state.get("runs")
+    if not isinstance(runs, list):
+        return ["执行状态 runs 不是数组，无法验证目标事件历史"]
+    for row in runs:
+        if not isinstance(row, Mapping):
+            continue
+        status = str(row.get("status") or "").lower()
+        if status in {"ok", "partial"}:
+            add(successful, row.get("key"))
+
+    active_event = state.get("active_event")
+    if isinstance(active_event, Mapping):
+        active_signal = str(active_event.get("signal_date") or "")
+        active_identity = str(active_event.get("targets_sha256") or "")
+        active_track = str(active_event.get("track_spec") or "")
+        if (
+            active_track == expected_spec
+            and active_signal
+            and active_identity
+        ):
+            successful.setdefault(active_signal, set()).add(active_identity)
+
+    counts = state.get("attempt_counts")
+    if isinstance(counts, Mapping):
+        for key, raw_count in counts.items():
+            try:
+                count = int(raw_count)
+            except (TypeError, ValueError):
+                continue
+            if count > 0:
+                add(attempted, key)
+
+    issues: list[str] = []
+    for signal_day in sorted(successful):
+        hashes = successful[signal_day]
+        if len(hashes) > 1:
+            issues.append(
+                "同一 signal_date 存在多个成功目标哈希: "
+                f"{signal_day}: {', '.join(sorted(hashes))}"
+            )
+    for signal_day in sorted(attempted):
+        hashes = attempted[signal_day]
+        if len(hashes) > 1 and len(successful.get(signal_day, set())) <= 1:
+            issues.append(
+                "同一 signal_date 的尝试历史存在多个目标哈希: "
+                f"{signal_day}: {', '.join(sorted(hashes))}"
+            )
+    return issues
+
+
 def _latest_report_state_issues(
     path: Path,
     *,
@@ -1843,6 +1920,12 @@ def main(argv: list[str] | None = None) -> int:
         "执行状态属于当前冻结 track",
         state_track_issue is None,
         state_track_issue or f"last_key track={profile.spec}",
+    )
+    restatement_issues = _restated_target_event_issues(state, profile.spec)
+    check(
+        "目标事件历史不可重述",
+        not restatement_issues,
+        "; ".join(restatement_issues) or "同一 signal_date 只有一个成功目标身份",
     )
     latest_path = (
         args.latest_report

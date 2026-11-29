@@ -50,8 +50,8 @@ from atlas20.derivatives.signals import (  # noqa: E402
 )
 from atlas20.derivatives.top50_readiness import (  # noqa: E402
     ReadyTop20,
-    bind_executable_top20,
-    load_ready_top20,
+    bind_executable_top20_history,
+    load_ready_top20_history,
 )
 from atlas20.config import load_config  # noqa: E402
 from atlas20.logging_utils import configure_logging, ensure_dir  # noqa: E402
@@ -724,6 +724,89 @@ def _latest_target_rows(targets: pd.DataFrame) -> pd.DataFrame:
     return targets.loc[targets["signal_date"] == latest].copy()
 
 
+def _normalized_target_event_frame(frame: pd.DataFrame) -> pd.DataFrame:
+    """Normalize a target ledger for exact historical-event comparison."""
+
+    required = set(_TARGET_COLUMNS)
+    missing = sorted(required.difference(frame.columns))
+    extra = sorted(set(frame.columns).difference(required))
+    if missing or extra:
+        raise ValueError(
+            "target ledger columns are not the frozen schema: "
+            f"missing={missing}, extra={extra}"
+        )
+    normalized = frame.copy()
+    signal_dates = pd.to_datetime(normalized["signal_date"], utc=True, errors="coerce")
+    execution_hints = pd.to_datetime(
+        normalized["execution_hint"], utc=True, errors="coerce"
+    )
+    if signal_dates.isna().any() or execution_hints.isna().any():
+        raise ValueError("target ledger contains invalid signal/execution dates")
+    normalized["signal_date"] = signal_dates.dt.strftime("%Y-%m-%d")
+    normalized["execution_hint"] = execution_hints.astype("int64")
+    normalized["asset"] = normalized["asset"].fillna("").astype(str).str.strip()
+    if normalized[["signal_date", "asset"]].duplicated().any():
+        raise ValueError("target ledger contains duplicate signal_date/asset rows")
+    for column in (
+        "target_weight",
+        "target_notional_per_1k",
+        "change_weight",
+        "change_notional_per_1k",
+    ):
+        values = pd.to_numeric(normalized[column], errors="raise")
+        if values.isna().any() or not np.isfinite(values.to_numpy(dtype=float)).all():
+            raise ValueError(f"target ledger contains invalid {column}")
+        normalized[column] = values.astype(float).round(12)
+    for column in ("side", "action"):
+        normalized[column] = normalized[column].fillna("").astype(str)
+    return normalized
+
+
+def _preserve_existing_target_events(
+    existing: pd.DataFrame,
+    rebuilt: pd.DataFrame,
+) -> tuple[pd.DataFrame, bool]:
+    """Merge a rebuilt ledger without changing any historical event.
+
+    The signal builder intentionally reconstructs the full history.  That is
+    useful for research, but a live event may only be appended once.  Existing
+    dates are therefore retained byte-for-byte at the row level, and any
+    changed or missing historical date fails closed before output is written.
+    """
+
+    existing_normalized = _normalized_target_event_frame(existing)
+    rebuilt_normalized = _normalized_target_event_frame(rebuilt)
+    existing_days = set(existing_normalized["signal_date"])
+    rebuilt_days = set(rebuilt_normalized["signal_date"])
+    missing = sorted(existing_days.difference(rebuilt_days))
+    if missing:
+        raise ValueError(
+            "rebuilt target ledger dropped historical signal date(s): "
+            + ", ".join(missing)
+        )
+    for signal_day in sorted(existing_days):
+        old_rows = existing_normalized.loc[
+            existing_normalized["signal_date"] == signal_day
+        ].drop(columns=["signal_date"]).reset_index(drop=True)
+        new_rows = rebuilt_normalized.loc[
+            rebuilt_normalized["signal_date"] == signal_day
+        ].drop(columns=["signal_date"]).reset_index(drop=True)
+        old_rows = old_rows.sort_values("asset").reset_index(drop=True)
+        new_rows = new_rows.sort_values("asset").reset_index(drop=True)
+        if not old_rows.equals(new_rows):
+            raise ValueError(
+                f"historical target event was restated for signal date {signal_day}"
+            )
+    appended_days = rebuilt_days.difference(existing_days)
+    if not appended_days:
+        return existing.copy(), False
+    appended_rows = rebuilt.loc[
+        rebuilt_normalized["signal_date"].isin(appended_days)
+    ].copy()
+    merged = pd.concat([existing.copy(), appended_rows], ignore_index=True)
+    return merged, True
+
+
 def _shadow_spec(trial_id: str) -> str:
     """Return the frozen specification or baseline label for a shadow run."""
     if trial_id == LS23_CANDIDATE_ID:
@@ -801,6 +884,22 @@ def _executable_universe_evidence(ready: ReadyTop20) -> dict[str, object]:
             for item in ready.skipped
         ],
         "input_files": dict(ready.input_files),
+    }
+
+
+def _executable_universe_history_evidence(
+    ready_by_date: Mapping[object, ReadyTop20],
+) -> dict[str, object]:
+    """Serialize the complete archived READY membership used by the replay."""
+
+    ordered = sorted(ready_by_date.values(), key=lambda ready: ready.as_of)
+    return {
+        "coverage_start": ordered[0].as_of.isoformat(),
+        "coverage_end": ordered[-1].as_of.isoformat(),
+        "snapshots": [
+            _executable_universe_evidence(ready)
+            for ready in ordered
+        ],
     }
 
 
@@ -1083,6 +1182,14 @@ def main() -> None:
         action="store_true",
         help="allow a research-only run whose data audit has hard failures; never live-ready",
     )
+    parser.add_argument(
+        "--preserve-existing-target-events",
+        action="store_true",
+        help=(
+            "refuse to restate an existing signal_date and append only newly "
+            "completed signal dates; intended for the live signal wrapper"
+        ),
+    )
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     args = parser.parse_args()
 
@@ -1220,7 +1327,9 @@ def main() -> None:
         )
 
     ready_top20: ReadyTop20 | None = None
+    ready_top20_history: dict[object, ReadyTop20] = {}
     executable_universe_evidence: dict[str, object] | None = None
+    executable_universe_history: dict[str, object] | None = None
     universe_size = 20
     if args.top50_readiness is not None:
         config_for_inputs = load_config(args.config)
@@ -1228,7 +1337,7 @@ def main() -> None:
             config_for_inputs.paths.processed_dir
         )
         try:
-            ready_top20 = load_ready_top20(
+            ready_top20, ready_top20_history = load_ready_top20_history(
                 args.top50_readiness,
                 expected_as_of=end_date.date(),
                 expected_fingerprint=args.expected_top50_fingerprint,
@@ -1245,9 +1354,19 @@ def main() -> None:
         # historical dates still use the strategy's Top20 cutoff.
         universe_size = max(
             60,
-            max((member.original_rank for member in ready_top20.members), default=20),
+            max(
+                (
+                    member.original_rank
+                    for ready in ready_top20_history.values()
+                    for member in ready.members
+                ),
+                default=20,
+            ),
         )
         executable_universe_evidence = _executable_universe_evidence(ready_top20)
+        executable_universe_history = _executable_universe_history_evidence(
+            ready_top20_history
+        )
 
     _, market, universe, index = _load_market(
         args.config,
@@ -1257,7 +1376,10 @@ def main() -> None:
     )
     if ready_top20 is not None:
         try:
-            universe = bind_executable_top20(universe, ready_top20)
+            universe = bind_executable_top20_history(
+                universe,
+                ready_top20_history,
+            )
         except ValueError as exc:
             raise SystemExit(f"ready Top20 binding failed: {exc}") from exc
     if index.empty:
@@ -1588,8 +1710,28 @@ def main() -> None:
     )
     latest = _latest_target_rows(shadow)
     output_dir = ensure_dir(args.output_dir)
+    targets_path = output_dir / "oos_targets.csv"
+    targets_to_write = shadow
+    write_targets = True
+    if args.preserve_existing_target_events and targets_path.is_file():
+        try:
+            existing_targets = pd.read_csv(targets_path)
+        except (OSError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+            raise SystemExit(
+                f"existing target ledger could not be read: {targets_path}: {exc}"
+            ) from exc
+        try:
+            targets_to_write, write_targets = _preserve_existing_target_events(
+                existing_targets,
+                shadow,
+            )
+        except ValueError as exc:
+            raise SystemExit(
+                f"existing target ledger cannot be extended without restating history: {exc}"
+            ) from exc
     daily.to_csv(output_dir / "oos_daily.csv", index=False)
-    shadow.to_csv(output_dir / "oos_targets.csv", index=False)
+    if write_targets:
+        targets_to_write.to_csv(targets_path, index=False)
     result.trades.to_csv(output_dir / "oos_trades.csv", index=False)
     result.funding.to_csv(output_dir / "oos_funding.csv", index=False)
     result.positions.to_csv(output_dir / "oos_positions.csv", index=False)
@@ -1720,6 +1862,11 @@ def main() -> None:
         **(
             {"executable_universe": executable_universe_evidence}
             if executable_universe_evidence is not None
+            else {}
+        ),
+        **(
+            {"executable_universe_history": executable_universe_history}
+            if executable_universe_history is not None
             else {}
         ),
         "research_only": True,
@@ -1870,6 +2017,11 @@ def main() -> None:
                 **(
                     {"executable_universe": executable_universe_evidence}
                     if executable_universe_evidence is not None
+                    else {}
+                ),
+                **(
+                    {"executable_universe_history": executable_universe_history}
+                    if executable_universe_history is not None
                     else {}
                 ),
                 "spec": _shadow_spec(args.trial_id),
