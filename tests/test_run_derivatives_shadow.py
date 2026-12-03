@@ -661,3 +661,30 @@ def test_preserve_existing_target_events_appends_only_new_signal_dates() -> None
         "2026-11-27T00:00:00Z",
         "2026-11-28T00:00:00Z",
     }
+
+
+def test_wide_short_pool_requires_an_explicit_opt_in() -> None:
+    from scripts.run_derivatives_shadow import validate_short_universe
+
+    assert validate_short_universe("top20") == "top20"
+    assert validate_short_universe("top50") == "top50"
+    assert validate_short_universe("21-50") == "21-50"
+    with pytest.raises(ValueError, match="short universe"):
+        validate_short_universe("top100")
+
+
+def test_weak_short_lookback_is_an_explicit_research_override() -> None:
+    from scripts.run_derivatives_shadow import validate_bear_lookback
+
+    assert validate_bear_lookback(None) is None
+    assert validate_bear_lookback(7) == 7
+    with pytest.raises(ValueError, match="bear lookback"):
+        validate_bear_lookback(0)
+
+
+def test_auxiliary_market_data_is_resolved_from_the_selected_config() -> None:
+    from scripts.run_derivatives_shadow import resolve_auxiliary_data_path
+
+    assert resolve_auxiliary_data_path(
+        "/tmp/atlas/config/base.yaml", "data/raw/binance_funding"
+    ) == Path("/tmp/atlas/data/raw/binance_funding").resolve()

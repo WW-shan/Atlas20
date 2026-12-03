@@ -2354,3 +2354,115 @@ def test_publish_rejects_ready_payload_without_input_file_commitments(tmp_path) 
             payload=payload,
             audit_payload={"passed": True},
         )
+
+
+def test_bind_executable_top20_history_preserves_long_top20_and_binds_short_top50(
+    tmp_path,
+) -> None:
+    from atlas20.derivatives.top50_readiness import (
+        ReadyTop20,
+        SelectionMember,
+        bind_executable_top20_history,
+    )
+
+    days = [pd.Timestamp("2026-11-14"), pd.Timestamp("2026-11-15")]
+    universe = pd.DataFrame(
+        [
+            {"rebalance_date": day, "coin_id": f"coin-{rank}", "universe_rank": rank}
+            for day in days
+            for rank in range(1, 61)
+        ]
+    )
+    members = tuple(
+        SelectionMember(
+            final_rank=rank,
+            original_rank=rank,
+            coin_id=f"coin-{rank}",
+            symbol=f"C{rank}",
+            bitget_symbol=f"C{rank}USDT",
+            panel_symbol=f"C{rank}",
+        )
+        for rank in range(1, 51)
+    )
+    ready = ReadyTop20(
+        as_of=days[0].date(),
+        fingerprint="sha256:" + "a" * 64,
+        source_fingerprint="sha256:" + "b" * 64,
+        source_path=tmp_path / "ready.json",
+        source_sha256="sha256:" + "c" * 64,
+        members=members,
+        skipped=(),
+        input_files={},
+    )
+
+    bound = bind_executable_top20_history(
+        universe,
+        {day.date(): ready for day in days},
+        short_universe="top50",
+        ready_members={day.date(): members for day in days},
+    )
+
+    assert len(bound.loc[bound.rebalance_date == days[0]]) == 50
+    assert bound.loc[bound.rebalance_date == days[0], "universe_rank"].tolist() == list(range(1, 51))
+    assert len(bound.loc[bound.rebalance_date == days[1]]) == 50
+    assert bound.loc[bound.rebalance_date == days[1], "universe_rank"].max() == 50
+
+
+def test_wide_binding_preserves_ready_rank_when_screened_universe_omits_member(
+    tmp_path,
+) -> None:
+    from atlas20.derivatives.top50_readiness import (
+        ReadyTop20,
+        SelectionMember,
+        bind_executable_top20_history,
+    )
+
+    day = pd.Timestamp("2026-11-15")
+    universe = pd.DataFrame(
+        [{"rebalance_date": day, "coin_id": f"coin-{rank}", "universe_rank": rank}
+         for rank in range(1, 61)]
+    )
+    members = tuple(
+        SelectionMember(
+            final_rank=rank,
+            original_rank=51 if rank == 50 else rank,
+            coin_id="coin-100" if rank == 50 else f"coin-{rank}",
+            symbol=f"C{rank}", bitget_symbol=f"C{rank}USDT", panel_symbol=f"C{rank}",
+        )
+        for rank in range(1, 51)
+    )
+    ready = ReadyTop20(
+        as_of=day.date(), fingerprint="sha256:" + "a" * 64,
+        source_fingerprint="sha256:" + "b" * 64,
+        source_path=tmp_path / "ready.json", source_sha256="sha256:" + "c" * 64,
+        members=members[:20], skipped=(), input_files={},
+    )
+    bound = bind_executable_top20_history(
+        universe, {day.date(): ready}, short_universe="top50",
+        ready_members={day.date(): members},
+    )
+    outer = bound.loc[bound.coin_id == "coin-100"].iloc[0]
+    assert outer.original_rank == 51
+    assert outer.universe_rank == 50
+
+
+def test_bind_executable_top20_history_requires_authenticated_members_for_a_wide_pool(
+    tmp_path,
+) -> None:
+    from atlas20.derivatives.top50_readiness import ReadyTop20, bind_executable_top20_history
+
+    day = pd.Timestamp("2026-11-14")
+    universe = pd.DataFrame(
+        [{"rebalance_date": day, "coin_id": f"coin-{rank}", "universe_rank": rank} for rank in range(1, 61)]
+    )
+    ready = ReadyTop20(
+        as_of=day.date(), fingerprint="sha256:" + "a" * 64,
+        source_fingerprint="sha256:" + "b" * 64,
+        source_path=tmp_path / "ready.json", source_sha256="sha256:" + "c" * 64,
+        members=(), skipped=(), input_files={},
+    )
+
+    with pytest.raises(ValueError, match="authenticated READY members"):
+        bind_executable_top20_history(
+            universe, {day.date(): ready}, short_universe="top50"
+        )

@@ -1759,12 +1759,40 @@ def _ranked_weakest_top20(
     eligible: Set[str] | None = None,
     exclude: Set[str] | None = None,
     lookback: int = 30,
+    short_universe: str = "top20",
 ) -> list[str]:
-    """Rank eligible point-in-time Top20 coins from weakest trailing return."""
+    """Rank eligible coins from the selected point-in-time short pool."""
     if lookback < 1:
         raise ValueError("lookback must be positive")
+    if short_universe not in {"top20", "top50", "21-50"}:
+        raise ValueError(f"unsupported short_universe: {short_universe}")
     date = _as_utc(as_of)
-    members = _members_at(universe, date)
+    if short_universe == "top20":
+        members = _members_at(universe, date)
+    else:
+        frame = universe.copy()
+        if "universe_rank" not in frame.columns:
+            raise ValueError("a wider short universe requires universe_rank")
+        frame["rebalance_date"] = pd.DatetimeIndex(
+            [_as_utc(value) for value in frame["rebalance_date"]]
+        )
+        prior = frame.loc[frame["rebalance_date"] <= date, "rebalance_date"]
+        if prior.empty:
+            return []
+        snapshot = frame.loc[frame["rebalance_date"] == prior.max()].copy()
+        rank_column = (
+            "original_rank"
+            if short_universe == "21-50" and "original_rank" in snapshot.columns
+            else "universe_rank"
+        )
+        ranks = pd.to_numeric(snapshot[rank_column], errors="coerce")
+        if ranks.isna().any():
+            raise ValueError(f"short universe contains an invalid {rank_column}")
+        if short_universe == "top50":
+            snapshot = snapshot.loc[ranks <= 50]
+        else:
+            snapshot = snapshot.loc[(ranks >= 21) & (ranks <= 50)]
+        members = {str(value) for value in snapshot["coin_id"].dropna().astype(str)}
     if eligible is not None:
         eligible_folded = {str(value).casefold() for value in eligible}
         members = {member for member in members if member.casefold() in eligible_folded}
@@ -2079,8 +2107,9 @@ def build_cross_sectional_weak_short_schedule(
     funding_threshold: float = -0.0002,
     funding_lookback: int = 3,
     anchor: object | None = None,
+    short_universe: str = "top20",
 ) -> dict[pd.Timestamp, pd.Series]:
-    """Build the pre-registered weekly bottom-four Top20 short schedule."""
+    """Build the weekly weak-four schedule from an explicit short pool."""
     if lookback < 1:
         raise ValueError("lookback must be positive")
     if rebalance_days < 1:
@@ -2131,6 +2160,7 @@ def build_cross_sectional_weak_short_schedule(
             eligible=eligible,
             exclude=holdings,
             lookback=lookback,
+            short_universe=short_universe,
         )
         selected: list[str] = []
         for asset in ranked:

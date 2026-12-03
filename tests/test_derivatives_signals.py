@@ -2836,3 +2836,120 @@ def test_cross_sectional_residual_momentum_can_skip_recent_observations() -> Non
     assert with_skip[index[-1]]["B"] == pytest.approx(-0.1)
     assert without_skip[index[-1]]["A"] == pytest.approx(-0.1)
     assert without_skip[index[-1]]["B"] == pytest.approx(0.1)
+
+
+def _wide_weak_short_fixture():
+    dates = pd.date_range("2026-01-01", periods=22, freq="D", tz="UTC")
+    assets = ["held", "top-weak", "outer-weak", "outer-next", "strong"]
+    slopes = [0.0, -1.0, -4.0, -3.0, 3.0]
+    prices = pd.DataFrame(
+        {
+            asset: [100.0 + slope * i for i in range(len(dates))]
+            for asset, slope in zip(assets, slopes, strict=True)
+        },
+        index=dates,
+    )
+    anchor = dates[14]
+    universe = pd.DataFrame(
+        {
+            "rebalance_date": [anchor] * len(assets),
+            "coin_id": assets,
+            # Executable final ranks do not redefine original CMC ranks
+            # for the 21-50 mechanism control.
+            "universe_rank": [1, 2, 1, 2, 51],
+            "original_rank": [1, 2, 21, 22, 51],
+        }
+    )
+    funding = pd.DataFrame(0.0, index=dates[11:15], columns=assets)
+    return dates, anchor, prices, universe, funding
+
+
+def test_weak_short_top50_can_select_an_outer_weak_asset_without_shorting_a_long() -> None:
+    from atlas20.derivatives.signals import build_cross_sectional_weak_short_schedule
+
+    dates, anchor, prices, universe, funding = _wide_weak_short_fixture()
+    schedule = build_cross_sectional_weak_short_schedule(
+        prices,
+        universe,
+        {anchor: pd.Series({"held": 0.5})},
+        calendar=dates,
+        funding_rates=funding,
+        eligible=set(prices.columns),
+        short_count=2,
+        anchor=anchor,
+        short_universe="top50",
+    )
+
+    assert schedule[anchor].to_dict() == {
+        "outer-weak": pytest.approx(0.025),
+        "outer-next": pytest.approx(0.025),
+    }
+
+
+def test_weak_short_21_to_50_rejects_top20_and_keeps_the_long_exclusion() -> None:
+    from atlas20.derivatives.signals import build_cross_sectional_weak_short_schedule
+
+    dates, anchor, prices, universe, funding = _wide_weak_short_fixture()
+    schedule = build_cross_sectional_weak_short_schedule(
+        prices,
+        universe,
+        {anchor: pd.Series({"outer-weak": 0.5})},
+        calendar=dates,
+        funding_rates=funding,
+        eligible=set(prices.columns),
+        short_count=2,
+        anchor=anchor,
+        short_universe="21-50",
+    )
+
+    assert schedule[anchor].to_dict() == {"outer-next": pytest.approx(0.025)}
+
+
+def test_weak_short_21_to_50_supports_an_unbound_pit_universe() -> None:
+    from atlas20.derivatives.signals import build_cross_sectional_weak_short_schedule
+
+    dates, anchor, prices, universe, funding = _wide_weak_short_fixture()
+    universe = universe.drop(columns="original_rank")
+    universe["universe_rank"] = [1, 2, 21, 22, 51]
+    schedule = build_cross_sectional_weak_short_schedule(
+        prices, universe, {}, calendar=dates, funding_rates=funding,
+        eligible=set(prices.columns), short_count=2, anchor=anchor,
+        short_universe="21-50",
+    )
+    assert schedule[anchor].to_dict() == {
+        "outer-weak": pytest.approx(0.025),
+        "outer-next": pytest.approx(0.025),
+    }
+
+
+def test_weak_short_rejects_an_unknown_universe_instead_of_silently_using_top20() -> None:
+    from atlas20.derivatives.signals import build_cross_sectional_weak_short_schedule
+
+    dates, anchor, prices, universe, funding = _wide_weak_short_fixture()
+    with pytest.raises(ValueError, match="short_universe"):
+        build_cross_sectional_weak_short_schedule(
+            prices,
+            universe,
+            {},
+            calendar=dates,
+            funding_rates=funding,
+            eligible=set(prices.columns),
+            anchor=anchor,
+            short_universe="top100",
+        )
+
+
+def test_funding_rank_excludes_ineligible_assets_from_the_cross_section() -> None:
+    from atlas20.derivatives.signals import funding_rank_percentile
+
+    day = pd.Timestamp("2026-01-10", tz="UTC")
+    assets = ["a", "b", "c", "d", "e", "ineligible"]
+    funding = pd.DataFrame(
+        {asset: [0.0001 * (i + 1)] for i, asset in enumerate(assets)},
+        index=pd.DatetimeIndex(["2026-01-08T00:00:00Z", "2026-01-09T00:00:00Z"]),
+    )
+    universe = pd.DataFrame({"rebalance_date": [day] * len(assets), "coin_id": assets})
+
+    assert funding_rank_percentile(
+        funding, universe, "a", as_of=day, eligible=set(assets[:-1]), lookback_days=7
+    ) == pytest.approx(0.2)

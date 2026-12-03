@@ -992,6 +992,7 @@ def build_regime_short_schedules(
     *,
     market: Any,
     universe: pd.DataFrame,
+    short_universe_frame: pd.DataFrame | None = None,
     index: pd.DatetimeIndex,
     long_raw: Mapping[pd.Timestamp, pd.Series],
     long_targets: Mapping[pd.Timestamp, pd.Series],
@@ -1002,6 +1003,8 @@ def build_regime_short_schedules(
     non_bear_mode: str = "h5_exit",
     bear_funding_threshold: float | None = None,
     funding_positive_only: bool = False,
+    short_universe: str = "top20",
+    bear_lookback_days: int | None = None,
 ) -> tuple[
     dict[pd.Timestamp, pd.Series],
     pd.DataFrame,
@@ -1018,13 +1021,13 @@ def build_regime_short_schedules(
     )
     bear_schedule = build_cross_sectional_weak_short_schedule(
         market.price,
-        universe,
+        universe if short_universe_frame is None else short_universe_frame,
         long_targets,
         calendar=index,
         funding_rates=funding if not funding.empty else None,
         eligible=available,
         short_available=lambda asset, date: _short_mark_available(mark_candles, asset, date),
-        lookback=int(FROZEN_CONFIG["bear_lookback_days"]),
+        lookback=bear_lookback_days or int(FROZEN_CONFIG["bear_lookback_days"]),
         rebalance_days=int(FROZEN_CONFIG["bear_rebalance_days"]),
         short_count=int(FROZEN_CONFIG["bear_short_count"]),
         per_asset_weight=float(FROZEN_CONFIG["bear_per_asset_weight"]),
@@ -1035,6 +1038,7 @@ def build_regime_short_schedules(
         ),
         funding_lookback=int(FROZEN_CONFIG["bear_funding_lookback_settlements"]),
         anchor=start_date,
+        short_universe=short_universe,
     )
     if non_bear_mode == "high_funding":
         exit_schedule = build_cross_sectional_funding_short_schedule(
@@ -1723,6 +1727,7 @@ def build_short_targets_for_trial(
     trial_id: str,
     market: Any,
     universe: pd.DataFrame,
+    short_universe_frame: pd.DataFrame | None = None,
     index: pd.DatetimeIndex,
     long_raw: Mapping[pd.Timestamp, pd.Series],
     long_targets: Mapping[pd.Timestamp, pd.Series],
@@ -1732,6 +1737,8 @@ def build_short_targets_for_trial(
     start_date: str,
     short_funding: pd.DataFrame | None = None,
     profit_lock_audit: pd.DataFrame | None = None,
+    short_universe: str = "top20",
+    bear_lookback_days: int | None = None,
 ):
     if trial_id == LS28_CANDIDATE_ID:
         priority, audit, bear, exit_schedule, _ = build_priority_short_schedules(
@@ -1762,6 +1769,7 @@ def build_short_targets_for_trial(
     base_short = build_regime_short_schedules(
         market=market,
         universe=universe,
+        short_universe_frame=short_universe_frame,
         index=index,
         long_raw=long_raw,
         long_targets=long_targets,
@@ -1778,6 +1786,8 @@ def build_short_targets_for_trial(
             else None
         ),
         funding_positive_only=trial_id in CROSS_VENUE_FUNDING_TRIALS,
+        short_universe=short_universe,
+        bear_lookback_days=bear_lookback_days,
     )
     if trial_id in REVERSAL_SHORT_TRIALS:
         if profit_lock_audit is None:

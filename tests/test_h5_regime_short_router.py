@@ -94,3 +94,12 @@ def test_apply_dvol_long_risk_off_uses_same_signal_day_close() -> None:
     assert audit["risk_off"].tolist() == [False, True, False]
     assert audit["target_gross_before"].tolist() == [0.75, 0.75, 0.75]
     assert audit["target_gross_after"].tolist() == [0.75, 0.0, 0.75]
+
+
+def test_short_trial_passes_the_separate_pool_only_to_the_bear_weak_four() -> None:
+    import inspect
+    from scripts.run_h5_regime_short_router import build_short_targets_for_trial
+
+    source = inspect.getsource(build_short_targets_for_trial)
+    assert "short_universe_frame=short_universe_frame" in source
+    assert "short_universe=short_universe" in source

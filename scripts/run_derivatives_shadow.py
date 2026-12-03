@@ -21,7 +21,7 @@ import hashlib
 import json
 from pathlib import Path
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Iterable, Mapping
 
 import numpy as np
@@ -48,7 +48,8 @@ from atlas20.derivatives.signals import (  # noqa: E402
     combine_long_with_cash_budgeted_short,
     scale_long_targets,
 )
-from atlas20.derivatives.top50_readiness import (  # noqa: E402
+from atlas20.derivatives.top50_readiness import (
+    SelectionMember,  # noqa: E402
     ReadyTop20,
     bind_executable_top20_history,
     load_ready_top20_history,
@@ -201,6 +202,31 @@ def _targets_executing_after(
         )
         >= start
     }
+
+
+def resolve_auxiliary_data_path(config_path: str, relative: str) -> Path:
+    """Resolve research inputs from the selected config, not the caller's cwd."""
+
+    return (Path(config_path).resolve().parent.parent / relative).resolve()
+
+
+def validate_bear_lookback(value: int | None) -> int | None:
+    """Return a predeclared weak-short lookback override, never a silent default change."""
+
+    if value is None:
+        return None
+    if int(value) < 1:
+        raise ValueError("bear lookback must be positive")
+    return int(value)
+
+
+def validate_short_universe(value: str) -> str:
+    """Allow only the pre-registered short pools; default remains Top20."""
+
+    mode = str(value).strip().lower()
+    if mode not in {"top20", "top50", "21-50"}:
+        raise ValueError(f"unsupported short universe: {value}")
+    return mode
 
 
 def _shadow_targets(
@@ -1085,6 +1111,18 @@ def main() -> None:
         default=None,
         help="latest completed signal date; default is the latest complete mark day",
     )
+    parser.add_argument(
+        "--short-universe",
+        choices=("top20", "top50", "21-50"),
+        default="top20",
+        help="bear weak-four candidate pool; long H5 and funding-exit stay Top20",
+    )
+    parser.add_argument(
+        "--bear-lookback-days",
+        type=int,
+        default=None,
+        help="explicit research-only weak-short lookback; default remains frozen 14D",
+    )
     parser.add_argument("--cost-bps", type=float, default=20.0)
     parser.add_argument("--capital", type=float, default=1000.0)
     parser.add_argument(
@@ -1221,6 +1259,14 @@ def main() -> None:
         venue_leverage = _resolve_venue_leverage(args.venue_leverage)
     except ValueError as exc:
         parser.error(str(exc))
+    try:
+        short_universe = validate_short_universe(args.short_universe)
+    except ValueError as exc:
+        parser.error(str(exc))
+    try:
+        bear_lookback = validate_bear_lookback(args.bear_lookback_days)
+    except ValueError as exc:
+        parser.error(str(exc))
     tracked_spec = str(args.tracked_spec or args.trial_id).strip()
     if not tracked_spec:
         parser.error("tracked_spec must not be empty")
@@ -1327,10 +1373,12 @@ def main() -> None:
         )
 
     ready_top20: ReadyTop20 | None = None
-    ready_top20_history: dict[object, ReadyTop20] = {}
+    ready_top20_history: dict[date, ReadyTop20] = {}
     executable_universe_evidence: dict[str, object] | None = None
     executable_universe_history: dict[str, object] | None = None
     universe_size = 20
+    ready_short_members: dict[date, tuple[SelectionMember, ...]] = {}
+    research_short_universe = None
     if args.top50_readiness is not None:
         config_for_inputs = load_config(args.config)
         processed_dir = config_for_inputs.resolve_path(
@@ -1364,6 +1412,19 @@ def main() -> None:
             ),
         )
         executable_universe_evidence = _executable_universe_evidence(ready_top20)
+        if short_universe != "top20":
+            _, ready_short_history = load_ready_top20_history(
+                args.top50_readiness,
+                expected_as_of=end_date.date(),
+                expected_fingerprint=args.expected_top50_fingerprint,
+                panel_path=processed_dir / "panel_daily.csv",
+                metadata_path=processed_dir / "metadata.csv",
+                symbol_map_path=args.raw_dir / "symbol_map.csv",
+                require_current_inputs=bool(args.require_top50_current_inputs),
+                include_top50=True,
+            )
+            ready_short_members = {day: ready.members for day, ready in ready_short_history.items()}
+            research_short_universe = _executable_universe_history_evidence(ready_short_history)
         executable_universe_history = _executable_universe_history_evidence(
             ready_top20_history
         )
@@ -1376,15 +1437,25 @@ def main() -> None:
     )
     if ready_top20 is not None:
         try:
-            universe = bind_executable_top20_history(
-                universe,
-                ready_top20_history,
+            long_universe = bind_executable_top20_history(universe, ready_top20_history)
+            short_pool = (
+                bind_executable_top20_history(
+                    universe,
+                    ready_top20_history,
+                    short_universe=short_universe,
+                    ready_members=ready_short_members,
+                )
+                if short_universe != "top20"
+                else long_universe
             )
         except ValueError as exc:
             raise SystemExit(f"ready Top20 binding failed: {exc}") from exc
+    else:
+        long_universe = universe
+        short_pool = universe
     if index.empty:
         raise SystemExit("the processed market panel has no rows in the requested window")
-    _, _, built, _ = _resolve_build(market, universe, index, None)
+    _, _, built, _ = _resolve_build(market, long_universe, index, None)
     long_raw = _long_targets_from_build(built, index)
     available = set(marks)
     restricted, dropped = _restrict_targets(
@@ -1403,10 +1474,15 @@ def main() -> None:
     funding = _funding_for_source(
         args.funding_source,
         raw_dir=args.raw_dir,
-        binance_dir=Path("data/raw/binance_funding"),
+        binance_dir=resolve_auxiliary_data_path(args.config, "data/raw/binance_funding"),
         symbol_map=symbol_map,
         coins=set(market.price.columns),
     )
+    if args.funding_source != "zero" and funding.empty:
+        raise SystemExit(
+            f"requested funding source {args.funding_source} loaded no observations; "
+            "refusing to relabel missing funding as zero"
+        )
     if not funding.empty:
         funding = funding.dropna(how="all").loc[:, funding.notna().any(axis=0)]
     funding_last = _funding_last_timestamp(funding)
@@ -1428,6 +1504,7 @@ def main() -> None:
             trial_id=args.trial_id,
             market=market,
             universe=universe,
+            short_universe_frame=short_pool,
             index=index,
             long_raw=long_raw,
             long_targets=long_targets,
@@ -1437,6 +1514,8 @@ def main() -> None:
             start_date=str(warmup_start.date()),
             short_funding=funding,
             profit_lock_audit=profit_lock_audit,
+            short_universe=short_universe,
+            bear_lookback_days=bear_lookback,
         )
         short_targets = _cap_short_schedule(
             short_targets,
@@ -1871,6 +1950,10 @@ def main() -> None:
         ),
         "research_only": True,
         "live_execution": False,
+        "short_universe": short_universe,
+        "bear_lookback_days": bear_lookback or int(FROZEN_CONFIG["bear_lookback_days"]),
+        "research_track": tracked_spec,
+        "research_universe_history": research_short_universe,
         "start": str(start),
         "warmup_start": str(warmup_start),
         "end_date": str(end_date),
@@ -2032,6 +2115,8 @@ def main() -> None:
                 ),
                 "research_only": True,
                 "live_execution": False,
+                "short_universe": short_universe,
+                "research_track": tracked_spec,
                 "last_mark": str(last_mark),
                 "staleness_hours": float(staleness_hours),
                 "index_end_date": str(end_date.date()),
@@ -2219,6 +2304,8 @@ def main() -> None:
             if args.trial_id == LS57_CANDIDATE_ID
             else "- frozen long/short book: H5 1.25x baseline"
         ),
+        f"- research track: {tracked_spec}",
+        f"- bear weak-four short pool: {short_universe}; long H5 and funding-exit: Top20",
         f"- execution profile: short_scale {short_scale:g}x, gross cap {max_total_gross:g}x, "
         f"margin cap {max_margin_utilization:.0%}, venue leverage {venue_leverage:g}x",
         f"- cost: {float(args.cost_bps):g} bps; capital reference: {args.capital:,.0f} units",

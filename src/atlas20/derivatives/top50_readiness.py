@@ -238,6 +238,7 @@ def load_ready_top20(
     metadata_path: Path | None = None,
     symbol_map_path: Path | None = None,
     require_current_inputs: bool = False,
+    include_top50: bool = False,
 ) -> ReadyTop20:
     """Load one authenticated READY payload for signal membership.
 
@@ -298,7 +299,7 @@ def load_ready_top20(
                 )
 
     members: list[SelectionMember] = []
-    for item in payload["top20"]:
+    for item in payload["members" if include_top50 else "top20"]:
         if not isinstance(item, dict):
             raise ValueError("ready Top20 members must be objects")
         members.append(
@@ -349,6 +350,7 @@ def load_ready_top20_history(
     metadata_path: Path | None = None,
     symbol_map_path: Path | None = None,
     require_current_inputs: bool = False,
+    include_top50: bool = False,
 ) -> tuple[ReadyTop20, dict[date, ReadyTop20]]:
     """Load one pinned READY payload and every archived READY day it covers.
 
@@ -366,6 +368,7 @@ def load_ready_top20_history(
         metadata_path=metadata_path,
         symbol_map_path=symbol_map_path,
         require_current_inputs=require_current_inputs,
+        include_top50=include_top50,
     )
     history_dir = (
         current.source_path.parent
@@ -389,6 +392,7 @@ def load_ready_top20_history(
             archived = load_ready_top20(
                 archived_path,
                 expected_as_of=archived_day,
+                include_top50=include_top50,
             )
             if archived_day == current.as_of and (
                 archived.fingerprint != current.fingerprint
@@ -492,6 +496,9 @@ def bind_executable_top20(
 def bind_executable_top20_history(
     universe: pd.DataFrame,
     ready_by_date: Mapping[date, ReadyTop20],
+    *,
+    short_universe: str = "top20",
+    ready_members: Mapping[date, tuple[SelectionMember, ...]] | None = None,
 ) -> pd.DataFrame:
     """Bind every READY-covered day to the membership published that day.
 
@@ -500,6 +507,88 @@ def bind_executable_top20_history(
     READY archive is a hard error: falling back to a later or ordinary universe
     would silently restate an already observed signal.
     """
+
+    if short_universe not in {"top20", "top50", "21-50"}:
+        raise ValueError(f"unsupported short_universe: {short_universe}")
+    if short_universe != "top20":
+        if not ready_members or any(
+            len(ready_members.get(day, ())) != TOP50_SIZE for day in ready_by_date
+        ):
+            raise ValueError("a wider short pool requires authenticated READY members")
+        work = universe.copy()
+        work["rebalance_date"] = (
+            pd.to_datetime(work["rebalance_date"], utc=True)
+            .dt.tz_convert(None)
+            .dt.normalize()
+        )
+        earliest = min(ready_by_date)
+        rows: list[pd.DataFrame] = []
+        for raw_day in sorted(pd.DatetimeIndex(work["rebalance_date"].unique())):
+            day = pd.Timestamp(raw_day)
+            snapshot = work.loc[work["rebalance_date"] == day].copy()
+            if day.date() < earliest:
+                snapshot = snapshot.sort_values("universe_rank", kind="stable").head(TOP50_SIZE)
+                # Before READY coverage, universe_rank is the unmodified
+                # point-in-time CMC rank. There is no executable backfill.
+                snapshot["original_rank"] = snapshot["universe_rank"].to_numpy()
+                snapshot["universe_rank"] = range(1, len(snapshot) + 1)
+            else:
+                members = ready_members.get(day.date())
+                if members is None:
+                    raise ValueError(f"missing READY snapshot for {day.date()} while binding short pool")
+                by_coin = snapshot.set_index("coin_id", drop=False)
+                selected = []
+                for member in members:
+                    row = (
+                        by_coin.loc[member.coin_id].copy()
+                        if member.coin_id in by_coin.index
+                        else pd.Series({"rebalance_date": day, "coin_id": member.coin_id}, dtype=object)
+                    )
+                    row["universe_rank"] = member.final_rank
+                    # The executable pool is compacted after unavailable
+                    # contracts are skipped. Preserve original CMC rank for
+                    # the 21-50 mechanism control rather than conflating the
+                    # two coordinate systems.
+                    row["original_rank"] = (
+                        member.original_rank
+                        if day.date() >= earliest
+                        else row["universe_rank"]
+                    )
+                    selected.append(row)
+                snapshot = pd.DataFrame(selected).reset_index(drop=True)
+            rows.append(snapshot)
+        bound = pd.concat(rows, ignore_index=True).sort_values(
+            ["rebalance_date", "universe_rank"], kind="stable"
+        ).reset_index(drop=True)
+        # READY is the historical executable-membership authority. The mutable
+        # processed panel may later change provider-vote/liquidity screening;
+        # it must not evict a member that was actually eligible on that day.
+        # Only identity fields are rebound here. Prices and all return inputs
+        # continue to come from the point-in-time market frame.
+        original = universe.copy()
+        original["rebalance_date"] = (
+            pd.to_datetime(original["rebalance_date"], utc=True)
+            .dt.tz_convert(None).dt.normalize()
+        )
+        metadata_columns = [column for column in original.columns if column not in {
+            "rebalance_date", "coin_id", "universe_rank", "original_rank"
+        }]
+        identities = original.loc[:, ["rebalance_date", "coin_id", *metadata_columns]].drop_duplicates(
+            ["rebalance_date", "coin_id"], keep="last"
+        )
+        bound = bound.drop(columns=[column for column in metadata_columns if column in bound.columns])
+        merged = bound.merge(
+            identities,
+            on=["rebalance_date", "coin_id"],
+            how="left",
+            validate="one_to_one",
+        )
+        # READY certifies the original CMC rank even if the mutable screened
+        # universe later omits that member. The rank selector must consume
+        # this certificate, not mistake an unavailable screened-universe row
+        # for an unknown historical rank.
+        merged["original_rank"] = bound["original_rank"].to_numpy()
+        return merged
 
     required = {"rebalance_date", "coin_id", "universe_rank"}
     missing_columns = required.difference(universe.columns)
