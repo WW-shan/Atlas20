@@ -266,7 +266,9 @@ def test_wrappers_fail_closed_without_a_track_profile(tmp_path: Path) -> None:
 
     wrapper_shells = {
         "run_derivatives_daily.sh": shells,
-        "run_live_monitor.sh": [zsh] if zsh is not None else shells,
+        # Keep the POSIX path covered even on macOS, where zsh exists. This
+        # catches shell builtins that work in launchd but not under CI's sh.
+        "run_live_monitor.sh": shells,
     }
     for wrapper, selected_shells in wrapper_shells.items():
         for shell in selected_shells:

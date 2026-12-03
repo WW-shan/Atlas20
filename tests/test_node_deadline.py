@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import shutil
 import subprocess
+import sys
 import time
 from datetime import datetime, timedelta, timezone
 import os
@@ -68,16 +70,31 @@ def test_already_crossed_deadline_never_starts_the_command(tmp_path: Path) -> No
 
 
 def test_data_wrapper_returns_the_deadline_failure_status(tmp_path: Path) -> None:
+    # CI installs the package without creating the production .venv. Keep the
+    # wrapper's production default unchanged but exercise the same entrypoint
+    # with an explicitly selected interpreter.
+    project = tmp_path / "project"
+    (project / "ops").mkdir(parents=True)
+    (project / "scripts").mkdir()
+    shutil.copy2(
+        PROJECT_ROOT / "ops" / "run_derivatives_data.sh",
+        project / "ops" / "run_derivatives_data.sh",
+    )
+    shutil.copy2(
+        PROJECT_ROOT / "scripts" / "run_node_deadline.py",
+        project / "scripts" / "run_node_deadline.py",
+    )
     env = {
         **os.environ,
-        "ATLAS20_PROJECT_ROOT": str(PROJECT_ROOT),
+        "ATLAS20_PROJECT_ROOT": str(project),
+        "ATLAS20_PYTHON": sys.executable,
         "ATLAS20_DATA_DEADLINE_UTC": "2026-11-24T00:50:00+00:00",
         "ATLAS20_TRACK_PROFILE": "ls104-g175-m090",
     }
 
     result = subprocess.run(
-        ["/bin/sh", str(PROJECT_ROOT / "ops" / "run_derivatives_data.sh")],
-        cwd=PROJECT_ROOT,
+        ["/bin/sh", str(project / "ops" / "run_derivatives_data.sh")],
+        cwd=project,
         env=env,
         check=False,
         capture_output=True,

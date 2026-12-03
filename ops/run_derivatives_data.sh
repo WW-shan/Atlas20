@@ -14,7 +14,8 @@ set -eu
 PROJECT_ROOT="/Users/ww/Project/Atlas20"
 PROJECT_ROOT="${ATLAS20_PROJECT_ROOT:-$PROJECT_ROOT}"
 DEADLINE_UTC="${ATLAS20_DATA_DEADLINE_UTC:-$(date -u +%Y-%m-%d)T00:50:00+00:00}"
+PYTHON_BIN="${ATLAS20_PYTHON:-$PROJECT_ROOT/.venv/bin/python}"
 
-exec "$PROJECT_ROOT/.venv/bin/python" "$PROJECT_ROOT/scripts/run_node_deadline.py" \
+exec "$PYTHON_BIN" "$PROJECT_ROOT/scripts/run_node_deadline.py" \
   --deadline-utc "$DEADLINE_UTC" \
   -- /bin/sh "$PROJECT_ROOT/ops/run_derivatives_data_inner.sh"

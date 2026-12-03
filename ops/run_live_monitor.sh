@@ -23,7 +23,7 @@ export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
 
 for env_file in "$BITGET_ENV" "$TELEGRAM_ENV"; do
   if [ ! -r "$env_file" ]; then
-    print -u2 "missing credentials file: $env_file"
+    printf '%s\n' "missing credentials file: $env_file" >&2
     exit 1
   fi
 done
@@ -35,8 +35,8 @@ set +a
 
 if [ -z "${ATLAS20_TRACK_PROFILE+x}" ]; then
   if [ ! -r "$TRACK_ENV" ]; then
-    print -u2 "missing track profile file: $TRACK_ENV"
-    print -u2 "missing ATLAS20_TRACK_PROFILE; refusing to monitor"
+    printf '%s\n' "missing track profile file: $TRACK_ENV" >&2
+    printf '%s\n' "missing ATLAS20_TRACK_PROFILE; refusing to monitor" >&2
     exit 1
   fi
   set -a
@@ -47,7 +47,7 @@ fi
 cd "$PROJECT_ROOT"
 TRACK_PROFILE="${ATLAS20_TRACK_PROFILE:-}"
 if [ -z "$TRACK_PROFILE" ]; then
-  print -u2 "missing ATLAS20_TRACK_PROFILE; refusing to monitor"
+  printf '%s\n' "missing ATLAS20_TRACK_PROFILE; refusing to monitor" >&2
   exit 1
 fi
 case "$TRACK_PROFILE" in
@@ -72,7 +72,7 @@ case "$TRACK_PROFILE" in
     PRIOR_ORDER_REGISTRY="reports/ls45_live_g175_live/prior_track_order_registry.json"
     ;;
   *)
-    print -u2 "unknown ATLAS20_TRACK_PROFILE: $TRACK_PROFILE"
+    printf '%s\n' "unknown ATLAS20_TRACK_PROFILE: $TRACK_PROFILE" >&2
     exit 1
     ;;
 esac
