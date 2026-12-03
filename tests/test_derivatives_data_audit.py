@@ -1345,3 +1345,73 @@ def test_provenance_fingerprint_is_independent_of_raw_dir_path_spelling(
 
     assert first.provenance["files"] == second.provenance["files"]
     assert first.provenance["fingerprint"] == second.provenance["fingerprint"]
+
+
+def _future_listing_fixture(tmp_path: Path, *, old_tail_missing: bool = False):
+    paths = _fixture(tmp_path)
+    symbol_map = pd.read_csv(paths["symbol_map"])
+    new = symbol_map.iloc[[0]].copy()
+    for column, value in {
+        "coin_id": "new-coin", "panel_symbol": "NEW", "bitget_symbol": "NEWUSDT",
+        "base_coin": "NEW", "fund_interval": 8,
+    }.items():
+        new[column] = value
+    pd.concat([symbol_map, new], ignore_index=True).to_csv(paths["symbol_map"], index=False)
+    contracts = json.loads((paths["raw"] / "contracts.json").read_text())
+    contract = dict(contracts[0])
+    contract.update({"symbol": "NEWUSDT", "baseCoin": "NEW"})
+    (paths["raw"] / "contracts.json").write_text(json.dumps([*contracts, contract]))
+    index = pd.date_range("2026-11-14T03:00:00Z", periods=3, freq="h")
+    frame = pd.DataFrame({
+        "open_time": index, "open": 100.0, "high": 101.0, "low": 99.0, "close": 100.0,
+        "volume": 10.0, "quote_volume": 1000.0,
+    })
+    frame.to_csv(paths["raw"] / "candles" / "NEWUSDT_mark.csv", index=False)
+    funding = pd.read_csv(paths["raw"] / "funding" / "bitcoin.csv")
+    funding["symbol"] = "NEWUSDT"
+    funding.to_csv(paths["raw"] / "funding" / "new-coin.csv", index=False)
+    if old_tail_missing:
+        btc = pd.read_csv(paths["raw"] / "candles" / "BTCUSDT_mark.csv")
+        btc.iloc[:-3].to_csv(paths["raw"] / "candles" / "BTCUSDT_mark.csv", index=False)
+    return paths
+
+
+def test_historical_audit_does_not_require_marks_before_observed_coverage(tmp_path) -> None:
+    paths = _future_listing_fixture(tmp_path)
+    report = _audit(paths, historical_panel_day=pd.Timestamp("2026-11-13").date())
+
+    assert not any(item.startswith("marks.new-coin.") for item in report.hard_failures)
+    assert not any(item.startswith("funding.new-coin.") for item in report.hard_failures)
+    assert report.summary["historical_assets_without_mark_coverage"] == ["new-coin"]
+    assert not any(item.startswith("marks.bitcoin.last_bar") for item in report.hard_failures)
+
+
+def test_historical_audit_keeps_an_old_assets_missing_tail_as_a_failure(tmp_path) -> None:
+    paths = _future_listing_fixture(tmp_path, old_tail_missing=True)
+    report = _audit(paths, historical_panel_day=pd.Timestamp("2026-11-13").date())
+
+    assert any(item.startswith("marks.bitcoin.last_bar") for item in report.hard_failures)
+
+
+def test_historical_audit_includes_a_mark_starting_on_the_last_required_bar(tmp_path) -> None:
+    paths = _future_listing_fixture(tmp_path)
+    path = paths["raw"] / "candles" / "NEWUSDT_mark.csv"
+    marks = pd.read_csv(path)
+    marks["open_time"] = pd.date_range(
+        "2026-11-13T23:00:00Z", periods=len(marks), freq="h"
+    ).astype(str)
+    marks.to_csv(path, index=False)
+
+    report = _audit(paths, historical_panel_day=pd.Timestamp("2026-11-13").date())
+
+    assert report.summary["historical_assets_without_mark_coverage"] == []
+    assert not any(item.startswith("marks.new-coin.") for item in report.hard_failures)
+    assert not any(item.startswith("marks.new-coin.required_bar") for item in report.hard_failures)
+
+
+def test_live_audit_does_not_apply_the_historical_listing_boundary(tmp_path) -> None:
+    paths = _future_listing_fixture(tmp_path)
+    report = _audit(paths)
+
+    assert report.summary["historical_assets_without_mark_coverage"] == []
+    assert any(item.startswith("marks.new-coin.no_future") for item in report.hard_failures)

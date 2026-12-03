@@ -197,7 +197,13 @@ def _check(
             report.warnings.append(f"{name}: {detail}")
 
 
-def _read_panel(path: Path, report: DataAuditReport, now: datetime) -> pd.DataFrame | None:
+def _read_panel(
+    path: Path,
+    report: DataAuditReport,
+    now: datetime,
+    *,
+    historical: bool = False,
+) -> pd.DataFrame | None:
     if not path.is_file():
         _check(report, "panel.exists", False, f"missing panel {path}")
         return None
@@ -238,7 +244,14 @@ def _read_panel(path: Path, report: DataAuditReport, now: datetime) -> pd.DataFr
     _check(report, "panel.unique_date_asset", not duplicate.any(), f"{int(duplicate.sum())} duplicate (date, coin_id) row(s)")
     if not frame.empty:
         future = frame["date"] > pd.Timestamp(now).normalize()
-        _check(report, "panel.no_future_dates", not future.any(), f"{int(future.sum())} future row(s)")
+        if historical:
+            # A cumulative point-in-time panel is expected to gain later
+            # completed days. Audit only the rows that existed at the replay
+            # boundary; do not confuse archived later observations with a
+            # signal-date lookahead.
+            frame = frame.loc[~future].copy()
+        else:
+            _check(report, "panel.no_future_dates", not future.any(), f"{int(future.sum())} future row(s)")
         invalid_price = ~np.isfinite(frame["price"].to_numpy(dtype=float)) | (frame["price"] <= 0.0)
         invalid_volume = ~np.isfinite(frame["volume_usd"].to_numpy(dtype=float)) | (frame["volume_usd"] < 0.0)
         invalid_cap = ~np.isfinite(frame["market_cap"].to_numpy(dtype=float)) | (frame["market_cap"] <= 0.0)
@@ -621,6 +634,11 @@ def _read_funding(
         except (OSError, json.JSONDecodeError):
             publication_assets = {}
     normal = symbol_map.loc[symbol_map["contract_status"].astype(str).str.lower().eq("normal")]
+    excluded_assets = set(
+        report.summary.get("historical_assets_without_mark_coverage") or ()
+    )
+    if excluded_assets:
+        normal = normal.loc[~normal["coin_id"].astype(str).isin(excluded_assets)]
     required_funding_assets = {
         str(asset).strip().lower()
         for asset in (required_assets if required_assets is not None else required_short_assets)
@@ -919,6 +937,44 @@ def _read_funding(
     return summary
 
 
+def _historical_assets_without_mark_coverage(
+    raw: Path,
+    symbol_map: pd.DataFrame,
+    cutoff: pd.Timestamp,
+) -> set[str]:
+    """Scope historical audits to series that have a mark by the cutoff.
+
+    This is an observed mark-coverage boundary, not a claim that the asset or
+    its CMC history did not exist. Normal validators still reject missing,
+    unreadable or malformed files and truncate-at-the-end live series. Later
+    observations are not evidence that a contract was tradeable in this
+    historical window.
+    """
+
+    future: set[str] = set()
+    normal = symbol_map.loc[
+        symbol_map["contract_status"].astype(str).str.lower().eq("normal")
+    ]
+    for row in normal.to_dict("records"):
+        path = raw / "candles" / f"{str(row['bitget_symbol']).strip().upper()}_mark.csv"
+        if not path.is_file():
+            continue
+        try:
+            frame = pd.read_csv(path, usecols=["open_time"])
+        except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError):
+            continue
+        if frame.empty:
+            continue
+        stamps = pd.to_datetime(frame["open_time"], utc=True, format="mixed", errors="coerce")
+        if stamps.isna().any() or stamps.empty:
+            continue
+        if bool((stamps <= cutoff).any()):
+            continue
+        if pd.Timestamp(stamps.min()) > cutoff:
+            future.add(str(row["coin_id"]))
+    return future
+
+
 def audit_derivatives_data(
     raw_dir: str | Path,
     panel_path: str | Path,
@@ -981,7 +1037,7 @@ def audit_derivatives_data(
             tzinfo=UTC,
         )
     report.summary["required_through"] = required_moment.isoformat()
-    panel = _read_panel(panel_file, report, moment)
+    panel = _read_panel(panel_file, report, moment, historical=historical_panel_day is not None)
     symbol_map = _read_symbol_map(symbol_file, report)
     contracts = _read_contracts(raw / "contracts.json", report)
     if panel is not None and symbol_map is not None:
@@ -1041,6 +1097,12 @@ def audit_derivatives_data(
 
     marks: dict[str, pd.DataFrame] = {}
     mark_paths: list[Path] = []
+    uncovered_assets: set[str] = set()
+    if symbol_map is not None and historical_panel_day is not None:
+        uncovered_assets = _historical_assets_without_mark_coverage(
+            raw, symbol_map, pd.Timestamp(required_moment)
+        )
+    report.summary["historical_assets_without_mark_coverage"] = sorted(uncovered_assets)
     if symbol_map is not None:
         normal = symbol_map.loc[symbol_map["contract_status"].astype(str).str.lower().eq("normal")]
         normal_assets = {
@@ -1062,6 +1124,8 @@ def audit_derivatives_data(
         )
         for row in normal.to_dict("records"):
             asset = str(row["coin_id"])
+            if asset in uncovered_assets:
+                continue
             symbol = str(row["bitget_symbol"]).strip().upper()
             contract = contracts.get(symbol)
             _check(report, f"contracts.{asset}.exists", contract is not None, f"missing contract {symbol}")
@@ -1202,7 +1266,10 @@ def audit_derivatives_data(
             duplicate = clean.index.duplicated(keep=False)
             _check(report, f"marks.{asset}.unique_time", not duplicate.any(), f"{int(duplicate.sum())} duplicate mark timestamp(s)")
             future = clean.index > pd.Timestamp(moment)
-            _check(report, f"marks.{asset}.no_future", not future.any(), f"{int(future.sum())} future mark timestamp(s)")
+            if historical_panel_day is not None:
+                clean = clean.loc[~future].copy()
+            else:
+                _check(report, f"marks.{asset}.no_future", not future.any(), f"{int(future.sum())} future mark timestamp(s)")
             invalid_price = (
                 clean.loc[:, ["open", "high", "low", "close"]] <= 0.0
             ).any().any()
