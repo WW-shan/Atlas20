@@ -7251,14 +7251,60 @@ monero **-22.95%**、zcash **-21.22%**、avalanche-2 **-19.66%**、uniswap **-15
 | `mypy --strict src/atlas20/api` | Success: no issues found in 76 source files |
 
 `audit-data-ls104` 在 07:45 UTC 复跑时为**红色**（42 项 funding `settlement_coverage`）。
-这是上表第 4 节确认的**真实陈旧缓存**，与本次改动无关；生产节点在 00:35 UTC 紧随刷新运行，
-该检查为绿。未刷新数据树，以免改变 `data_fingerprint` 破坏 manifest 绑定。
+这是**真实陈旧缓存**，与本次改动无关：数据节点 `derivatives-live-data` **未**传
+`--skip-funding`，funding 于 00:39 UTC 正常刷新（`funding_publication.json`
+`verified_at=00:39:20`，最新结算 `00:00`）；Bitget 随后在 04:00 发布新结算，缓存无该行，
+而审计期望上界随 `now` 推进到 04:00。实测 `--now 2026-12-04T00:45`（生产时点）为
+**PASS，0 hard / 0 warning**。未刷新数据树，以免改变 `data_fingerprint` 破坏 manifest 绑定。
 
-#### 6. 残余边界
+> 更正记录：本节初稿曾写"日常链路从不刷新 funding"。该表述**错误**，已删除。
+> `derivatives-live-data` 会刷新 funding（仅 `refresh_derivatives_data.py` 的
+> `_finalize_execution` 与 `run_top50_readiness.py` 才传 `--skip-funding`）。
 
-- 11-28 的"全平"已真实发生并产生费用，该日 PnL 已进入 journal 链，**不可追溯撤销**；
-  本节记录其定性，不修改历史账本。
+#### 6. 2026-11-28 交易日的表现口径（重要）
+
+11-28 的"全平"是**缺陷产物**，不是策略决策，因此该日的成交与 PnL **不得作为策略表现
+参考**：
+
+- 11-28 01:05 按错误账本 `ea13cf92` 平掉 BCH/ETH/UNI/ZEC 四条空头，产生真实手续费
+  （journal 记录 `fees_today=0.14390628`），当日 `day_pnl=-4.096184`；
+- 11-29 01:05 按正确账本 `87e9b758` 重新建立 AVAX/XMR 并恢复 UNI/ZEC；
+- 因此 **11-28 与 11-29 两日的净效应是"先错误平仓、再按正确信号重建"**，其手续费与
+  滑点是缺陷造成的**非策略成本**，已计入 journal PnL 链但**不可追溯撤销**。
+
+判定口径：
+1. 任何以 2026-11-28 单一交易日衡量策略表现的做法都是**无效**的；
+2. OOS 报告（`reports/ls45_live_g175/`）中的 `multiple=1.0174` 等指标**包含**上述非策略
+   成本，属保守口径，不得据此反推策略 alpha；
+3. 若需剔除该缺陷成本重算表现，必须显式标注为"剔除 11-28/11-29 缺陷往返后的口径"，
+   且**不能**替代原始 OOS 数字。
+
+#### 7. `audit-data-ls104` 在非生产时点复跑为红（已定性，非缺陷）
+
+`audit-data-ls104` 在 00:35 UTC（生产时点）为**绿**（实测 `--now 2026-12-04T00:45` →
+PASS，0 hard / 0 warning）。在 08:00 UTC 之后手动复跑会得到 42 项 funding
+`settlement_coverage` 硬失败，**这是真实陈旧缓存检测**：
+
+- 数据节点 00:30 UTC 运行 `derivatives-live-data`（该目标**未**传 `--skip-funding`），
+  funding 于 00:39 UTC 刷新，`funding_publication.json` 记录 `verified_at=00:39:20`，
+  当时最新结算为 `2026-12-04 00:00`；
+- Bitget 随后在 04:00 UTC 发布新结算，本地缓存无该行；
+- 审计的期望上界随 `now` 推进到 04:00，故报缺失。
+
+因此：**该红灯是"未刷新数据就复跑审计"的正确结果，不是代码缺陷，也不是误报。**
+处置口径：
+- 不要为它放宽 `settlement_coverage` 期望上界——那会削弱"缺失结算"的检出能力；
+- 需要复跑时，先跑 `make derivatives-live-data` 刷新 funding，再跑审计；
+- **禁止**为让审计变绿而单独刷新数据树后不复建信号：funding CSV 参与
+  `data_fingerprint`，指纹变化会让执行器与 `audit-live` 的
+  `manifest data_fingerprint = 当前输入指纹` 硬失败。正确顺序是
+  `derivatives-live-data` → `derivatives-ls104-signal`（重建 manifest）→ 审计。
+
+#### 8. 残余边界
+
 - `acknowledged_restatements.json` 只覆盖这一次已确认重述。任何新的同日期多 hash 仍会
   硬失败，必须先复核再登记。
 - `--preserve-existing-target-events`（信号层）与执行器 stale 身份门禁（执行层）现同时
   存在；两者都在 2026-11-30 的 `2b9db1ee` 才补齐，**11-29 那次两者皆缺**。
+- 11-28 缺陷的根因代码已被后续提交替换，但**未做历史二分定位**；本节依据是
+  "旧代码 + 当前数据"与"新代码 + 当前数据"结果一致这一隔离复现，而非逐提交回归。

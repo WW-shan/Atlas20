@@ -494,6 +494,40 @@ make audit-live-ls104
 
 ---
 
+## 8.1 已登记的历史目标事件重述（2026-11-27）
+
+`reports/ls45_live_g175_live/acknowledged_restatements.json` 登记了唯一一次已确认的
+目标事件重述：2026-11-27 的账本先被当时的信号代码错误构建为"全部平仓"
+（`ea13cf92`），随后按正确信号重建为"继续持有 UNI/ZEC 并新开 AVAX/XMR"（`87e9b758`）。
+
+- **当前账本与实盘 3 条空头是正确状态，不得回滚。**
+- `audit-live` 的"目标事件历史不可重述"与"冻结目标数量锚点不可改写"两项检查会把它
+  显示为已登记 note，而非硬失败。
+- 该登记**不是总开关**：未登记的重述、hash 对不上、同日期出现第三个 hash、或缺 `reason`
+  仍然硬失败。新增登记前必须先复核。
+- **2026-11-28 与 11-29 两日的成交与 PnL 是缺陷往返造成的非策略成本**，不得用于衡量
+  策略表现。详见 `RESEARCH.md` §00.166 第 6 节。
+
+## 8.2 手动复跑 `audit-data-ls104` 的正确顺序
+
+该审计在生产时点（00:35 UTC，紧随 00:30 数据节点）为绿。在 04:00 UTC 之后直接复跑会
+得到 42 项 funding `settlement_coverage` 硬失败——这是**真实陈旧缓存**，不是缺陷：
+
+- 数据节点刷新 funding 后，最新结算为 `00:00`；Bitget 之后在 `04:00` 发布新结算；
+- 审计的期望上界随当前时间推进到 `04:00`，故报缺失。
+
+正确顺序：
+
+```sh
+make derivatives-live-data        # 刷新 mark/market/funding
+make derivatives-ls104-signal     # 重建 manifest（funding CSV 参与 data_fingerprint）
+make audit-data-ls104             # 此时才应全绿
+```
+
+**禁止**只刷新数据树就跑审计或执行：funding CSV 参与 `data_fingerprint`，指纹变化会让
+执行器与 `audit-live` 的 `manifest data_fingerprint = 当前输入指纹` 硬失败。
+**禁止**为让审计变绿而放宽 `settlement_coverage` 的期望上界。
+
 ## 9. 日常监控
 
 每周至少看一次：
