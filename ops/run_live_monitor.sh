@@ -60,6 +60,7 @@ case "$TRACK_PROFILE" in
     HEALTH_JSON="reports/ls45_live_g125_live/health.json"
     AUDIT_JSON="reports/ls45_live_g125_live/audit.json"
     PRIOR_ORDER_REGISTRY=""
+    ACKNOWLEDGED_RESTATEMENTS=""
     ;;
   ls104-g175-m090)
     SPEC="PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090"
@@ -70,6 +71,7 @@ case "$TRACK_PROFILE" in
     HEALTH_JSON="reports/ls45_live_g175_live/health.json"
     AUDIT_JSON="reports/ls45_live_g175_live/audit.json"
     PRIOR_ORDER_REGISTRY="reports/ls45_live_g175_live/prior_track_order_registry.json"
+    ACKNOWLEDGED_RESTATEMENTS="reports/ls45_live_g175_live/acknowledged_restatements.json"
     ;;
   *)
     printf '%s\n' "unknown ATLAS20_TRACK_PROFILE: $TRACK_PROFILE" >&2
@@ -84,6 +86,11 @@ if [ -n "$PRIOR_ORDER_REGISTRY" ]; then
   PRIOR_ORDER_ARG=(--prior-track-registry "$PRIOR_ORDER_REGISTRY")
 fi
 
+RESTATEMENT_ARG=()
+if [ -n "$ACKNOWLEDGED_RESTATEMENTS" ]; then
+  RESTATEMENT_ARG=(--acknowledged-restatements "$ACKNOWLEDGED_RESTATEMENTS")
+fi
+
 exec .venv/bin/python scripts/monitor_live_track.py \
   --notify \
   --spec "$SPEC" \
@@ -93,4 +100,5 @@ exec .venv/bin/python scripts/monitor_live_track.py \
   --manifest-file "$MANIFEST_FILE" \
   --out "$HEALTH_JSON" \
   --audit-out "$AUDIT_JSON" \
-  "${PRIOR_ORDER_ARG[@]}"
+  "${PRIOR_ORDER_ARG[@]}" \
+  "${RESTATEMENT_ARG[@]}"

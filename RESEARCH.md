@@ -7167,3 +7167,98 @@ Top50 数据构建与默认 Top20 信号绑定，但不把研究池扩大到实�
 bootstrap 诊断保存在 `/tmp/atlas20_short_top50_20261203/`；该目录是本次可复核研究输出，不是
 live report。独立前向 OOS 不足、早期 proxy funding 和历史可交易映射快照限制仍然存在，未因
 审计修复而消失。
+
+### 00.166 2026-12-04 实盘目标事件历史重述定性与全链路加固
+
+本节明确**取代**此前任何把 2026-11-27 目标事件视为"账本被错误重述、应回滚"的表述。
+经隔离复现确认：**2026-11-28 01:05 执行所用的账本 `ea13cf92` 才是错误产物**，
+当前账本 `87e9b758` 与实盘 3 条空头是正确状态，不回滚。
+
+#### 1. 事实链
+
+| 时间（UTC） | 事件 |
+|---|---|
+| 2026-11-28 01:05 | 按 `ea13cf92` 执行：BCH/ETH/UNI/ZEC **全部平仓**，`status=ok` |
+| 2026-11-29 01:05 | 账本变为 `87e9b758`，同一 `signal_date=2026-11-27`，目标为**继续持有 UNI/ZEC 并新开 AVAX/XMR**，实盘按此执行 |
+| 2026-11-30 起 | `audit_live_track` 新增的"目标事件历史不可重述"检查使 `audit-live` 每日硬失败，`health.json` 持续告警 |
+
+#### 2. 根因：代码缺陷，不是数据漂移
+
+用 `git worktree` 隔离复现（`713362c6` 旧代码 vs HEAD 新代码，**同一份当前数据**）：
+
+```
+旧代码(713362c6) + 当前数据, end=2026-11-27 → AVAX/XMR OPEN + UNI/ZEC HOLD
+新代码(HEAD)     + 当前数据, end=2026-11-27 → AVAX/XMR OPEN + UNI/ZEC HOLD
+11-28 实际执行账本 ea13cf92               → BCH/ETH/UNI/ZEC 全部 CLOSE
+```
+
+两份代码在当前数据下给出**相同**的正确信号，而 11-28 当时执行的是"全平"。因此
+`ea13cf92` 是**当时**信号构建代码的缺陷产物（`oos_sleeve_audit.csv` 记录 2026-11-27
+`short_gross=0.0`，而当前重建为 `0.5`），而非事后数据漂移。
+
+以 2026-11-27 当日 point-in-time 输入独立复核：READY Top20 的 14D 弱势排序最弱为
+monero **-22.95%**、zcash **-21.22%**、avalanche-2 **-19.66%**、uniswap **-15.96%**，
+与 `87e9b758` 的选币方向一致。
+
+#### 3. 修复（全部 TDD，先 RED 后 GREEN）
+
+1. **历史重述显式登记**（`reports/ls45_live_g175_live/acknowledged_restatements.json`）
+   — 绑定精确 `(superseded, authoritative)` hash 对 + 理由 + 复现依据 + 影响。
+   `_restated_target_event_issues` 改为返回 `(hard_issues, notes)`。
+   **登记不是总开关**：未登记的重述、日期对但 hash 对不上、同日期出现第三个 hash、
+   或缺 `reason`（整个 registry 校验失败）**仍然硬失败**。
+2. **信号等价性审计盲区**（P1-1）— 原 `audit-signal-ls104` 只证明"账本能用今天输入重算"，
+   **不能**证明"账本就是被执行的那本"，因此 11-29 那次它是 pass 的。新增
+   `_execution_state_restatement_issues` 并接入 `main()`，信号节点与 live audit 共用同一不变量。
+3. **目标数量锚点不可改写**（P1-3）— `target_quantities` 定义"事件是否已完整应用"，
+   若对已应用日期被改写，完成判定会被静默回溯改义。执行器 `_write_state` 现随 run 行
+   持久化该锚点（此前 `state.runs` 不存该字段，检查为死代码），审计新增
+   `_event_quantity_history_issues`。
+4. **funding 末端边界回归测试**（P2-4）— 为 `_cap_short_schedule_at_funding_end` 补 2 个
+   边界测试（`funding_last` 恰在 signal_date+1d / 早于 signal_date）。
+5. **通知脚本 track 门禁**（P2-1）— `send_derivatives_signal.py` 的 `--spec` 改为必填，
+   消除"未指定即静默播报 LS45 回滚账本"的陷阱；两个裸 Makefile 目标改为显式传 `--spec`。
+6. **monitor 转发**（实战发现）— `monitor_live_track.py` 以子进程调用 audit，必须转发
+   `--acknowledged-restatements`，否则 19:00 巡检因 usage error 报"链路损坏"。
+
+#### 4. 明确撤回的三项（前提被实测推翻）
+
+- **数据审计 `settlement_coverage` 假失败**：原判为投影到未来的误报。实测 Bitget
+  **已发布** `2026-12-04 04:00` 结算而本地缓存仅到 `00:00`，42 个 hard failure 是
+  **真实陈旧缓存检测**。修改已 `git checkout` 撤回（且实测与原逻辑行为一致）。
+- **`missing-mark-policy=error`**：实测**直接打断生产信号构建**
+  （`ValueError: missing mark candle for held asset zcash at 2026-12-04 00:00`）。
+  信号节点 00:35 UTC 运行时 00:00 funding 已发布但 00:00 mark bar 未发布，引擎 union
+  index **必然**含一个无 mark 时间戳；`carry`(1h) 是结构性必需。已撤回。
+- **首日收益口径**：实测 `days == metric_days == 73 == 日历跨度`，首日收益正确按
+  `engine_capital` 计，`nav_multiple` 精确等于 cumprod。**无缺陷，未改动**。
+
+#### 5. 全链路实战验证（2026-12-04，真实 Bitget 账户，只读）
+
+| 节点 | 结果 |
+|---|---|
+| `audit-data-chain` | **PASS=53 WARN=0 FAIL=0** |
+| `audit-signal-ls104` | 84/84 行、差异 0、退出码 0；重述以 ⚠️ note 呈现 |
+| 信号审计负控（去掉 registry） | **退出码 1**，证明门禁真实生效 |
+| `audit-contract-specs-ls104` | **PASS**（31 快照、0 实质变更、3 观察变更均支持 4x） |
+| `audit_venue_symbols` | 102/102 映射、全部支持 4x、`issues=[]` |
+| `audit-live-ls104` | **45/45 通过、`hard_failures=0`、退出码 0** |
+| `monitor_live_track` | **`audit_exit=0`、`issues=[]`、"✅ 正常"** |
+| 执行器（无 `--live`） | 窗口外正确 fail closed；`--allow-late-execution` 下 **0 单**、gross 32.4% |
+| 通知脚本 | 无 `--spec` 退出码 1；显式 LS104 输出正确 4 空头账本 |
+| 全量测试 | **2915 passed, 1 skipped** |
+| `ruff check src tests scripts/` | All checks passed |
+| `mypy --strict src/atlas20/api` | Success: no issues found in 76 source files |
+
+`audit-data-ls104` 在 07:45 UTC 复跑时为**红色**（42 项 funding `settlement_coverage`）。
+这是上表第 4 节确认的**真实陈旧缓存**，与本次改动无关；生产节点在 00:35 UTC 紧随刷新运行，
+该检查为绿。未刷新数据树，以免改变 `data_fingerprint` 破坏 manifest 绑定。
+
+#### 6. 残余边界
+
+- 11-28 的"全平"已真实发生并产生费用，该日 PnL 已进入 journal 链，**不可追溯撤销**；
+  本节记录其定性，不修改历史账本。
+- `acknowledged_restatements.json` 只覆盖这一次已确认重述。任何新的同日期多 hash 仍会
+  硬失败，必须先复核再登记。
+- `--preserve-existing-target-events`（信号层）与执行器 stale 身份门禁（执行层）现同时
+  存在；两者都在 2026-11-30 的 `2b9db1ee` 才补齐，**11-29 那次两者皆缺**。

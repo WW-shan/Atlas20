@@ -753,10 +753,50 @@ def _state_track_issue(state: Mapping[str, object], expected_spec: str) -> str |
     )
 
 
+def _load_acknowledged_restatements(payload: object) -> dict[str, set[tuple[str, str]]]:
+    """Validate an acknowledged-restatement registry payload.
+
+    The registry is the only way a historical restatement may stop failing the
+    live audit, so it must bind an exact ``(superseded, authoritative)`` target
+    hash pair for one signal date and carry a documented reason.  Anything
+    malformed raises instead of silently acknowledging.
+    """
+
+    if not isinstance(payload, Mapping):
+        raise ValueError("restatement registry must be a JSON object")
+    entries = payload.get("restatements")
+    if not isinstance(entries, list):
+        raise ValueError("restatement registry must contain a restatements array")
+    acknowledged: dict[str, set[tuple[str, str]]] = {}
+    for entry in entries:
+        if not isinstance(entry, Mapping):
+            raise ValueError("each restatement entry must be an object")
+        signal_day = str(entry.get("signal_date") or "").strip()
+        superseded = str(entry.get("superseded_targets_sha256") or "").strip()
+        authoritative = str(entry.get("authoritative_targets_sha256") or "").strip()
+        reason = str(entry.get("reason") or "").strip()
+        if not signal_day or not superseded or not authoritative:
+            raise ValueError(
+                "each restatement entry needs signal_date, "
+                "superseded_targets_sha256 and authoritative_targets_sha256"
+            )
+        if superseded == authoritative:
+            raise ValueError(
+                f"restatement entry for {signal_day} names the same hash twice"
+            )
+        if not reason:
+            raise ValueError(
+                f"restatement entry for {signal_day} has no documented reason"
+            )
+        acknowledged.setdefault(signal_day, set()).add((superseded, authoritative))
+    return acknowledged
+
+
 def _restated_target_event_issues(
     state: Mapping[str, object],
     expected_spec: str,
-) -> list[str]:
+    acknowledged_restatements: object | None = None,
+) -> tuple[list[str], list[str]]:
     """Detect multiple target identities recorded for one signal date.
 
     An execution key contains ``spec|signal_date|targets_sha256|run_day``.
@@ -764,6 +804,11 @@ def _restated_target_event_issues(
     already recorded signal date is a historical restatement and must fail the
     live audit even when the current files were rewritten into a self-consistent
     snapshot.
+
+    Returns ``(hard_issues, acknowledged_notes)``.  A restatement is only
+    downgraded to a note when the registry binds the exact observed hash pair
+    for that date; an unknown pair, a third identity or a missing reason stays a
+    hard failure.
     """
 
     successful: dict[str, set[str]] = {}
@@ -782,7 +827,7 @@ def _restated_target_event_issues(
 
     runs = state.get("runs")
     if not isinstance(runs, list):
-        return ["执行状态 runs 不是数组，无法验证目标事件历史"]
+        return ["执行状态 runs 不是数组，无法验证目标事件历史"], []
     for row in runs:
         if not isinstance(row, Mapping):
             continue
@@ -812,22 +857,51 @@ def _restated_target_event_issues(
             if count > 0:
                 add(attempted, key)
 
+    if acknowledged_restatements is None:
+        registry: dict[str, set[tuple[str, str]]] = {}
+    else:
+        registry = _load_acknowledged_restatements(acknowledged_restatements)
+
+    def acknowledged_pairs(signal_day: str, hashes: set[str]) -> bool:
+        """Whether every observed identity is explained by one registry pair."""
+        if len(hashes) != 2:
+            return False
+        low, high = sorted(hashes)
+        for superseded, authoritative in registry.get(signal_day, set()):
+            if {superseded, authoritative} == {low, high}:
+                return True
+        return False
+
     issues: list[str] = []
+    notes: list[str] = []
     for signal_day in sorted(successful):
         hashes = successful[signal_day]
-        if len(hashes) > 1:
-            issues.append(
-                "同一 signal_date 存在多个成功目标哈希: "
+        if len(hashes) <= 1:
+            continue
+        if acknowledged_pairs(signal_day, hashes):
+            notes.append(
+                "已登记的历史重述: "
                 f"{signal_day}: {', '.join(sorted(hashes))}"
             )
+            continue
+        issues.append(
+            "同一 signal_date 存在多个成功目标哈希: "
+            f"{signal_day}: {', '.join(sorted(hashes))}"
+        )
     for signal_day in sorted(attempted):
         hashes = attempted[signal_day]
         if len(hashes) > 1 and len(successful.get(signal_day, set())) <= 1:
+            if acknowledged_pairs(signal_day, hashes):
+                notes.append(
+                    "已登记的历史重述（仅尝试历史）: "
+                    f"{signal_day}: {', '.join(sorted(hashes))}"
+                )
+                continue
             issues.append(
                 "同一 signal_date 的尝试历史存在多个目标哈希: "
                 f"{signal_day}: {', '.join(sorted(hashes))}"
             )
-    return issues
+    return issues, notes
 
 
 def _latest_report_state_issues(
@@ -921,6 +995,93 @@ def _target_hash_audit(
     if not recorded:
         return False, "manifest 缺少 targets_sha256；请重建冻结账本", True
     return True, "targets_sha256 一致", True
+
+
+def _event_quantity_history_issues(
+    state: Mapping[str, object],
+    expected_spec: str,
+    acknowledged_restatements: object | None,
+) -> tuple[list[str], list[str]]:
+    """Reject a signal date whose frozen quantity anchor was rewritten.
+
+    ``target_quantities`` defines what "this event is fully applied" means.  If
+    it changes for a signal date that was already applied, the completion
+    invariant silently changes meaning retroactively.  It must therefore be as
+    immutable as ``targets_sha256``, with the same explicit registration escape
+    hatch for a known historical restatement.
+
+    Run rows that never recorded a quantity anchor are ignored: they predate the
+    anchor and cannot prove a rewrite.
+    """
+
+    runs = state.get("runs")
+    if not isinstance(runs, list):
+        return [], []
+
+    def quantities_of(row: Mapping[str, object]) -> dict[str, float] | None:
+        raw = row.get("target_quantities")
+        if not isinstance(raw, Mapping):
+            return None
+        parsed: dict[str, float] = {}
+        for symbol, value in raw.items():
+            try:
+                parsed[str(symbol).upper()] = float(value)
+            except (TypeError, ValueError):
+                return None
+        return parsed
+
+    by_day: dict[str, dict[str, tuple[str, dict[str, float]]]] = {}
+    for row in runs:
+        if not isinstance(row, Mapping):
+            continue
+        if str(row.get("status") or "").lower() not in {"ok", "partial"}:
+            continue
+        key = row.get("key")
+        if not isinstance(key, str):
+            continue
+        parts = key.split("|")
+        if len(parts) != 4:
+            continue
+        spec, signal_day, identity, _run_day = parts
+        if spec != expected_spec or not signal_day or not identity:
+            continue
+        quantities = quantities_of(row)
+        if quantities is None:
+            continue
+        by_day.setdefault(signal_day, {})[identity] = (identity, quantities)
+
+    registry: dict[str, set[tuple[str, str]]] = {}
+    if acknowledged_restatements is not None:
+        registry = _load_acknowledged_restatements(acknowledged_restatements)
+
+    issues: list[str] = []
+    notes: list[str] = []
+    for signal_day in sorted(by_day):
+        entries = by_day[signal_day]
+        distinct: dict[tuple[tuple[str, float], ...], set[str]] = {}
+        for identity, quantities in entries.values():
+            signature = tuple(sorted(quantities.items()))
+            distinct.setdefault(signature, set()).add(identity)
+        if len(distinct) <= 1:
+            continue
+        identities = set(entries)
+        matched = False
+        if len(identities) == 2:
+            for superseded, authoritative in registry.get(signal_day, set()):
+                if {superseded, authoritative} == identities:
+                    matched = True
+                    break
+        if matched:
+            notes.append(
+                "已登记的历史重述（目标数量锚点）: "
+                f"{signal_day}: {', '.join(sorted(identities))}"
+            )
+            continue
+        issues.append(
+            "同一 signal_date 的冻结目标数量锚点被改写: "
+            f"{signal_day}: {', '.join(sorted(identities))}"
+        )
+    return issues, notes
 
 
 def _event_quantity_issues(
@@ -1730,6 +1891,15 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--drill-registry", type=Path, default=DEFAULT_DRILL_REGISTRY)
     parser.add_argument("--prior-track-registry", type=Path, default=None)
+    parser.add_argument(
+        "--acknowledged-restatements",
+        type=Path,
+        default=None,
+        help=(
+            "registry of exact, reasoned historical target restatements; only "
+            "the bound signal_date/hash pairs are downgraded from hard failures"
+        ),
+    )
     parser.add_argument("--state-file", type=Path, default=DEFAULT_STATE_FILE)
     args = parser.parse_args(argv)
     checked_at = datetime.now(timezone.utc)
@@ -1921,11 +2091,55 @@ def main(argv: list[str] | None = None) -> int:
         state_track_issue is None,
         state_track_issue or f"last_key track={profile.spec}",
     )
-    restatement_issues = _restated_target_event_issues(state, profile.spec)
+    acknowledged_payload: object | None = None
+    if args.acknowledged_restatements is not None:
+        try:
+            acknowledged_payload = json.loads(
+                args.acknowledged_restatements.read_text(encoding="utf-8")
+            )
+        except (OSError, json.JSONDecodeError) as exc:
+            check(
+                "历史重述登记表可读",
+                False,
+                f"无法读取 {args.acknowledged_restatements}: {exc}",
+            )
+    try:
+        restatement_issues, restatement_notes = _restated_target_event_issues(
+            state,
+            profile.spec,
+            acknowledged_restatements=acknowledged_payload,
+        )
+        quantity_history_issues, quantity_history_notes = (
+            _event_quantity_history_issues(
+                state,
+                profile.spec,
+                acknowledged_restatements=acknowledged_payload,
+            )
+        )
+    except ValueError as exc:
+        restatement_issues = [f"历史重述登记表无效：{exc}"]
+        restatement_notes = []
+        quantity_history_issues = []
+        quantity_history_notes = []
     check(
         "目标事件历史不可重述",
         not restatement_issues,
-        "; ".join(restatement_issues) or "同一 signal_date 只有一个成功目标身份",
+        "; ".join(restatement_issues)
+        or (
+            "同一 signal_date 只有一个成功目标身份"
+            if not restatement_notes
+            else "；".join(restatement_notes)
+        ),
+    )
+    check(
+        "冻结目标数量锚点不可改写",
+        not quantity_history_issues,
+        "; ".join(quantity_history_issues)
+        or (
+            "同一 signal_date 的目标数量锚点未变"
+            if not quantity_history_notes
+            else "；".join(quantity_history_notes)
+        ),
     )
     latest_path = (
         args.latest_report

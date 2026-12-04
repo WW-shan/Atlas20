@@ -688,3 +688,64 @@ def test_auxiliary_market_data_is_resolved_from_the_selected_config() -> None:
     assert resolve_auxiliary_data_path(
         "/tmp/atlas/config/base.yaml", "data/raw/binance_funding"
     ) == Path("/tmp/atlas/data/raw/binance_funding").resolve()
+
+
+def test_short_schedule_survives_a_funding_tail_on_the_next_day() -> None:
+    """A signal day must not be flattened by funding published after its close.
+
+    This is the exact 2026-11-27 shape that produced the live restatement: the
+    schedule held four shorts, the newest settlement was stamped 2026-11-28
+    00:00, and the cap's ``funding_last.normalize()`` cutoff treated the signal
+    day itself as stale.  The signal day is still fully covered by the
+    settlements published up to its own close, so its target must survive.
+    """
+    from scripts.run_derivatives_shadow import _cap_short_schedule_at_funding_end
+
+    calendar = pd.date_range("2026-11-26", periods=4, freq="D", tz="UTC")
+    signal_day = calendar[1]  # 2026-11-27
+    schedule = {
+        signal_day: pd.Series(
+            {
+                "avalanche-2": 0.125,
+                "monero": 0.125,
+                "uniswap": 0.125,
+                "zcash": 0.125,
+            }
+        )
+    }
+
+    capped = _cap_short_schedule_at_funding_end(
+        schedule,
+        calendar=calendar,
+        funding_last=pd.Timestamp("2026-11-28 00:00", tz="UTC"),
+    )
+
+    assert signal_day in capped
+    assert not capped[signal_day].empty
+    assert capped[signal_day].sum() == pytest.approx(0.5)
+
+
+def test_short_schedule_is_still_flattened_when_funding_truly_ends() -> None:
+    """The stale-funding guard must keep working for a genuinely old tail.
+
+    The 2026-11-27 fix must not weaken the original protection: once the last
+    settlement is older than the signal day itself, carrying a short on stale
+    funding is still wrong and the first later day must flatten.
+    """
+    from scripts.run_derivatives_shadow import _cap_short_schedule_at_funding_end
+
+    calendar = pd.date_range("2026-11-26", periods=4, freq="D", tz="UTC")
+    signal_day = calendar[1]  # 2026-11-27
+    schedule = {signal_day: pd.Series({"avalanche-2": 0.125})}
+
+    capped = _cap_short_schedule_at_funding_end(
+        schedule,
+        calendar=calendar,
+        funding_last=pd.Timestamp("2026-11-26 00:00", tz="UTC"),
+    )
+
+    # 2026-11-27 is the first day past the funding tail, so it becomes the
+    # flatten day: the key exists but the short book must be empty.
+    assert signal_day in capped
+    assert capped[signal_day].empty
+    assert calendar[2] not in capped

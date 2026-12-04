@@ -103,6 +103,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
     parser.add_argument("--audit-out", type=Path, default=DEFAULT_AUDIT_OUT)
     parser.add_argument("--prior-track-registry", type=Path, default=None)
+    parser.add_argument(
+        "--acknowledged-restatements",
+        type=Path,
+        default=None,
+        help="registry of exact, reasoned historical target restatements",
+    )
     parser.add_argument("--notify", action="store_true", help="send the alert to Telegram")
     parser.add_argument(
         "--always-report",
@@ -123,6 +129,7 @@ def _audit_command(
     state_file: Path = DEFAULT_STATE_FILE,
     journal_file: Path = DEFAULT_JOURNAL_FILE,
     prior_track_registry: Path | None = None,
+    acknowledged_restatements: Path | None = None,
 ) -> list[str]:
     command = [
         sys.executable,
@@ -145,6 +152,10 @@ def _audit_command(
     if prior_track_registry is not None:
         command.extend(
             ["--prior-track-registry", str(prior_track_registry)]
+        )
+    if acknowledged_restatements is not None:
+        command.extend(
+            ["--acknowledged-restatements", str(acknowledged_restatements)]
         )
     return command
 
@@ -205,6 +216,7 @@ def _run_audit(
     state_file: Path = DEFAULT_STATE_FILE,
     journal_file: Path = DEFAULT_JOURNAL_FILE,
     prior_track_registry: Path | None = None,
+    acknowledged_restatements: Path | None = None,
 ) -> tuple[int, dict, str]:
     """Run the read-only audit in a subprocess and preserve failure diagnostics."""
 
@@ -229,6 +241,7 @@ def _run_audit(
                     state_file=state_file,
                     journal_file=journal_file,
                     prior_track_registry=prior_track_registry,
+                    acknowledged_restatements=acknowledged_restatements,
                 ),
                 cwd=str(PROJECT_ROOT),
                 capture_output=True,
@@ -462,6 +475,7 @@ def _main(args: argparse.Namespace) -> int:
         state_file=args.state_file,
         journal_file=args.journal_file,
         prior_track_registry=args.prior_track_registry,
+        acknowledged_restatements=args.acknowledged_restatements,
     )
     profile = live_track_profile(args.spec)
     spec_max_gross = float(profile.manifest_top_level["max_total_gross"])

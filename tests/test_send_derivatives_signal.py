@@ -179,6 +179,7 @@ def test_load_latest_targets_rejects_missing_columns(tmp_path) -> None:
 
 
 def test_main_uses_the_single_0105_execution_clock(tmp_path, monkeypatch) -> None:
+    from atlas20.derivatives.live_chain import LS45_G125_SPEC
     from scripts import send_derivatives_signal
 
     path = tmp_path / "oos_targets.csv"
@@ -197,6 +198,8 @@ def test_main_uses_the_single_0105_execution_clock(tmp_path, monkeypatch) -> Non
         [
             "--targets-file",
             str(path),
+            "--spec",
+            LS45_G125_SPEC,
             "--state-file",
             str(tmp_path / "state.json"),
             "--dry-run",
@@ -470,3 +473,49 @@ def test_load_latest_targets_requires_the_single_0105_execution_hint(tmp_path) -
     frame.to_csv(path, index=False)
     with pytest.raises(SystemExit, match="01:05"):
         load_latest_targets(path)
+
+
+def test_main_refuses_to_default_to_the_legacy_ls45_book() -> None:
+    """An unspecified track must fail closed, never silently send LS45.
+
+    The module defaults were written for LS45-G125.  ``make derivatives-signal``
+    still calls this script with no track argument, so a default that resolves to
+    the rollback profile can post a rollback-book message while LS104 is live.
+    An operator must name the track explicitly.
+    """
+    from scripts import send_derivatives_signal
+
+    with pytest.raises(SystemExit) as excinfo:
+        send_derivatives_signal.main([])
+
+    message = str(excinfo.value)
+    # Must be rejected by the track gate itself, not incidentally by the
+    # stale-signal or file guards, otherwise this test proves nothing.
+    assert "--spec" in message
+    assert "stale" not in message.lower()
+
+
+def test_main_still_accepts_an_explicit_ls45_rollback_track(tmp_path) -> None:
+    """The rollback profile must remain usable when named explicitly."""
+    from atlas20.derivatives.live_chain import LS45_G125_SPEC
+    from scripts import send_derivatives_signal
+
+    path = tmp_path / "oos_targets.csv"
+    frame = _book().copy()
+    frame["signal_date"] = "2026-09-01 00:00:00+00:00"
+    frame["execution_hint"] = "2026-09-02 01:05:00+00:00"
+    frame.to_csv(path, index=False)
+
+    # Must pass the track gate and reach the normal message path.
+    send_derivatives_signal.main(
+        [
+            "--targets-file",
+            str(path),
+            "--spec",
+            LS45_G125_SPEC,
+            "--state-file",
+            str(tmp_path / "state.json"),
+            "--dry-run",
+            "--allow-stale-signal",
+        ]
+    )

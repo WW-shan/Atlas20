@@ -35,6 +35,9 @@ for path in (PROJECT_ROOT, SRC_DIR):
 from atlas20.derivatives.live_chain import live_track_profile  # noqa: E402
 from atlas20.logging_utils import ensure_dir  # noqa: E402
 
+from scripts.audit_live_track import (  # noqa: E402
+    _load_acknowledged_restatements,
+)
 from scripts.run_ls45_live_signal import build_command  # noqa: E402
 
 DEFAULT_TARGETS_FILE = Path("reports/ls45_live_g125/oos_targets.csv")
@@ -191,6 +194,73 @@ def _compare_target_ledgers(
             }
         ),
     }
+
+
+def _execution_state_restatement_issues(
+    state: Mapping[str, object] | None,
+    expected_spec: str,
+    acknowledged_restatements: object | None,
+) -> tuple[list[str], list[str]]:
+    """Reject a signal date that already carries two successful target hashes.
+
+    Ledger equality alone cannot prove the checked-in book is the one that was
+    executed: a restated event reproduces perfectly from today's inputs.  The
+    live audit already treats two identities on one date as a hard failure, so
+    the signal node must apply the same invariant instead of reporting green
+    while the live audit is red.
+    """
+
+    if not isinstance(state, Mapping):
+        return [], []
+    runs = state.get("runs")
+    if not isinstance(runs, list):
+        return ["执行状态 runs 不是数组，无法验证目标事件历史"], []
+
+    successful: dict[str, set[str]] = {}
+    for row in runs:
+        if not isinstance(row, Mapping):
+            continue
+        if str(row.get("status") or "").lower() not in {"ok", "partial"}:
+            continue
+        key = row.get("key")
+        if not isinstance(key, str):
+            continue
+        parts = key.split("|")
+        if len(parts) != 4:
+            continue
+        spec, signal_day, identity, _run_day = parts
+        if spec != expected_spec or not signal_day or not identity:
+            continue
+        successful.setdefault(signal_day, set()).add(identity)
+
+    registry: dict[str, set[tuple[str, str]]] = {}
+    if acknowledged_restatements is not None:
+        registry = _load_acknowledged_restatements(acknowledged_restatements)
+
+    issues: list[str] = []
+    notes: list[str] = []
+    for signal_day in sorted(successful):
+        hashes = successful[signal_day]
+        if len(hashes) <= 1:
+            continue
+        matched = False
+        if len(hashes) == 2:
+            observed = set(hashes)
+            for superseded, authoritative in registry.get(signal_day, set()):
+                if {superseded, authoritative} == observed:
+                    matched = True
+                    break
+        if matched:
+            notes.append(
+                "已登记的历史重述: "
+                f"{signal_day}: {', '.join(sorted(hashes))}"
+            )
+            continue
+        issues.append(
+            "同一 signal_date 存在多个成功目标哈希: "
+            f"{signal_day}: {', '.join(sorted(hashes))}"
+        )
+    return issues, notes
 
 
 def _latest_action_execution_issues(
@@ -401,6 +471,18 @@ def main(argv: list[str] | None = None) -> int:
         choices=("ls45-g125", "ls104-g175-m090"),
         default="ls45-g125",
     )
+    parser.add_argument(
+        "--execution-state-file",
+        type=Path,
+        default=None,
+        help="execution state whose successful run history proves event identity",
+    )
+    parser.add_argument(
+        "--acknowledged-restatements",
+        type=Path,
+        default=None,
+        help="registry of exact, reasoned historical target restatements",
+    )
     args = parser.parse_args(argv)
 
     checked_at = datetime.now(timezone.utc)
@@ -457,11 +539,47 @@ def main(argv: list[str] | None = None) -> int:
 
     comparison = _compare_target_ledgers(frozen, replay)
     execution_passed = execution_issues is not None and not execution_issues
+
+    state_payload: object | None = None
+    state_read_issue: str | None = None
+    if args.execution_state_file is not None:
+        try:
+            state_payload = json.loads(
+                args.execution_state_file.read_text(encoding="utf-8")
+            )
+        except (OSError, json.JSONDecodeError) as exc:
+            state_read_issue = f"执行状态不可读：{exc}"
+    acknowledged_payload: object | None = None
+    if args.acknowledged_restatements is not None:
+        try:
+            acknowledged_payload = json.loads(
+                args.acknowledged_restatements.read_text(encoding="utf-8")
+            )
+        except (OSError, json.JSONDecodeError) as exc:
+            state_read_issue = f"历史重述登记表不可读：{exc}"
+
+    restatement_issues: list[str] = []
+    restatement_notes: list[str] = []
+    if state_read_issue is not None:
+        restatement_issues = [state_read_issue]
+    elif args.execution_state_file is not None:
+        try:
+            restatement_issues, restatement_notes = (
+                _execution_state_restatement_issues(
+                    state_payload,
+                    expected_spec,
+                    acknowledged_payload,
+                )
+            )
+        except ValueError as exc:
+            restatement_issues = [f"历史重述登记表无效：{exc}"]
+
     passed = (
         bool(comparison["passed"])
         and spec == expected_spec
         and execution_passed
         and not execution_model_issues
+        and not restatement_issues
     )
     payload = {
         "spec": spec,
@@ -477,6 +595,8 @@ def main(argv: list[str] | None = None) -> int:
             ["execution artifacts were not rebuilt"] if execution_issues is None else execution_issues
         ),
         "execution_model_issues": execution_model_issues,
+        "restatement_issues": restatement_issues,
+        "restatement_notes": restatement_notes,
         "passed": passed,
     }
     output = ensure_dir(args.json_out.parent)
@@ -502,6 +622,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  ❌ manifest spec {spec!r} != {expected_spec!r}")
     for issue in execution_model_issues:
         print(f"  ❌ execution model: {issue}")
+    for issue in restatement_issues:
+        print(f"  ❌ restatement: {issue}")
+    for note in restatement_notes:
+        print(f"  ⚠️ {note}")
     print(f"  结论: {'一致（同一套冻结信号计算）' if passed else '不一致，必须停下排查'}")
     return 0 if passed else 1
 

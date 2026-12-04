@@ -4543,3 +4543,47 @@ def test_stale_event_identity_fails_before_timing_checks(
 
     with pytest.raises(SystemExit, match="stale target event"):
         execute_live_plan._main(execute_live_plan.parse_args(argv))
+
+
+def test_persisted_run_records_the_frozen_quantity_anchor(tmp_path) -> None:
+    """Each run row must persist the event's quantity anchor.
+
+    ``audit_live_track`` proves the anchor was not rewritten by comparing the
+    per-run ``target_quantities``.  If the executor never writes it, that audit
+    can never fire and the immutability invariant is unproven.
+    """
+    from types import SimpleNamespace
+
+    from scripts import execute_live_plan
+
+    active_event = {
+        "signal_date": "2026-11-27",
+        "targets_sha256": "hash",
+        "target_quantities": {"AVAXUSDT": 9.9, "XMRUSDT": 0.15},
+    }
+    report = SimpleNamespace(fills=[], failures=[])
+    state_path = tmp_path / "state.json"
+    state_path.write_text(
+        json.dumps(
+            {
+                "last_key": "spec|2026-11-27|hash|2026-11-28",
+                "runs": [],
+                "attempt_counts": {},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    execute_live_plan._write_state(
+        path=state_path,
+        key="spec|2026-11-27|hash|2026-11-29",
+        status="ok",
+        report=report,
+        active_event=active_event,
+        mode="execution",
+    )
+
+    persisted = json.loads(state_path.read_text(encoding="utf-8"))
+    runs = persisted.get("runs")
+    assert isinstance(runs, list) and runs
+    assert runs[-1]["target_quantities"] == active_event["target_quantities"]

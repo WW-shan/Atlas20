@@ -1,0 +1,12 @@
+{
+  "restatements": [
+    {
+      "signal_date": "2026-11-27",
+      "superseded_targets_sha256": "ea13cf9259083d8e3d3fb31ea0a91dce2472b348af318f38d555d6f4447da33e",
+      "authoritative_targets_sha256": "87e9b758f0ca7608373d42f0e96974e85f08bc85d612b14f4c4754cd5176a9e4",
+      "reason": "2026-11-28 01:05 执行所用账本 ea13cf92 由当时的信号构建代码生成，该代码把 2026-11-27 的空头 schedule 错误压成全平（sleeve_audit short_gross=0.0）。以 2026-11-27 当日 point-in-time 输入重算后，正确信号为继续持有 UNI/ZEC 空头并新开 AVAX/XMR 空头（账本 87e9b758），11-29 01:05 已按该正确账本执行。此为唯一一次已确认的历史重述；修复后由 --preserve-existing-target-events 与执行器 stale 身份门禁共同阻止再次发生。",
+      "verified_by": "manual review 2026-12-04: old-code(713362c6)+current-data 与 new-code(HEAD)+current-data 在 end=2026-11-27 均重建出 AVAX/XMR OPEN + UNI/ZEC HOLD，与 ea13cf92 的全平账本不同",
+      "impact": "11-28 按错误账本平掉 4 条空头后，11-29 按正确账本重新建立 AVAX/XMR 并恢复 UNI/ZEC；当前 3 条空头与正确账本一致"
+    }
+  ]
+}

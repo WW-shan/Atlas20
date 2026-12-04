@@ -2099,6 +2099,15 @@ def _write_state(
             attempt_counts = {}
         attempt_counts[key] = prior_attempts + 1
         state["attempt_counts"] = attempt_counts
+    # Persist the event's frozen quantity anchor with the run so audit_live_track
+    # can prove it was never rewritten for an already-applied signal date.  The
+    # hash alone cannot detect a rewritten anchor, because a restated book gets a
+    # new hash and still looks internally consistent.
+    run_target_quantities = (
+        dict(active_event.get("target_quantities") or {})
+        if isinstance(active_event, dict)
+        else {}
+    )
     runs.append(
         {
             "key": key,
@@ -2107,6 +2116,7 @@ def _write_state(
             "ran_at": state["last_run_at"],
             "fills": [fill.as_dict() for fill in report.fills],
             "failures": list(report.failures),
+            "target_quantities": run_target_quantities,
         }
     )
     state["runs"] = runs[-40:]

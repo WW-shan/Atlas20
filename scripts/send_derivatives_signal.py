@@ -371,7 +371,14 @@ def main(argv: list[str] | None = None) -> None:
         default=None,
         help="use the active event equity for the live fallback message",
     )
-    parser.add_argument("--spec", default=TRACKED_SPEC)
+    parser.add_argument(
+        "--spec",
+        default=None,
+        help=(
+            "frozen track spec to report on; required so an unspecified run "
+            "cannot silently fall back to the LS45 rollback book"
+        ),
+    )
     parser.add_argument("--force", action="store_true", help="send even if this signal date was already sent")
     parser.add_argument("--dry-run", action="store_true", help="print the message without sending")
     parser.add_argument(
@@ -392,6 +399,13 @@ def main(argv: list[str] | None = None) -> None:
         help="total equity in USDT for notional sizing (default: 1000 or ATLAS20_TELEGRAM_CAPITAL)",
     )
     args = parser.parse_args(argv)
+
+    if args.spec is None or not str(args.spec).strip():
+        raise SystemExit(
+            "refusing to send without an explicit track: pass --spec with the "
+            "frozen live spec (for example the LS104 spec) or the LS45 rollback "
+            "spec. The previous default silently reported the LS45 book."
+        )
 
     try:
         profile = live_track_profile(str(args.spec))

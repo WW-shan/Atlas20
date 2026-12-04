@@ -16,6 +16,7 @@ from atlas20.derivatives.live_journal import (
 from scripts.audit_live_track import (
     _active_event_is_delayed,
     _active_event_state_issues,
+    _event_quantity_history_issues,
     _event_quantity_issues,
     _execution_floor_issue,
     _latest_report_state_issues,
@@ -29,6 +30,7 @@ from scripts.audit_live_track import (
     _short_stop_duplicate_issues,
     _short_stop_liquidation_issues,
     _position_target_issues,
+    _load_acknowledged_restatements,
     _restated_target_event_issues,
     _short_stop_gaps,
     _strategy_stop_history_issues,
@@ -2349,7 +2351,291 @@ def test_audit_rejects_same_signal_date_with_multiple_successful_target_hashes()
         ],
     }
 
-    issues = _restated_target_event_issues(state, spec)
+    issues, acknowledged = _restated_target_event_issues(state, spec)
 
     assert any("2026-11-27" in issue for issue in issues)
     assert any("old-hash" in issue and "new-hash" in issue for issue in issues)
+    assert acknowledged == []
+
+
+def test_acknowledged_restatement_is_not_a_hard_failure() -> None:
+    """A registered historical restatement must be reported, not hard-failed.
+
+    The 2026-11-27 event was first built by code that flattened the book, then
+    rebuilt correctly as "keep holding + open two shorts".  That single
+    historical restatement is registered with an exact signal date and both
+    target hashes; the audit must surface it as an acknowledged note instead of
+    a permanent hard failure, while any *other* restatement still fails.
+    """
+    spec = "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090"
+    state = {
+        "last_key": f"{spec}|2026-11-27|new-hash|2026-11-29",
+        "last_status": "ok",
+        "runs": [
+            {"key": f"{spec}|2026-11-27|old-hash|2026-11-28", "status": "ok"},
+            {"key": f"{spec}|2026-11-27|new-hash|2026-11-29", "status": "ok"},
+        ],
+    }
+    registry = {
+        "restatements": [
+            {
+                "signal_date": "2026-11-27",
+                "superseded_targets_sha256": "old-hash",
+                "authoritative_targets_sha256": "new-hash",
+                "reason": "known historical restatement",
+            }
+        ]
+    }
+
+    issues, acknowledged = _restated_target_event_issues(
+        state, spec, acknowledged_restatements=registry
+    )
+
+    assert issues == []
+    assert len(acknowledged) == 1
+    assert "2026-11-27" in acknowledged[0]
+
+
+def test_unregistered_restatement_still_hard_fails() -> None:
+    """A restatement absent from the registry must remain a hard failure."""
+    spec = "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090"
+    state = {
+        "last_key": f"{spec}|2026-11-27|new-hash|2026-11-29",
+        "last_status": "ok",
+        "runs": [
+            {"key": f"{spec}|2026-11-27|old-hash|2026-11-28", "status": "ok"},
+            {"key": f"{spec}|2026-11-27|new-hash|2026-11-29", "status": "ok"},
+        ],
+    }
+
+    issues, acknowledged = _restated_target_event_issues(
+        state, spec, acknowledged_restatements={"restatements": []}
+    )
+
+    assert any("2026-11-27" in issue for issue in issues)
+    assert acknowledged == []
+
+
+def test_registry_entry_for_a_different_hash_pair_does_not_acknowledge() -> None:
+    """An acknowledgement must bind the exact observed hash pair.
+
+    A registry that names the right date but the wrong hashes must not silence
+    the audit; otherwise the registry becomes a blanket suppression switch.
+    """
+    spec = "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090"
+    state = {
+        "last_key": f"{spec}|2026-11-27|new-hash|2026-11-29",
+        "last_status": "ok",
+        "runs": [
+            {"key": f"{spec}|2026-11-27|old-hash|2026-11-28", "status": "ok"},
+            {"key": f"{spec}|2026-11-27|new-hash|2026-11-29", "status": "ok"},
+        ],
+    }
+    registry = {
+        "restatements": [
+            {
+                "signal_date": "2026-11-27",
+                "superseded_targets_sha256": "some-other-old-hash",
+                "authoritative_targets_sha256": "new-hash",
+                "reason": "wrong pair",
+            }
+        ]
+    }
+
+    issues, acknowledged = _restated_target_event_issues(
+        state, spec, acknowledged_restatements=registry
+    )
+
+    assert any("2026-11-27" in issue for issue in issues)
+    assert acknowledged == []
+
+
+def test_acknowledged_restatement_does_not_hide_a_third_hash() -> None:
+    """A third identity on an acknowledged date must still fail closed."""
+    spec = "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090"
+    state = {
+        "last_key": f"{spec}|2026-11-27|third-hash|2026-11-30",
+        "last_status": "ok",
+        "runs": [
+            {"key": f"{spec}|2026-11-27|old-hash|2026-11-28", "status": "ok"},
+            {"key": f"{spec}|2026-11-27|new-hash|2026-11-29", "status": "ok"},
+            {"key": f"{spec}|2026-11-27|third-hash|2026-11-30", "status": "ok"},
+        ],
+    }
+    registry = {
+        "restatements": [
+            {
+                "signal_date": "2026-11-27",
+                "superseded_targets_sha256": "old-hash",
+                "authoritative_targets_sha256": "new-hash",
+                "reason": "known historical restatement",
+            }
+        ]
+    }
+
+    issues, acknowledged = _restated_target_event_issues(
+        state, spec, acknowledged_restatements=registry
+    )
+
+    assert any("third-hash" in issue for issue in issues)
+    assert acknowledged == []
+
+
+def test_acknowledged_restatement_requires_a_reason() -> None:
+    """An acknowledgement without a documented reason must not be honoured.
+
+    The registry is validated as a whole, so a reasonless entry must fail the
+    audit closed rather than being silently ignored.
+    """
+    spec = "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090"
+    state = {
+        "last_key": f"{spec}|2026-11-27|new-hash|2026-11-29",
+        "last_status": "ok",
+        "runs": [
+            {"key": f"{spec}|2026-11-27|old-hash|2026-11-28", "status": "ok"},
+            {"key": f"{spec}|2026-11-27|new-hash|2026-11-29", "status": "ok"},
+        ],
+    }
+    registry = {
+        "restatements": [
+            {
+                "signal_date": "2026-11-27",
+                "superseded_targets_sha256": "old-hash",
+                "authoritative_targets_sha256": "new-hash",
+            }
+        ]
+    }
+
+    with pytest.raises(ValueError, match="reason"):
+        _restated_target_event_issues(
+            state, spec, acknowledged_restatements=registry
+        )
+
+
+def test_restatement_registry_rejects_malformed_payloads() -> None:
+    """A registry that is not a well-formed object must fail closed."""
+    for payload in (
+        [],
+        {"restatements": {}},
+        {"restatements": ["2026-11-27"]},
+        {"restatements": [{"signal_date": "2026-11-27"}]},
+    ):
+        with pytest.raises(ValueError):
+            _load_acknowledged_restatements(payload)
+
+
+def test_event_quantity_history_rejects_a_rewritten_quantity_anchor() -> None:
+    """target_quantities must be immutable for a signal date, like its hash.
+
+    The 2026-11-27 event was first frozen with an empty quantity anchor and
+    later rewritten to four legs.  A rewritten anchor silently changes what
+    "the position is complete" means for an already-applied event, so it must
+    fail the audit unless it is an explicitly registered restatement.
+    """
+    spec = "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090"
+    state = {
+        "last_key": f"{spec}|2026-11-27|new-hash|2026-11-29",
+        "last_status": "ok",
+        "runs": [
+            {
+                "key": f"{spec}|2026-11-27|old-hash|2026-11-28",
+                "status": "ok",
+                "target_quantities": {},
+            },
+            {
+                "key": f"{spec}|2026-11-27|new-hash|2026-11-29",
+                "status": "ok",
+                "target_quantities": {"AVAXUSDT": 9.9, "XMRUSDT": 0.15},
+            },
+        ],
+    }
+
+    issues, notes = _event_quantity_history_issues(state, spec, None)
+
+    assert any("2026-11-27" in issue for issue in issues)
+    assert notes == []
+
+
+def test_event_quantity_history_accepts_a_registered_restatement() -> None:
+    """The acknowledged 11-27 restatement must not double-fail on quantities."""
+    spec = "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090"
+    state = {
+        "last_key": f"{spec}|2026-11-27|new-hash|2026-11-29",
+        "last_status": "ok",
+        "runs": [
+            {
+                "key": f"{spec}|2026-11-27|old-hash|2026-11-28",
+                "status": "ok",
+                "target_quantities": {},
+            },
+            {
+                "key": f"{spec}|2026-11-27|new-hash|2026-11-29",
+                "status": "ok",
+                "target_quantities": {"AVAXUSDT": 9.9, "XMRUSDT": 0.15},
+            },
+        ],
+    }
+    registry = {
+        "restatements": [
+            {
+                "signal_date": "2026-11-27",
+                "superseded_targets_sha256": "old-hash",
+                "authoritative_targets_sha256": "new-hash",
+                "reason": "known historical restatement",
+            }
+        ]
+    }
+
+    issues, notes = _event_quantity_history_issues(state, spec, registry)
+
+    assert issues == []
+    assert len(notes) == 1
+
+
+def test_event_quantity_history_accepts_unchanged_quantities() -> None:
+    """Re-running the same event must not look like a rewritten anchor."""
+    spec = "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090"
+    quantities = {"AVAXUSDT": 9.9, "XMRUSDT": 0.15}
+    state = {
+        "last_key": f"{spec}|2026-11-27|same-hash|2026-11-30",
+        "last_status": "ok",
+        "runs": [
+            {
+                "key": f"{spec}|2026-11-27|same-hash|2026-11-29",
+                "status": "ok",
+                "target_quantities": quantities,
+            },
+            {
+                "key": f"{spec}|2026-11-27|same-hash|2026-11-30",
+                "status": "ok",
+                "target_quantities": dict(quantities),
+            },
+        ],
+    }
+
+    issues, notes = _event_quantity_history_issues(state, spec, None)
+
+    assert issues == []
+    assert notes == []
+
+
+def test_event_quantity_history_ignores_runs_without_a_quantity_anchor() -> None:
+    """Older run rows that never recorded quantities must not false-positive."""
+    spec = "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090"
+    state = {
+        "last_key": f"{spec}|2026-11-27|new-hash|2026-11-29",
+        "last_status": "ok",
+        "runs": [
+            {"key": f"{spec}|2026-11-27|old-hash|2026-11-28", "status": "ok"},
+            {
+                "key": f"{spec}|2026-11-27|new-hash|2026-11-29",
+                "status": "ok",
+                "target_quantities": {"AVAXUSDT": 9.9},
+            },
+        ],
+    }
+
+    issues, notes = _event_quantity_history_issues(state, spec, None)
+
+    assert issues == []
+    assert notes == []

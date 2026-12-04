@@ -5,6 +5,7 @@ import pytest
 
 from scripts.audit_signal_equivalence import (
     _compare_target_ledgers,
+    _execution_state_restatement_issues,
     _latest_action_execution_issues,
     _manifest_readiness_pin,
     _manifest_execution_model_issues,
@@ -330,3 +331,85 @@ def test_signal_replay_uses_the_archived_ready_universe_from_the_manifest(
 def test_ls104_signal_replay_requires_a_pinned_ready_universe() -> None:
     with pytest.raises(ValueError, match="executable_universe"):
         _manifest_readiness_pin({}, end_date="2026-11-13", project_root=".")
+
+
+def _state_with_runs(*keys: str) -> dict:
+    return {
+        "last_status": "ok",
+        "runs": [{"key": key, "status": "ok"} for key in keys],
+    }
+
+
+def test_signal_equivalence_rejects_an_unregistered_restated_event() -> None:
+    """The signal audit must catch a restated event the live audit would catch.
+
+    Ledger equality only proves the checked-in book is reproducible from today's
+    inputs.  It cannot prove the book is the same one that was executed.  A
+    signal date that already carries two successful target identities in the
+    execution state must fail here too, otherwise the signal node reports green
+    while the live audit has a hard failure.
+    """
+    spec = "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090"
+    state = _state_with_runs(
+        f"{spec}|2026-11-27|old-hash|2026-11-28",
+        f"{spec}|2026-11-27|new-hash|2026-11-29",
+    )
+
+    issues, notes = _execution_state_restatement_issues(state, spec, None)
+
+    assert any("2026-11-27" in issue for issue in issues)
+    assert notes == []
+
+
+def test_signal_equivalence_accepts_a_registered_restatement() -> None:
+    """A reasoned, hash-bound registration downgrades the note, not the check."""
+    spec = "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090"
+    state = _state_with_runs(
+        f"{spec}|2026-11-27|old-hash|2026-11-28",
+        f"{spec}|2026-11-27|new-hash|2026-11-29",
+    )
+    registry = {
+        "restatements": [
+            {
+                "signal_date": "2026-11-27",
+                "superseded_targets_sha256": "old-hash",
+                "authoritative_targets_sha256": "new-hash",
+                "reason": "known historical restatement",
+            }
+        ]
+    }
+
+    issues, notes = _execution_state_restatement_issues(state, spec, registry)
+
+    assert issues == []
+    assert len(notes) == 1
+
+
+def test_signal_equivalence_accepts_a_single_identity_per_date() -> None:
+    """The ordinary append-only history must stay clean."""
+    spec = "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090"
+    state = _state_with_runs(
+        f"{spec}|2026-11-13|hash-a|2026-11-14",
+        f"{spec}|2026-11-20|hash-b|2026-11-21",
+        f"{spec}|2026-11-27|hash-c|2026-11-28",
+    )
+
+    issues, notes = _execution_state_restatement_issues(state, spec, None)
+
+    assert issues == []
+    assert notes == []
+
+
+def test_signal_equivalence_ignores_other_tracks_and_bad_keys() -> None:
+    """Cross-track and malformed keys must not create false restatements."""
+    spec = "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090"
+    state = _state_with_runs(
+        "PR2026-11-LS45-H5-LS23-PROFITLOCK-STRONGER21|2026-11-27|a|2026-11-28",
+        "PR2026-11-LS45-H5-LS23-PROFITLOCK-STRONGER21|2026-11-27|b|2026-11-29",
+        "not-a-four-part-key",
+    )
+
+    issues, notes = _execution_state_restatement_issues(state, spec, None)
+
+    assert issues == []
+    assert notes == []

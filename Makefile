@@ -130,6 +130,7 @@ LS104_PLAN_STATE ?= data/ls45_g175_plan_state.json
 LS104_TELEGRAM_STATE ?= data/ls45_g175_telegram_state.json
 LS104_BOOTSTRAP_ARG = $(if $(wildcard $(LS104_STATE)),,--bootstrap-track)
 LS104_PRIOR_ORDER_REGISTRY ?= reports/ls45_live_g175_live/prior_track_order_registry.json
+LS104_ACKNOWLEDGED_RESTATEMENTS ?= reports/ls45_live_g175_live/acknowledged_restatements.json
 
 
 # Rebuild the frozen LS104 ledger without downloading.  When the UTC day has
@@ -202,7 +203,9 @@ audit-signal-ls104: $(VENV_STAMP)
 		--targets-file $(LS104_TARGETS) \
 		--manifest-file $(LS104_MANIFEST) \
 		--json-out $(LS104_SIGNAL_EQUIVALENCE) \
-		--track ls104-g175-m090
+		--track ls104-g175-m090 \
+		--execution-state-file $(LS104_STATE) \
+		--acknowledged-restatements $(LS104_ACKNOWLEDGED_RESTATEMENTS)
 
 
 audit-accounting-ls104: $(VENV_STAMP)
@@ -223,6 +226,7 @@ audit-live-ls104: $(VENV_STAMP)
 		--state-file $(LS104_STATE) \
 		--journal-file $(LS104_JOURNAL) \
 		--prior-track-registry $(LS104_PRIOR_ORDER_REGISTRY) \
+		--acknowledged-restatements $(LS104_ACKNOWLEDGED_RESTATEMENTS) \
 		--json-out $(LS104_AUDIT)
 
 
@@ -262,8 +266,10 @@ derivatives-oos-data: $(VENV_STAMP)
 derivatives-oos: $(VENV_STAMP)
 	$(PYTHON) scripts/run_derivatives_oos.py
 
+# The sender refuses to run without an explicit --spec, so an unspecified
+# invocation can never report the LS45 rollback book while LS104 is live.
 derivatives-signal: $(VENV_STAMP)
-	$(PYTHON) scripts/send_derivatives_signal.py --dry-run
+	$(PYTHON) scripts/send_derivatives_signal.py --dry-run --spec $(or $(SIGNAL_SPEC),$(LS104_SPEC))
 
 # Live execution planning sized from the real balance (manual, dry by default).
 # EQUITY=500 make execution-plan        -> plan from a manual equity number
@@ -382,7 +388,7 @@ protect-logs:
 	/bin/sh ops/protect_live_logs.sh
 
 derivatives-notify: $(VENV_STAMP)
-	$(PYTHON) scripts/send_derivatives_signal.py
+	$(PYTHON) scripts/send_derivatives_signal.py --spec $(or $(SIGNAL_SPEC),$(LS104_SPEC))
 
 clean:
 	rm -rf .pytest_cache .mypy_cache apps/web/node_modules apps/web/dist

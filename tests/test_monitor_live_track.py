@@ -496,3 +496,38 @@ def test_audit_command_carries_the_ls104_paths_and_spec(tmp_path: Path) -> None:
         command[command.index("--prior-track-registry") + 1]
         == "reports/ls45_live_g175_live/prior_track_order_registry.json"
     )
+
+
+def test_audit_subprocess_forwards_the_acknowledged_restatement_registry(
+    tmp_path: Path,
+) -> None:
+    """The monitor must pass the registry through to the audit subprocess.
+
+    ``audit_live_track`` downgrades a registered historical restatement to a
+    note.  If the monitor does not forward the flag, its audit subprocess exits
+    with a usage error and the 19:00 node reports a broken chain instead of a
+    healthy account.
+    """
+    json_out = tmp_path / "audit.json"
+    flows = tmp_path / "capital_flows.csv"
+    registry = tmp_path / "acknowledged_restatements.json"
+
+    command = _audit_command(
+        json_out,
+        flows,
+        acknowledged_restatements=registry,
+    )
+
+    assert command[command.index("--acknowledged-restatements") + 1] == str(registry)
+
+
+def test_audit_subprocess_omits_the_registry_when_not_configured(
+    tmp_path: Path,
+) -> None:
+    """An unconfigured registry must not add a dangling flag."""
+    json_out = tmp_path / "audit.json"
+    flows = tmp_path / "capital_flows.csv"
+
+    command = _audit_command(json_out, flows)
+
+    assert "--acknowledged-restatements" not in command
