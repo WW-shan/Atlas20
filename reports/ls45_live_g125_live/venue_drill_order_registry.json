@@ -44,6 +44,16 @@
       "client_oid": "atlas20probeisolated01",
       "order_id": "1508575059273433088",
       "purpose": "2026-11-23 Bitget hedge-close marginMode diagnostic; isolated close validation, not an alpha position"
+    },
+    {
+      "client_oid": "a20drill1796371992open",
+      "order_id": "1512659355659517952",
+      "purpose": "2026-12-04 1INCHUSDT isolated 4x short open with attached 20% mark/market stop; venue drill for the 2026-11-27 restatement hardening. Not a strategy order; symbol is outside the LS104 target book."
+    },
+    {
+      "client_oid": "a20drill1796372070close",
+      "order_id": "1512659701832204288",
+      "purpose": "2026-12-04 1INCHUSDT drill close, restoring the account to flat on that symbol."
     }
   ]
 }

@@ -7308,3 +7308,56 @@ PASS，0 hard / 0 warning）。在 08:00 UTC 之后手动复跑会得到 42 项 
   存在；两者都在 2026-11-30 的 `2b9db1ee` 才补齐，**11-29 那次两者皆缺**。
 - 11-28 缺陷的根因代码已被后续提交替换，但**未做历史二分定位**；本节依据是
   "旧代码 + 当前数据"与"新代码 + 当前数据"结果一致这一隔离复现，而非逐提交回归。
+
+### 00.167 2026-12-04 真钱 venue drill：逐环节验证 LS104 执行原语
+
+为确认 §00.166 的加固在真实交易所上成立，用**最小金额（5.00 USDT 名义）**在
+`1INCHUSDT` 上跑了一遍真钱 drill。该 symbol **不在 LS104 目标账本内、也不在现有持仓中**，
+因此不触碰策略的 3 条实盘空头。
+
+**安全设计（刻意不经过策略执行器）**：`execute_live_plan.py` 会读取**整个账户**持仓，
+若喂入合成目标账本，会把现有 3 条空头平掉。因此本 drill 直接调用 venue 原语
+（`set_leverage` / `place_order` / `modify_strategy_order` / `set_margin` /
+`cancel_strategy_order`），只操作 `1INCHUSDT`，并在结束时断言持仓集合与原 3 条空头完全一致。
+
+#### 逐环节结果（全部真钱、真实撮合）
+
+| 环节 | 结果 |
+|---|---|
+| 4x isolated 设置（多空两侧） | `success` |
+| 开空 + 附带 20% mark/market 止损 | `orderId=1512659355659517952` filled，qty=97.5，avg=0.05121 |
+| 止损回读 | `qty=97.5 stop=0.06158 trig=mark type=market`，**恰好一张** |
+| 持仓回读 | `short total=97.5 mode=isolated lev=4 liq=0.06386`；`stop 0.06158 < liq 0.06386` ✅ |
+| 止损归一化 | 数量/价格已匹配 → 按生产逻辑**跳过** modify（见下） |
+| 逐仓保证金补到 51.5% | `margin=1.2702 → target=2.5714`，`add 1.3012` `success` |
+| 撤策略单 | `cancel` 成功 |
+| 平仓 | `orderId=1512659701832204288` filled，avg=0.0512，fee=0.0029952 |
+| 账户复原 | 3 条空头原样、3 张止损单原样、`1INCH` 归零、无残留策略单、无未成交单 |
+| 成本 | 开 0.002995785 + 平 0.0029952 = **0.005990985 USDT** 手续费，无滑点损失 |
+
+#### drill 中确认的两条 venue 行为（此前仅有代码推断）
+
+1. **止损价必须落在价格步长网格上**。初次下单用 `round(px*1.20, 6)` 被拒：
+   `code 45115 The price you enter should be a multiple of 0.00001`。生产代码
+   `ContractSpec.round_up_price` 已正确处理，本 drill 复刻后通过。
+2. **无变化的 `modify-strategy-order` 会返回 `code 25600 No changes made`**。
+   生产代码 `_reconcile_short_stop_orders` 在调用前有数量/价格容差判断，因此正常路径
+   不会触发；本 drill 补上同一判断后与生产行为一致。**这不是生产缺陷**，但确认了
+   「若将来有人绕过容差判断直接 modify，会得到 400 而非幂等成功」。
+
+#### 对账闭环
+
+drill 的 2 笔订单真实成交但不属于策略，`audit-live` 的「交易所已成交的 Atlas20 订单都已记账」
+检查**正确地硬失败**（`1512659355659517952, 1512659701832204288`）。按项目既有 drill
+登记机制，把这 2 个精确 orderId 登记进
+`reports/ls45_live_g125_live/venue_drill_order_registry.json`（9 → 11 笔）后，
+`audit-live` 恢复 **45/45 通过、hard_failures=0**。
+
+这条链路同时验证了 drill registry 不是"绕过审计"：未登记时审计确实会红。
+
+#### 结论
+
+§00.166 的加固在真实 venue 上逐环节成立：4x isolated、20% mark/market 止损、
+止损早于强平价、单张策略单、51.5% 保证金缓冲、撤单与平仓复原全部按预期工作；
+策略的 3 条实盘空头与 3 张止损单在整个过程中**未被触碰**。drill 净成本
+**0.005990985 USDT**，账户权益 523.60 USDT。

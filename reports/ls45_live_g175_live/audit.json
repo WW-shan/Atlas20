@@ -1,5 +1,5 @@
 {
-  "checked_at": "2026-12-04T07:43:02.818506+00:00",
+  "checked_at": "2026-12-04T08:17:59.941056+00:00",
   "checks": [
     {
       "check": "冻结目标都有唯一 Bitget 合约映射",
@@ -9,7 +9,7 @@
     },
     {
       "check": "venue drill 订单登记表可读",
-      "detail": "9 笔已登记；仅这些精确 orderId 不进入生产台账核对",
+      "detail": "11 笔已登记；仅这些精确 orderId 不进入生产台账核对",
       "hard": true,
       "ok": true
     },
@@ -27,7 +27,7 @@
     },
     {
       "check": "账户权益 >= 执行下限 20.00 USDT",
-      "detail": "权益 520.75 USDT",
+      "detail": "权益 524.21 USDT",
       "hard": true,
       "ok": true
     },
@@ -51,13 +51,13 @@
     },
     {
       "check": "账户恒等式 equity = USDT 等值抵押品 + isolated margin + uPnL",
-      "detail": "520.7461 vs 410.9097 + 90.2631 + 19.5733 = 520.7461",
+      "detail": "524.2051 vs 410.9047 + 90.2773 + 23.0231 = 524.2051",
       "hard": true,
       "ok": true
     },
     {
       "check": "仓位市值 = Σ 数量 × 标记价",
-      "detail": "Bitget assets.positionValue=0 for isolated legs; current-position 重算 168.8571",
+      "detail": "Bitget assets.positionValue=0 for isolated legs; current-position 重算 165.4203",
       "hard": true,
       "ok": true
     },
@@ -111,7 +111,7 @@
     },
     {
       "check": "台账最新一行 = 当前账户（按实时标记价折算）",
-      "detail": "台账 2026-12-04 equity=514.3497；折算后应为 520.7591，交易所 520.7461",
+      "detail": "台账 2026-12-04 equity=514.3497；折算后应为 524.2101，交易所 524.2051",
       "hard": true,
       "ok": true
     },
@@ -141,7 +141,7 @@
     },
     {
       "check": "台账成交都能在交易所订单历史里对上",
-      "detail": "核对 9 笔订单",
+      "detail": "核对 11 笔订单",
       "hard": true,
       "ok": true
     },
@@ -213,19 +213,19 @@
     },
     {
       "check": "总名义 <= 1.75x 权益（规格上限）",
-      "detail": "gross 168.86 / equity 520.75 = 0.324x",
+      "detail": "gross 165.42 / equity 524.21 = 0.316x",
       "hard": true,
       "ok": true
     },
     {
       "check": "组合保证金占用 <= 90%",
-      "detail": "isolated margin 90.26 / equity 520.75 = 0.173x",
+      "detail": "isolated margin 90.28 / equity 524.21 = 0.172x",
       "hard": true,
       "ok": true
     },
     {
       "check": "mark 数据新鲜（<= 30h）",
-      "detail": "最新 mark 2026-12-03 23:00:00+00:00（8.7h 前）",
+      "detail": "最新 mark 2026-12-03 23:00:00+00:00（9.3h 前）",
       "hard": true,
       "ok": true
     },
@@ -272,9 +272,9 @@
       "ok": true
     }
   ],
-  "equity": 520.74606324,
+  "equity": 524.20511878,
   "hard_failures": 0,
-  "position_value": 168.8571,
+  "position_value": 165.4203,
   "signal_date": "2026-11-27",
   "spec": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090"
 }
