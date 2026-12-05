@@ -6,6 +6,8 @@ import json
 import os
 import time
 
+import pytest
+
 from atlas20.config import CoinGeckoConfig
 from atlas20.data.coingecko import MARKET_CHART_CACHE_MAX_AGE_SECONDS, CoinGeckoClient
 
@@ -117,3 +119,76 @@ def test_market_chart_midnight_point_is_the_previous_day_close(tmp_path) -> None
     # The intraday "now" point is a partial day, not a close: it never
     # overwrites or extends the daily series.
     assert 560.22 not in frame["cg_price"].tolist()
+
+
+def test_connection_timeout_is_retried_before_failing(tmp_path, monkeypatch) -> None:
+    """A transport-level failure must use the configured retry budget.
+
+    The 2026-12-05 08:30 data node died on a single ConnectTimeout to
+    api.coingecko.com.  The retry loop only handled HTTP status codes, so a
+    connection error escaped on the first attempt and the whole panel refresh
+    failed.  A transient proxy/network blip must not stop the daily chain.
+    """
+    import requests
+
+    config = CoinGeckoConfig(
+        rate_limit_seconds=0.0,
+        max_retries=3,
+        retry_backoff_seconds=0.0,
+    )
+    client = CoinGeckoClient(config, tmp_path)
+    attempts: list[str] = []
+
+    class _Response:
+        ok = True
+        status_code = 200
+        text = "{}"
+
+        def json(self):
+            return [{"id": "bitcoin"}]
+
+    def flaky_get(url, params, timeout):
+        attempts.append(url)
+        if len(attempts) < 3:
+            raise requests.exceptions.ConnectTimeout("connect timeout")
+        return _Response()
+
+    monkeypatch.setattr(client.session, "get", flaky_get)
+    payload = client._request_json(
+        endpoint="coins/markets",
+        params={"vs_currency": "usd"},
+        cache_path=tmp_path / "markets.json",
+        force=True,
+    )
+
+    assert len(attempts) == 3
+    assert payload == [{"id": "bitcoin"}]
+
+
+def test_persistent_connection_timeout_still_fails_closed(tmp_path, monkeypatch) -> None:
+    """Retrying must not turn a real outage into a silent empty result."""
+    import requests
+
+    config = CoinGeckoConfig(
+        rate_limit_seconds=0.0,
+        max_retries=2,
+        retry_backoff_seconds=0.0,
+    )
+    client = CoinGeckoClient(config, tmp_path)
+    attempts: list[str] = []
+
+    def always_timeout(url, params, timeout):
+        attempts.append(url)
+        raise requests.exceptions.ConnectTimeout("connect timeout")
+
+    monkeypatch.setattr(client.session, "get", always_timeout)
+
+    with pytest.raises(requests.exceptions.ConnectTimeout):
+        client._request_json(
+            endpoint="coins/markets",
+            params={"vs_currency": "usd"},
+            cache_path=tmp_path / "markets.json",
+            force=True,
+        )
+
+    assert len(attempts) == 2

@@ -87,7 +87,27 @@ class GateIOClient:
         last_error: Exception | None = None
         for attempt in range(self.config.max_retries):
             self.logger.info("Gate.io request: %s", url)
-            response = self.session.get(url, params=params, timeout=self.config.timeout_seconds)
+            try:
+                response = self.session.get(
+                    url, params=params, timeout=self.config.timeout_seconds
+                )
+            except requests.RequestException as exc:
+                # A transport-level failure (connect/read timeout, DNS, proxy
+                # refused) escaped this retry loop entirely on 2026-12-05 and
+                # killed the whole 08:30 data node.  It must consume the same
+                # retry budget as an HTTP 5xx, and still fail closed when the
+                # budget is exhausted.
+                if attempt + 1 >= self.config.max_retries:
+                    raise
+                self.logger.warning(
+                    "Gate.io retry %s/%s for %s after %s",
+                    attempt + 1,
+                    self.config.max_retries,
+                    endpoint,
+                    type(exc).__name__,
+                )
+                time.sleep(self.config.retry_backoff_seconds * (2**attempt))
+                continue
             if response.ok:
                 payload = response.json()
                 if isinstance(payload, dict) and (payload.get("label") or payload.get("message")):
