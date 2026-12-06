@@ -830,9 +830,17 @@ def test_funding_coverage_allows_the_first_new_listing_settlement(
     assert result.failures == ()
 
 
-def test_funding_coverage_rejects_a_first_settlement_beyond_one_interval(
+def test_funding_coverage_anchors_on_the_first_observed_settlement(
     tmp_path,
 ) -> None:
+    """A late first settlement is not a failure by itself.
+
+    Bitget's funding history is a rolling window, so a member first collected
+    after the OOS floor can never reach back to it.  Rejecting that would
+    exclude every future entrant from the universe.  What must still hold is
+    that the observed series is complete and regular from its own first
+    settlement through required_end.
+    """
     from atlas20.derivatives.top50_readiness import check_funding_coverage
 
     path = tmp_path / "LATE_funding.csv"
@@ -850,7 +858,8 @@ def test_funding_coverage_rejects_a_first_settlement_beyond_one_interval(
         interval_hours=8.0,
     )
 
-    assert any("funding starts more than one interval after" in item for item in result.failures)
+    assert result.failures == ()
+    assert result.missing_intervals == 0
 
 
 def _selection(members: int = 2) -> object:
@@ -2466,3 +2475,73 @@ def test_bind_executable_top20_history_requires_authenticated_members_for_a_wide
         bind_executable_top20_history(
             universe, {day.date(): ready}, short_universe="top50"
         )
+
+
+def test_funding_coverage_does_not_require_history_before_the_provider_window(
+    tmp_path,
+) -> None:
+    """A member first collected after the OOS floor must not be blocked.
+
+    Bitget keeps a rolling ~90-day funding window.  The OOS floor
+    (2026-09-01) has already slid out of that window, so requiring funding to
+    reach back to it can never be satisfied by any asset first collected after
+    ~2026-09-07.  That would exclude every future entrant from the universe for
+    a reason that has nothing to do with data quality.
+
+    Completeness *inside* the window must still be enforced: the first
+    settlement anchors the schedule, and every settlement from there to
+    required_end must be present at the declared interval.
+    """
+    from atlas20.derivatives.top50_readiness import check_funding_coverage
+
+    path = tmp_path / "STRK_funding.csv"
+    pd.DataFrame(
+        {
+            "funding_time": [
+                "2026-09-06T04:00:00Z",
+                "2026-09-06T08:00:00Z",
+                "2026-09-06T12:00:00Z",
+            ],
+            "funding_rate": [0.0001, 0.0001, 0.0001],
+        }
+    ).to_csv(path, index=False)
+
+    result = check_funding_coverage(
+        path,
+        required_start=pd.Timestamp("2026-09-01T00:00:00Z"),
+        required_end=pd.Timestamp("2026-09-06T12:00:00Z"),
+        interval_hours=4.0,
+    )
+
+    assert result.failures == ()
+    assert result.missing_intervals == 0
+
+
+def test_funding_coverage_still_rejects_a_gap_inside_the_observed_window(
+    tmp_path,
+) -> None:
+    """Relaxing the unreachable history must not weaken in-window completeness."""
+    from atlas20.derivatives.top50_readiness import check_funding_coverage
+
+    path = tmp_path / "STRK_funding.csv"
+    pd.DataFrame(
+        {
+            "funding_time": [
+                "2026-09-06T04:00:00Z",
+                "2026-09-06T08:00:00Z",
+                # 12:00 is missing entirely
+                "2026-09-06T16:00:00Z",
+            ],
+            "funding_rate": [0.0001, 0.0001, 0.0001],
+        }
+    ).to_csv(path, index=False)
+
+    result = check_funding_coverage(
+        path,
+        required_start=pd.Timestamp("2026-09-01T00:00:00Z"),
+        required_end=pd.Timestamp("2026-09-06T16:00:00Z"),
+        interval_hours=4.0,
+    )
+
+    assert any("missing funding settlement" in item for item in result.failures)
+    assert result.missing_intervals >= 1

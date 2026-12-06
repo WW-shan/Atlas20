@@ -1291,21 +1291,23 @@ def check_funding_coverage(
         irregular = pd.Series(dtype="timedelta64[ns]")
     else:
         interval = pd.Timedelta(hours=float(interval_hours))
-        if times.min() > required_start_ts + interval:
-            failures.append(
-                "funding starts more than one interval after "
-                f"{required_start_ts}"
-            )
+        # Bitget keeps a rolling funding window, so the OOS floor eventually
+        # slides out of what the provider can still return.  Requiring history
+        # back to required_start would then reject every asset first collected
+        # after that point for a reason unrelated to data quality.  Anchor the
+        # schedule on the first settlement actually observed instead, and keep
+        # enforcing completeness and cadence from there to required_end.
+        observed_start = max(required_start_ts, pd.Timestamp(times.min()))
         gaps = times.to_series().diff().dropna()
-        gaps_in_window = gaps[gaps.index >= required_start_ts]
+        gaps_in_window = gaps[gaps.index >= observed_start]
         irregular = gaps_in_window[gaps_in_window != interval]
         failures.extend(
             f"irregular funding interval {gap}" for gap in irregular.iloc[:20]
         )
-        prior = times[times <= required_start_ts]
+        prior = times[times <= observed_start]
         phase_anchor = prior[-1] if len(prior) else times.min()
         expected = pd.date_range(phase_anchor, required_end_ts, freq=interval)
-        expected_in_window = expected[expected >= required_start_ts]
+        expected_in_window = expected[expected >= observed_start]
         missing_settlements = expected_in_window.difference(times)
         failures.extend(
             f"missing funding settlement {stamp.isoformat()}"
