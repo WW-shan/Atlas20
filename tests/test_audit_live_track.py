@@ -842,23 +842,27 @@ def test_trade_mismatch_checks_the_attached_short_stop() -> None:
     assert "止损" in mismatch
 
 
-def test_trade_mismatch_allows_order_info_price_rounding_only_within_half_tick() -> None:
+def test_trade_mismatch_allows_order_info_price_truncated_by_one_tick() -> None:
+    # Bitget order-info and order-history returned these two values for the same
+    # AVAX fill (order 1513308886042525696).  The notional and fees are equal;
+    # only the grid-truncated representation of the average differs.
     trade = {
-        "qty": 0.32,
-        "avg_price": 208.15,
-        "fee": 0.03996486,
+        "qty": 9.9,
+        "avg_price": 5.477,
+        "fee": 0.03253776,
     }
     venue = {
-        "cumExecQty": "0.32",
-        "avgPrice": "208.1503125",
-        "feeDetail": [{"fee": "0.03996486", "feeCoin": "USDT"}],
+        "cumExecQty": "9.9",
+        "avgPrice": "5.4777373737373739",
+        "feeDetail": [{"fee": "0.03253776", "feeCoin": "USDT"}],
     }
 
-    assert _trade_mismatch(trade, venue, price_multiplier=0.01) is None
+    assert _trade_mismatch(trade, venue, price_multiplier=0.001) is None
+    # More than one full tick must remain a hard accounting mismatch.
     assert _trade_mismatch(
-        {**trade, "avg_price": 208.14},
+        {**trade, "avg_price": 5.476},
         venue,
-        price_multiplier=0.01,
+        price_multiplier=0.001,
     ) is not None
 
 

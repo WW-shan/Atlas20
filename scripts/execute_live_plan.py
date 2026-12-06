@@ -597,14 +597,12 @@ def _event_plan_mode(
     if target_date is not None and manifest_date is not None and target_date > manifest_date:
         return "pending"
 
-    if target_date is not None and manifest_date is not None and target_date < manifest_date:
-        # A frozen event ledger only appends a row when the target book changes.
-        # If the active event still owns the unchanged latest row, a newer
-        # evaluated data day is normal carry, not a missed event.
-        if active_owns_target:
-            return "complete" if str(active_event.get("position_status") or "") != "ok" else "maintain"
-        return "stale"
-
+    # An event-driven ledger only appends a row when the target book changes, so
+    # the newest target date is normally *older* than the evaluated data day.
+    # The active-date comparison must therefore run first: a brand-new event
+    # (active_date < target_date) is an ordinary event to apply, not a
+    # restatement.  Returning "stale" here permanently blocked the 2026-12-04
+    # event, because a data day that keeps advancing can never be caught up.
     if target_date is not None and active_date is not None:
         if active_date < target_date:
             return "execute"
@@ -612,6 +610,13 @@ def _event_plan_mode(
             return "stale"
         if not identity_matches:
             return "stale"
+
+    if target_date is not None and manifest_date is not None and target_date < manifest_date:
+        # The active event already owns the latest row, so a newer evaluated data
+        # day is normal carry, not a missed event.
+        if active_owns_target:
+            return "complete" if str(active_event.get("position_status") or "") != "ok" else "maintain"
+        return "stale"
 
     if not active_owns_target:
         return "stale"

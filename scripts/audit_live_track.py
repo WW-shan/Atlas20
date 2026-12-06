@@ -1298,12 +1298,15 @@ def _trade_mismatch(
     assert venue_price is not None
 
     same_qty = abs(venue_qty - trade_qty) <= 1e-9
-    # Order-info returns the venue's rounded average price while history can
-    # expose the unrounded fill average.  A half price tick is the widest
-    # legitimate difference between those two representations; do not hide a
-    # materially different fill behind a fixed absolute epsilon.
+    # Order-info truncates the average to the symbol's price grid while history
+    # exposes the exact fill average.  For AVAX order 1513308886042525696 the
+    # representations were 5.477 and 5.4777373737373739: the same qty, notional
+    # and fee, with a 0.737-tick difference.  Truncation is bounded by one full
+    # tick, not half a tick (which would be the bound for nearest rounding).
+    # Keep a strict one-tick ceiling so a different fill is not hidden by a
+    # fixed absolute epsilon.
     price_tolerance = (
-        max(1e-9, abs(float(price_multiplier)) / 2.0 + 1e-12)
+        max(1e-9, abs(float(price_multiplier)) + 1e-12)
         if price_multiplier is not None and float(price_multiplier) > 0.0
         else max(1e-9, abs(venue_price) * 1e-6)
     )

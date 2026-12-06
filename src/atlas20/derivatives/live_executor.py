@@ -1099,6 +1099,17 @@ def _terminal_strategy_order(row: dict[str, Any]) -> bool:
     return status in {"cancelled", "canceled", "filled", "triggered", "failed"}
 
 
+#: Fraction of the expected stop price that the post-fill stop checks accept
+#: before declaring the leg unprotected.  The stop attached to an entry order is
+#: computed from the *planned* price, while the expected stop is recomputed from
+#: the venue's *filled* weighted entry, so a market order legitimately leaves the
+#: two a slippage apart.  Both the reconciler and the verifier must use this one
+#: constant: they compare the same two numbers, and a narrower verifier tolerance
+#: emergency-closed a correctly protected BTC short on 2026-12-06 over a 0.106%
+#: gap even after the reconciler had accepted it.
+_STOP_NORMALIZATION_TOLERANCE = 0.005
+
+
 def _short_stop_values(row: dict[str, Any]) -> tuple[float, float] | None:
     """Quantity and trigger price for one valid short-side mark stop."""
 
@@ -1163,10 +1174,11 @@ def short_stop_symbol_issue(
 
     if expected_stop is not None and expected_stop > 0.0:
         weighted_stop = sum(qty * stop for qty, stop in parsed) / stop_qty
-        # Multiple increase orders leave multiple exchange stops.  Each was
-        # rounded independently, so compare their quantity-weighted protection
-        # to the latest weighted-entry stop with a small rounding allowance.
-        tolerance = max(1e-9, float(expected_stop) * 0.0005)
+        # Multiple increase orders leave multiple exchange stops, each rounded
+        # independently, so compare their quantity-weighted protection to the
+        # latest weighted-entry stop.  The allowance must cover entry slippage,
+        # not just rounding -- see _STOP_NORMALIZATION_TOLERANCE.
+        tolerance = max(1e-9, float(expected_stop) * _STOP_NORMALIZATION_TOLERANCE)
         if abs(weighted_stop - float(expected_stop)) > tolerance:
             return (
                 f"weighted stop {weighted_stop:.8g} differs from expected "
@@ -1288,7 +1300,14 @@ def _reconcile_short_stop_orders(
             )
             continue
         position_qty = abs(_signed_position_qty(position))
-        tolerance = max(1e-9, float(expected) * 1e-8)
+        # The stop attached to an entry order is computed from the *planned*
+        # price, while the expected stop is recomputed from the venue's weighted
+        # entry price.  A market order fills a little away from the plan, so the
+        # two legitimately differ by the entry slippage.  A pure rounding
+        # tolerance (1e-8) emergency-closed a correctly protected BTC short on
+        # 2026-12-06 over a 0.106% gap.  Allow the observed slippage band while
+        # still catching a genuinely wrong stop.
+        tolerance = max(1e-9, float(expected) * _STOP_NORMALIZATION_TOLERANCE)
         symbol_changed = False
         try:
             if (
@@ -2631,12 +2650,24 @@ def execute_plan(
         for row in margin_positions
         if abs(_signed_position_qty(row)) > 1e-12
     }
+    # A leg opened and then flattened inside this run (an emergency close after
+    # a failed stop verification) must not receive margin.  Bitget answers
+    # ``40725 service return an error`` for set-margin on a flat symbol, which is
+    # exactly what the 2026-12-06 BTC leg produced.  Both margin passes -- the
+    # planned intents and the post-fill reconciliation below -- must honour this
+    # one set, so a flattened symbol cannot be topped up by either path.
+    emergency_closed_symbols = {
+        fill.symbol.upper()
+        for fill in report.fills
+        if fill.action == "EMERGENCY_CLOSE" and fill.status == _FILLED
+    } | {str(symbol).upper() for symbol in stop_emergency_attempted}
     filled_open_symbols = {
         fill.symbol.upper()
         for fill in report.fills
         if fill.status == _FILLED
         and fill.filled_size > 0.0
         and fill.action in {"OPEN", "INCREASE"}
+        and fill.symbol.upper() not in emergency_closed_symbols
     }
     if plan.margin_intents:
         if report.margin_mode and report.margin_mode != MARGIN_MODE_ISOLATED:
@@ -2646,6 +2677,11 @@ def execute_plan(
         else:
             for intent in plan.margin_intents:
                 symbol = intent.symbol.upper()
+                if symbol in emergency_closed_symbols:
+                    report.margin_notes.append(
+                        f"{symbol}: 本轮已紧急平仓，跳过保证金调整"
+                    )
+                    continue
                 position_exists = symbol in open_margin_symbols
                 if intent.operation == "add" and not (
                     position_exists or symbol in filled_open_symbols
@@ -2681,6 +2717,10 @@ def execute_plan(
         if mode != MARGIN_MODE_ISOLATED:
             continue
         symbol = str(row.get("symbol") or "").upper()
+        if symbol in emergency_closed_symbols:
+            # The venue may still echo a stale row for a leg this run just
+            # flattened; topping it up is what produced 40725 on 2026-12-06.
+            continue
         side = str(row.get("posSide") or "").lower()
         if side not in {"long", "short"}:
             side = "long" if qty > 0.0 else "short"

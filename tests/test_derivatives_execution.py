@@ -754,3 +754,50 @@ def test_maintenance_gross_cap_also_obeys_the_portfolio_margin_cap() -> None:
     assert plan.orders[0].action == "REDUCE"
     assert plan.expected_gross_notional <= 100.0 * 0.90 / 0.515 + 1e-9
     assert any("hard cap" in warning for warning in plan.warnings)
+
+
+def test_bitget_instrument_uses_the_real_price_step_fields() -> None:
+    """Stop prices must be rounded onto Bitget's actual price grid.
+
+    Bitget exposes ``priceEndStep`` and ``pricePlace``; ``priceMultiplier`` is
+    absent, so the parsed spec carried a zero step and no precision and
+    ``round_up_price`` returned the raw value.  The venue then rejected the stop
+    with code 45115: the 2026-12-06 BTC open failed for exactly this reason
+    while BNB passed only because its price already happened to be on-grid.
+    """
+    spec = ContractSpec.from_bitget_instrument(
+        {
+            "symbol": "BTCUSDT",
+            "minOrderQty": "0.0001",
+            "quantityMultiplier": "0.0001",
+            "minOrderAmount": "5",
+            "priceEndStep": "1",
+            "pricePlace": "1",
+        }
+    )
+
+    assert spec.price_precision == 1
+    # 88000 * 1.20 = 105600.0; on a 0.1 grid this must stay exact.
+    assert spec.round_up_price(105600.04) == pytest.approx(105600.1)
+
+
+def test_price_grid_rounding_is_applied_when_only_price_place_is_given() -> None:
+    """XRP has pricePlace=4, so a stop must be rounded to four decimals."""
+    spec = ContractSpec.from_bitget_instrument(
+        {
+            "symbol": "XRPUSDT",
+            "quantityMultiplier": "1",
+            "priceEndStep": "1",
+            "pricePlace": "4",
+        }
+    )
+
+    assert spec.price_precision == 4
+    assert spec.round_up_price(1.23456789) == pytest.approx(1.2346)
+
+
+def test_round_up_price_is_a_no_op_when_no_price_fields_exist() -> None:
+    """An instrument without price metadata must not silently corrupt a stop."""
+    spec = ContractSpec.from_bitget_instrument({"symbol": "UNKNOWNUSDT"})
+
+    assert spec.round_up_price(123.456789) == pytest.approx(123.456789)

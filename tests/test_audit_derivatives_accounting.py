@@ -186,6 +186,93 @@ def _failed_names(result: dict) -> set[str]:
     return {item["name"] for item in result["hard_failures"]}
 
 
+def test_declared_funding_hour_mark_carry_is_replayed_and_verified(tmp_path: Path) -> None:
+    # Directly prove the carry and funding semantics without a synthetic
+    # modification of the full fixture's daily metrics.
+    from scripts.audit_derivatives_accounting import _replay_equity_path
+    # A short 4 @ 20 opened on 2026-01-02 03:00; a 00:00 funding charge and a
+    # carried 00:00 mark must be applied exactly once at the requested cutoff.
+    trades = pd.DataFrame(
+        {
+            "timestamp": ["2026-01-02 03:00:00+00:00"],
+            "asset": ["aaa"],
+            "side": ["short"],
+            "action": ["open"],
+            "quantity": [4.0],
+            "price": [20.0],
+            "notional": [80.0],
+            "fee": [0.16],
+            "margin": [16.0],
+            "reason": ["rebalance"],
+        }
+    )
+    funding = pd.DataFrame(
+        {
+            "timestamp": ["2026-01-03 00:00:00+00:00"],
+            "asset": ["aaa"],
+            "side": ["short"],
+            "rate": [0.00075],
+            "notional": [100.0],
+            "amount": [0.075],
+            "carried": [False],
+        }
+    )
+    margin = pd.DataFrame(
+        columns=["timestamp", "asset", "side", "operation", "amount"]
+    )
+    carries = pd.DataFrame(
+        {
+            "timestamp": ["2026-01-03 00:00:00+00:00"],
+            "asset": ["aaa"],
+            "last_mark_time": ["2026-01-02 23:00:00+00:00"],
+            "hours": [1.0],
+            "price": [25.0],
+        }
+    )
+    marks = {
+        "aaa": pd.Series(
+            [25.0],
+            index=pd.DatetimeIndex(["2026-01-02 23:00:00+00:00"]),
+        )
+    }
+    result = _replay_equity_path(
+        trades=trades,
+        funding=funding,
+        margin_events=margin,
+        initial_capital=INITIAL_CAPITAL,
+        cutoffs=[pd.Timestamp("2026-01-03 00:00:00+00:00")],
+        mark_series=marks,
+        mark_carries=carries,
+        carry_limit=3,
+    )
+    # cash=500-16-0.16, margin=16+0.075, short PnL=4*(20-25)=-20.
+    assert result[pd.Timestamp("2026-01-03 00:00:00+00:00")][0] == pytest.approx(479.915)
+
+
+def test_undeclared_or_excessive_mark_carry_is_a_hard_failure(tmp_path: Path) -> None:
+    output, raw, symbol_map = _write_fixture(tmp_path)
+    gross = pd.read_csv(output / "oos_gross_exposure.csv")
+    gross.loc[len(gross)] = ["2026-01-03 00:00:00+00:00", 100.0 / FINAL_EQUITY]
+    gross.to_csv(output / "oos_gross_exposure.csv", index=False)
+
+    # The gross clock requires a valuation carry but the report has no such
+    # evidence and declares a zero-hour carry limit.
+    (output / "summary.json").write_text(
+        json.dumps(
+            {
+                **json.loads((output / "summary.json").read_text()),
+                "missing_mark_policy": "carry",
+                "missing_mark_max_carry_hours": 0,
+                "mark_carry_count": 0,
+                "mark_carry_hours_total": 0.0,
+            }
+        )
+    )
+    result = _audit(output, raw, symbol_map)
+    assert result["passed"] is False
+    assert "independent event replay reconstructs final equity" in _failed_names(result)
+
+
 def test_clean_ledger_replays_open_increase_reduce_close_reopen(tmp_path: Path) -> None:
     output, raw, symbol_map = _write_fixture(tmp_path)
 

@@ -110,6 +110,28 @@ _DEFAULT_TIMEOUT_SECONDS = 30.0
 _RETRY_STATUS_CODES = {429, 500, 502, 503, 504}
 
 
+def _format_order_number(value: float) -> str:
+    """Serialize one order number without binary float noise.
+
+    ``ContractSpec.round_up_price`` returns a value that is exactly on the
+    venue price grid, but formatting it with ``:.12f`` re-expands the binary
+    representation: 53007.8 becomes ``53007.800000000003``.  Bitget rejected
+    that with ``25610 Order amount does not meet precision requirements`` when
+    the 2026-12-06 BTC stop was normalized.  ``repr`` yields the shortest
+    decimal that round-trips to the same float, which keeps a grid-aligned
+    value grid-aligned on the wire.
+    """
+
+    text = repr(float(value))
+    if "e" in text or "E" in text:
+        # Keep very small magnitudes in fixed notation; the venue rejects
+        # scientific notation for qty/price/stopLoss.
+        text = f"{float(value):.12f}"
+    if "." in text:
+        text = text.rstrip("0").rstrip(".")
+    return text or "0"
+
+
 class BitgetCredentialsError(RuntimeError):
     """Raised when live credentials are missing or incomplete."""
 
@@ -498,7 +520,7 @@ class BitgetPrivateClient:
         body: dict[str, Any] = {
             "category": category,
             "symbol": symbol,
-            "qty": f"{qty:.12f}".rstrip("0").rstrip("."),
+            "qty": _format_order_number(qty),
             "side": side,
             "orderType": order_type,
         }
@@ -509,11 +531,11 @@ class BitgetPrivateClient:
         if order_type == "limit":
             if price is None or price <= 0.0:
                 raise ValueError("limit orders require a positive price")
-            body["price"] = f"{price:.12f}".rstrip("0").rstrip(".")
+            body["price"] = _format_order_number(price)
         if reduce_only:
             body["reduceOnly"] = "yes"
         if stop_loss is not None:
-            body["stopLoss"] = f"{stop_loss:.12f}".rstrip("0").rstrip(".")
+            body["stopLoss"] = _format_order_number(stop_loss)
             body["slTriggerBy"] = sl_trigger_by
             body["slOrderType"] = sl_order_type
         if client_oid:
@@ -589,9 +611,9 @@ class BitgetPrivateClient:
         else:
             body["clientOid"] = client_oid
         if qty is not None:
-            body["qty"] = f"{qty:.12f}".rstrip("0").rstrip(".")
+            body["qty"] = _format_order_number(qty)
         if stop_loss is not None:
-            body["stopLoss"] = f"{stop_loss:.12f}".rstrip("0").rstrip(".")
+            body["stopLoss"] = _format_order_number(stop_loss)
             body["slTriggerBy"] = sl_trigger_by
             body["slOrderType"] = sl_order_type
         data = self._request("POST", "/api/v3/trade/modify-strategy-order", body=body)

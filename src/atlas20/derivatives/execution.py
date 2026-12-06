@@ -60,7 +60,15 @@ class ContractSpec:
             precision = int(precision_value) if precision_value not in (None, "") else None
         except (TypeError, ValueError):
             precision = None
-        price_precision_value = row.get("pricePrecision")
+        # Bitget's contract rows carry the price grid as ``pricePlace`` (decimal
+        # places) and ``priceEndStep``; ``pricePrecision``/``priceMultiplier`` do
+        # not exist there.  Reading only the latter left the step at zero and the
+        # precision unset, so ``round_up_price`` returned the raw stop and the
+        # venue rejected it with code 45115.  Read the real fields first and keep
+        # the legacy names as a fallback for other instrument sources.
+        price_precision_value = row.get("pricePlace")
+        if price_precision_value in (None, ""):
+            price_precision_value = row.get("pricePrecision")
         try:
             price_precision = (
                 int(price_precision_value)
@@ -69,13 +77,22 @@ class ContractSpec:
             )
         except (TypeError, ValueError):
             price_precision = None
+        # ``priceEndStep`` is the increment of the last decimal place, not an
+        # absolute step: with pricePlace=1 and priceEndStep=1 (BTCUSDT) the real
+        # grid is 1 * 10^-1 = 0.1.  Treating it as an absolute step rounded a
+        # 1.2345 XRP stop up to 2.0.
+        end_step = _float("priceEndStep")
+        if end_step > 0.0 and price_precision is not None:
+            price_multiplier = end_step * (10.0 ** (-int(price_precision)))
+        else:
+            price_multiplier = _float("priceMultiplier")
         return cls(
             symbol=str(row.get("symbol", "")),
             min_order_qty=_float("minOrderQty"),
             quantity_multiplier=_float("quantityMultiplier"),
             min_order_usdt=_float("minOrderAmount"),
             quantity_precision=precision,
-            price_multiplier=_float("priceMultiplier"),
+            price_multiplier=price_multiplier,
             price_precision=price_precision,
         )
 

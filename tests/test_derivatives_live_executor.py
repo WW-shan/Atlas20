@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any
 
@@ -10,6 +11,7 @@ from atlas20.derivatives.execution import (
     AccountState,
     ContractSpec,
     ExecutionPlan,
+    MarginIntent,
     OrderIntent,
     PositionState,
     build_execution_plan,
@@ -3187,3 +3189,179 @@ def test_close_refuses_to_guess_when_the_live_leg_mode_is_unproven() -> None:
 
     assert client.placed == []
     assert any("cannot prove" in item["error"] for item in report.failures)
+
+
+def test_stop_normalization_tolerates_market_order_slippage() -> None:
+    """A stop attached at the planned price must survive normal slippage.
+
+    The entry order carries a stop computed from the planned price, while
+    post-fill normalization recomputes the expected stop from the venue's
+    weighted entry price.  A market order legitimately fills a little away from
+    the plan, so those two numbers differ by the slippage.  The 0.05% tolerance
+    rejected a 0.106% difference on 2026-12-06 and emergency-closed a
+    correctly protected BTC short.
+
+    The tolerance must cover the observed entry slippage, not just rounding.
+    """
+    from types import SimpleNamespace
+
+    from atlas20.derivatives.live_executor import _reconcile_short_stop_orders
+
+    position = {
+        "symbol": "BTCUSDT",
+        "posSide": "short",
+        "total": "-0.0015",
+        "avgPrice": "44173.1",
+    }
+    strategy_orders = [
+        {
+            "symbol": "BTCUSDT",
+            "orderId": "1",
+            "side": "buy",
+            "posSide": "short",
+            "qty": "0.0015",
+            "stopLoss": "53064",
+            "slTriggerBy": "mark",
+            "slOrderType": "market",
+        }
+    ]
+
+    class _Client:
+        def unfilled_strategy_orders(self, **kwargs):
+            return strategy_orders
+
+        def modify_strategy_order(self, **kwargs):
+            raise AssertionError("must not modify a stop that already protects the leg")
+
+        def cancel_strategy_order(self, **kwargs):
+            raise AssertionError("must not cancel")
+
+    report = SimpleNamespace(failures=[], margin_notes=[])
+
+    # 44173.1 * 1.2 = 53007.72, rounded up to the 0.1 grid.
+    orders, error = _reconcile_short_stop_orders(
+        _Client(),
+        report,
+        [position],
+        expected_stops={"BTCUSDT": 53007.8},
+    )
+
+    assert error is None
+    assert report.failures == []
+
+
+def test_verify_tolerates_market_order_slippage() -> None:
+    """The post-run *verify* gate must accept entry slippage too.
+
+    ``_reconcile_short_stop_orders`` and ``short_stop_symbol_issue`` compare the
+    same two numbers: the stop attached at the *planned* price and the stop
+    implied by the venue's *filled* weighted entry.  Only the reconciler was
+    widened to 0.5%, so the verifier still rejected the 2026-12-06 BTC leg
+    (0.106% gap) and emergency-closed a correctly protected short.
+    """
+    from atlas20.derivatives.live_executor import short_stop_symbol_issue
+
+    position = {
+        "symbol": "BTCUSDT",
+        "posSide": "short",
+        "total": "-0.0015",
+        "avgPrice": "44173.1",
+        "liquidationPrice": "60000",
+    }
+    orders = [
+        {
+            "symbol": "BTCUSDT",
+            "orderId": "1",
+            "side": "buy",
+            "posSide": "short",
+            "qty": "0.0015",
+            "stopLoss": "53064",
+            "slTriggerBy": "mark",
+            "slOrderType": "market",
+        }
+    ]
+
+    assert short_stop_symbol_issue(position, orders, expected_stop=53007.8) is None
+
+
+def test_verify_still_rejects_a_genuinely_wrong_stop() -> None:
+    """Widening the tolerance must not accept a stop that does not protect.
+
+    A 20% stop is the requirement.  A stop only 5% above entry is far inside
+    the 20% band and must still be rejected, so the widened tolerance cannot be
+    an escape hatch for a misconfigured stop.
+    """
+    from atlas20.derivatives.live_executor import short_stop_symbol_issue
+
+    position = {
+        "symbol": "BTCUSDT",
+        "posSide": "short",
+        "total": "-0.0015",
+        "avgPrice": "44173.1",
+        "liquidationPrice": "60000",
+    }
+    orders = [
+        {
+            "symbol": "BTCUSDT",
+            "orderId": "1",
+            "side": "buy",
+            "posSide": "short",
+            "qty": "0.0015",
+            "stopLoss": "46381.7",  # +5%, nowhere near the required +20%
+            "slTriggerBy": "mark",
+            "slOrderType": "market",
+        }
+    ]
+
+    issue = short_stop_symbol_issue(position, orders, expected_stop=53007.8)
+
+    assert issue is not None
+    assert "differs from expected" in issue
+
+
+def test_margin_is_not_added_to_a_symbol_that_was_emergency_closed() -> None:
+    """Margin must never be added to a leg that no longer exists.
+
+    On 2026-12-06 the BTC short filled, failed stop verification, and was
+    emergency-closed to flat inside the same run.  The margin guard still saw
+    BTCUSDT in ``filled_open_symbols`` -- it only checked that an OPEN/INCREASE
+    fill happened, not that the leg survived -- so it sent set-margin against a
+    flat symbol and Bitget answered ``40725 service return an error``.
+    """
+    client = _FakeLiveClient(
+        reject_isolated_orders=False,
+        positions=[
+            {
+                "symbol": "NEARUSDT",
+                "total": "-20",
+                "posSide": "short",
+                "marginMode": "isolated",
+                "markPrice": "5",
+                "avgPrice": "5",
+            }
+        ],
+        # No venue stop order exists, so post-run verification must
+        # emergency-close this leg to flat.
+        strategy_orders=[],
+    )
+
+    plan = _signed_plan(target_weight=-1.0, position=_short_position())
+    plan = replace(plan, margin_intents=[
+        MarginIntent(
+            symbol="NEARUSDT",
+            asset="near",
+            pos_side="short",
+            operation="add",
+            amount=17.577,
+            reason="isolated margin to 51.5%",
+        )
+    ])
+
+    report = _run(client, plan, known_protected_short_symbols={"NEARUSDT"})
+
+    assert any(fill.action == "EMERGENCY_CLOSE" for fill in report.fills), (
+        "the scenario needs a real emergency close to reproduce the bug"
+    )
+    assert not any(
+        call["symbol"] == "NEARUSDT" for call in client.margin_calls
+    ), f"margin was sent to a flat symbol: {client.margin_calls}"

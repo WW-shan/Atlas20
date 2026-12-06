@@ -686,3 +686,40 @@ def test_strategy_order_history_uses_the_v3_history_endpoint() -> None:
     assert rows[0]["status"] == "success"
     assert "/api/v3/trade/history-strategy-orders" in session.calls[0]["url"]
     assert "startTime=1000" in session.calls[0]["url"]
+
+
+def test_stop_loss_is_serialized_without_binary_float_noise() -> None:
+    """A rounded stop must not regain float noise on the wire.
+
+    ``ContractSpec.round_up_price`` returns a value that is exactly on the
+    venue grid, but formatting it with ``:.12f`` re-expands the binary
+    representation: 53007.8 becomes ``53007.800000000003``.  Bitget rejected
+    that with ``25610 Order amount does not meet precision requirements`` when
+    the 2026-12-06 BTC stop was normalized, so the serialized stop must stay
+    within the price grid it was rounded onto.
+    """
+    session = _FakeSession([_FakeResponse({"code": "00000", "data": {}})])
+    client = _client(session)
+
+    client.place_order(
+        symbol="BTCUSDT",
+        qty=0.0015,
+        side="sell",
+        pos_side="short",
+        stop_loss=53007.8,
+    )
+
+    body = json.loads(session.calls[0]["data"])
+    assert body["stopLoss"] == "53007.8"
+
+
+def test_modify_strategy_order_stop_loss_is_serialized_without_float_noise() -> None:
+    """The modify path formats stops exactly like place-order and must match."""
+    session = _FakeSession([_FakeResponse({"code": "00000", "data": {}})])
+    client = _client(session)
+
+    client.modify_strategy_order(order_id="1", qty=0.0015, stop_loss=53007.8)
+
+    body = json.loads(session.calls[0]["data"])
+    assert body["stopLoss"] == "53007.8"
+    assert body["qty"] == "0.0015"

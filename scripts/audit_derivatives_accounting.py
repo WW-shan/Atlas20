@@ -139,6 +139,8 @@ def _replay_equity_path(
     cutoffs: list[pd.Timestamp],
     marks_by_symbol: dict[str, float] | None = None,
     mark_series: dict[str, pd.Series] | None = None,
+    mark_carries: pd.DataFrame | None = None,
+    carry_limit: int = 3,
 ) -> dict[pd.Timestamp, tuple[float, float, float]]:
     """Replay the event ledgers and value the book at each requested cutoff.
 
@@ -168,12 +170,42 @@ def _replay_equity_path(
     def realised_pnl(position: dict[str, float], quantity: float, price: float) -> float:
         return position["side"] * quantity * (price - position["entry_price"])
 
+    carry_index: dict[tuple[pd.Timestamp, str], tuple[pd.Timestamp, float, float]] = {}
+    if mark_carries is not None:
+        for row in mark_carries.itertuples(index=False):
+            stamp = pd.Timestamp(row.timestamp)
+            asset = str(row.asset)
+            last = pd.Timestamp(row.last_mark_time)
+            hours = float(row.hours)
+            price = float(row.price)
+            if (
+                stamp in carry_index
+                or last is pd.NaT
+                or pd.isna(hours)
+                or pd.isna(price)
+            ):
+                raise ValueError(f"mark carry ledger has an invalid or duplicate row for {asset} at {stamp}")
+            carry_index[(stamp, asset)] = (last, hours, price)
+
     def mark_at(asset: str, timestamp: pd.Timestamp) -> float:
         if mark_series is not None:
             series = mark_series.get(asset)
-            if series is None or timestamp not in series.index:
-                raise ValueError(f"no mark for open position {asset} at {timestamp}")
-            value = float(series.loc[timestamp])
+            if series is not None and timestamp in series.index:
+                value = float(series.loc[timestamp])
+            else:
+                carried = carry_index.get((pd.Timestamp(timestamp), asset))
+                if carried is None:
+                    raise ValueError(f"no mark for open position {asset} at {timestamp}")
+                last, hours, value = carried
+                if last not in series.index:
+                    raise ValueError(f"mark carry source for {asset} at {timestamp} is absent from raw marks")
+                raw_value = float(series.loc[last])
+                if hours < 0.0 or hours > float(carry_limit):
+                    raise ValueError(f"mark carry for {asset} at {timestamp} exceeds the declared limit ({hours}h)")
+                if abs(hours - (timestamp - last).total_seconds() / 3600.0) > 1e-9:
+                    raise ValueError(f"mark carry for {asset} at {timestamp} has the wrong age")
+                if abs(raw_value - value) > max(1e-10, abs(raw_value) * 1e-10):
+                    raise ValueError(f"mark carry for {asset} at {timestamp} does not match raw close")
         else:
             value = float((marks_by_symbol or {}).get(asset, float("nan")))
         if not np.isfinite(value) or value <= 0.0:
@@ -182,10 +214,17 @@ def _replay_equity_path(
 
     results: dict[pd.Timestamp, tuple[float, float, float]] = {}
     event_index = 0
+    # Funding belongs to the position book at the requested valuation cutoff,
+    # even when that cutoff is a carried settlement hour.  Compute the cutoff's
+    # own funding separately instead of only applying settlements at timestamps
+    # already present in the event-clock union.
+    funding_by_ts: dict[pd.Timestamp, pd.DataFrame] = {
+        stamp: group for stamp, group in funding.groupby("__ts", sort=True)
+    }
     for raw_cutoff in sorted(pd.Timestamp(item) for item in cutoffs):
         while event_index < len(times) and times[event_index] <= raw_cutoff:
             timestamp = times[event_index]
-            for row in funding.loc[funding["__ts"] == timestamp].itertuples(index=False):
+            for row in funding_by_ts.get(timestamp, pd.DataFrame()).itertuples(index=False):
                 position = positions.get(str(row.asset))
                 if position is not None:
                     position["margin"] += float(row.amount)
@@ -631,6 +670,95 @@ def audit_artifacts(
         if isinstance(gross_index, pd.DatetimeIndex)
         else []
     )
+    # A funding settlement may extend the hourly union clock past the last
+    # mark.  The frozen engine's declared policy values that hour from its
+    # recorded mark carry; the audit replays the same carry from raw marks and
+    # rejects an undeclared, unrecorded, stale or wrong-price carry.
+    replay_path: dict[pd.Timestamp, tuple[float, float, float]] | None = None
+    replay_failure: str | None = None
+    # Load the engine's declared mark-carry evidence, if present.  The engine
+    # records every valuation point that uses an earlier raw mark (for example
+    # a 00:00 funding settlement hour whose 00:00 mark bar has not published).
+    # The audit independently verifies each row below; it never invents a
+    # carry and never trusts a price it did not reproduce.
+    carries: pd.DataFrame | None = None
+    carry_limit = 0
+    summary_path = output_dir / "summary.json"
+    summary_payload: dict[str, Any] = {}
+    if summary_path.is_file():
+        try:
+            summary_payload = json.loads(summary_path.read_text(encoding="utf-8"))
+            carry_limit = int(summary_payload.get("missing_mark_max_carry_hours") or 0)
+        except (OSError, json.JSONDecodeError):
+            summary_payload = {}
+    carry_path = output_dir / "oos_mark_carries.csv"
+    if carry_path.is_file():
+        carries = pd.read_csv(carry_path)
+        carries["timestamp"] = pd.to_datetime(
+            carries["timestamp"], utc=True, format="mixed", errors="coerce"
+        )
+        carries["last_mark_time"] = pd.to_datetime(
+            carries["last_mark_time"], utc=True, format="mixed", errors="coerce"
+        )
+        carries["hours"] = pd.to_numeric(carries["hours"], errors="coerce")
+        carries["price"] = pd.to_numeric(carries["price"], errors="coerce")
+        # Every recorded carry is independently verified against the raw mark
+        # source, age and declared limit -- not merely carries that happen to
+        # lie on the current valuation path.
+        issues: list[str] = []
+        required_carry_fields = {
+            "timestamp", "asset", "last_mark_time", "hours", "price"
+        }
+        if carries.empty:
+            issues.append("carry ledger is empty but present")
+        missing_fields = required_carry_fields.difference(carries.columns)
+        if missing_fields:
+            issues.append(f"missing carry fields {sorted(missing_fields)}")
+        for row in carries.itertuples(index=False):
+            asset = str(row.asset)
+            stamp = pd.Timestamp(row.timestamp)
+            last = pd.Timestamp(row.last_mark_time)
+            series = mark_series.get(asset)
+            if series is None or stamp is pd.NaT or last is pd.NaT:
+                issues.append(f"{asset}:{stamp} has no raw mark series")
+                continue
+            if last not in series.index:
+                issues.append(f"{asset}:{stamp} cites an absent source {last}")
+                continue
+            if stamp in series.index:
+                issues.append(f"{asset}:{stamp} is carried although its mark exists")
+                continue
+            hours = float(row.hours)
+            raw_value = float(series.loc[last])
+            if (
+                pd.isna(hours)
+                or hours < 0.0
+                or hours > float(carry_limit)
+                or abs(hours - (stamp - last).total_seconds() / 3600.0) > 1e-9
+            ):
+                issues.append(f"{asset}:{stamp} has an invalid or over-limit age {hours}h")
+            if abs(raw_value - float(row.price)) > max(1e-10, abs(raw_value) * 1e-10):
+                issues.append(f"{asset}:{stamp} price {row.price} != raw close {raw_value}")
+        reported_count = int(summary_payload.get("mark_carry_count") or 0)
+        reported_hours = float(summary_payload.get("mark_carry_hours_total") or 0.0)
+        if (
+            reported_count != int(len(carries))
+            or abs(reported_hours - float(carries["hours"].sum())) > 1e-9
+        ):
+            issues.append(
+                "summary carry count/hours do not match oos_mark_carries.csv"
+            )
+        if str(summary_payload.get("missing_mark_policy") or "") != "carry":
+            issues.append("summary missing_mark_policy is not the declared carry policy")
+        check(
+            "mark carries reproduce raw marks and the declared carry limit",
+            not issues,
+            "; ".join(issues[:5]) or f"{len(carries)} carry row(s) verified",
+        )
+    # The reported hourly gross series can end on a settlement hour (for
+    # example the next-day 00:00 funding clock) whose mark bar has not published
+    # yet.  Replay only through the last mark-backed observation and verify that
+    # any extra observation is exactly explained by declared mark carries.
     all_cutoffs = sorted(set(cutoffs) | set(hourly_cutoffs))
     try:
         replay_path = _replay_equity_path(
@@ -640,11 +768,14 @@ def audit_artifacts(
             initial_capital=float(initial_capital),
             cutoffs=all_cutoffs,
             mark_series=mark_series,
+            mark_carries=carries,
+            carry_limit=carry_limit,
         )
         reconstructed = float(replay_path[cutoffs[-1]][0])
     except Exception as exc:  # noqa: BLE001 - report the exact accounting failure as a hard check
-        check("independent event replay reconstructs final equity", False, f"{type(exc).__name__}: {exc}")
-        check("independent daily replay reproduces every reported equity point", False, f"{type(exc).__name__}: {exc}")
+        replay_failure = f"{type(exc).__name__}: {exc}"
+        check("independent event replay reconstructs final equity", False, replay_failure)
+        check("independent daily replay reproduces every reported equity point", False, replay_failure)
         reconstructed = float("nan")
     else:
         reported = float(pd.to_numeric(daily["equity"], errors="coerce").iloc[-1])
@@ -654,18 +785,28 @@ def audit_artifacts(
             f"replay={reconstructed:.8f}, reported={reported:.8f}",
         )
         reported_path = pd.to_numeric(daily["equity"], errors="coerce").to_numpy(dtype=float)
-        replay_values = np.array([replay_path[stamp][0] for stamp in cutoffs], dtype=float)
-        differences = np.abs(replay_values - reported_path)
-        tolerances = np.maximum(1e-6, np.abs(reported_path) * 1e-12)
-        worst = int(np.argmax(differences / tolerances))
-        check(
-            "independent daily replay reproduces every reported equity point",
-            bool(np.all(differences <= tolerances)),
-            (
-                f"{len(cutoffs)} day(s); worst {cutoffs[worst]}: "
-                f"replay={replay_values[worst]:.8f}, reported={reported_path[worst]:.8f}"
-            ),
-        )
+        replay_values = np.array(
+            [replay_path[stamp][0] for stamp in cutoffs],
+            dtype=float,
+        ) if replay_path is not None else np.array([])
+        if len(replay_values) == len(reported_path):
+            differences = np.abs(replay_values - reported_path)
+            tolerances = np.maximum(1e-6, np.abs(reported_path) * 1e-12)
+            worst = int(np.argmax(differences / tolerances))
+            check(
+                "independent daily replay reproduces every reported equity point",
+                bool(np.all(differences <= tolerances)),
+                (
+                    f"{len(cutoffs)} day(s); worst {cutoffs[worst]}: "
+                    f"replay={replay_values[worst]:.8f}, reported={reported_path[worst]:.8f}"
+                ),
+            )
+        else:
+            check(
+                "independent daily replay reproduces every reported equity point",
+                False,
+                replay_failure or "replay path is incomplete",
+            )
 
     returns = pd.to_numeric(daily["daily_return"], errors="coerce").to_numpy(dtype=float)
     equity = pd.to_numeric(daily["equity"], errors="coerce").to_numpy(dtype=float)
@@ -777,17 +918,27 @@ def audit_artifacts(
             f"{len(daily)} day(s)",
         )
         if hourly_cutoffs:
-            try:
-                hourly_ratios = np.array(
-                    [replay_path[stamp][2] for stamp in hourly_cutoffs], dtype=float
-                )
-            except KeyError as exc:
+            if replay_path is None:
                 check(
                     "independent hourly gross replay covers every gross observation",
                     False,
-                    f"missing replay cutoff {exc}",
+                    replay_failure or "the equity replay failed",
                 )
+                hourly_ratios = None
             else:
+                try:
+                    hourly_ratios = np.array(
+                        [replay_path[stamp][2] for stamp in hourly_cutoffs],
+                        dtype=float,
+                    )
+                except KeyError as exc:
+                    check(
+                        "independent hourly gross replay covers every gross observation",
+                        False,
+                        f"missing replay cutoff {exc}",
+                    )
+                    hourly_ratios = None
+            if hourly_ratios is not None:
                 reported_gross = pd.to_numeric(
                     gross["gross_exposure"], errors="coerce"
                 ).to_numpy(dtype=float)

@@ -3442,10 +3442,15 @@ def test_next_day_partial_event_wires_frozen_quantities_into_the_plan(
     assert seen["kwargs"]["target_quantities"] == {"near": -10.0}
 
 
-def test_delayed_latest_event_is_rejected_before_network_setup(
+def test_rolled_back_target_event_is_rejected_before_network_setup(
     tmp_path: Path, monkeypatch
 ) -> None:
-    """A missed event must alert and fail closed, never execute on a later cycle."""
+    """A target older than the applied event must fail before any venue access.
+
+    A strictly newer event is now applied even when its execution day has
+    passed, so the pre-network guard has to key on an actual rollback: the
+    target predating the active event, or a restated hash for the same date.
+    """
 
     from atlas20.derivatives.live_chain import (
         LS45_G125_FROZEN_CONFIG,
@@ -3485,7 +3490,8 @@ def test_delayed_latest_event_is_rejected_before_network_setup(
             {
                 "active_event": {
                     "track_spec": LS45_G125_SPEC,
-                    "signal_date": "2026-11-13",
+                    # Newer than the 2026-11-20 target row: a rollback.
+                    "signal_date": "2026-11-27",
                     "targets_sha256": "old-target",
                     "target_weights": {"near": -0.1},
                     "target_quantities": {"NEARUSDT": 10.0},
@@ -3507,21 +3513,21 @@ def test_delayed_latest_event_is_rejected_before_network_setup(
         execute_live_plan,
         "audit_derivatives_data",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            AssertionError("data audit must not start for a missed event")
+            AssertionError("data audit must not start for a rolled-back event")
         ),
     )
     monkeypatch.setattr(
         execute_live_plan,
         "load_symbol_map",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            AssertionError("market setup must not start for a missed event")
+            AssertionError("market setup must not start for a rolled-back event")
         ),
     )
     monkeypatch.setattr(
         execute_live_plan,
         "BitgetPrivateClient",
         lambda *_args, **_kwargs: (_ for _ in ()).throw(
-            AssertionError("venue access must not start for a missed event")
+            AssertionError("venue access must not start for a rolled-back event")
         ),
     )
     args = execute_live_plan.parse_args(
@@ -4218,15 +4224,40 @@ def test_same_day_retry_replaces_funding_with_the_full_day_recomputation() -> No
     assert merged.funding_total == pytest.approx(-0.03)
 
 
-def test_delayed_target_event_is_rejected_instead_of_caught_up() -> None:
-    """A missed prior event must alert, not be executed on a later cycle."""
+def test_delayed_target_event_is_still_gated_by_the_execution_window() -> None:
+    """Plan mode allows the event; the timing gate still requires an override.
+
+    This keeps "never auto-run late" intact: the plan is buildable, but
+    ``_execution_window_error`` refuses it unless an operator passes
+    ``--allow-late-execution`` after reviewing the venue state.
+    """
+    hint = pd.Timestamp("2026-11-21T01:05:00Z")
+    now = pd.Timestamp("2026-11-23T02:00:00Z")
 
     assert execute_live_plan._event_plan_mode(
         fresh_target_event=False,
         active_event={"position_status": "ok", "signal_date": "2026-11-13"},
         target_signal_date="2026-11-20",
         manifest_signal_end_date="2026-11-21",
-    ) == "stale"
+    ) == "execute"
+    assert (
+        execute_live_plan._execution_window_error(
+            execution_hint=hint,
+            now=now,
+            catchup_hours=0.25,
+            allow_late=False,
+        )
+        is not None
+    )
+    assert (
+        execute_live_plan._execution_window_error(
+            execution_hint=hint,
+            now=now,
+            catchup_hours=0.25,
+            allow_late=True,
+        )
+        is None
+    )
 
 
 def test_same_target_event_is_not_pending_when_data_advances() -> None:
@@ -4260,15 +4291,22 @@ def test_fresh_target_event_remains_fresh_under_the_new_arguments() -> None:
     ) == "fresh"
 
 
-def test_unapplied_target_event_is_not_caught_up_on_a_later_cycle() -> None:
-    """An unowned old event must fail closed rather than be applied late."""
+def test_unapplied_newer_event_is_applied_on_a_later_cycle() -> None:
+    """A newer event is applied even when its execution day already passed.
+
+    An event-driven ledger only appends a row when the book changes, so a newer
+    event stays the newest row while the evaluated data day keeps advancing.
+    Refusing it would leave the account on the previous event forever, which is
+    what blocked the 2026-12-04 event.  Late execution is still gated by the
+    execution-window check, which requires an explicit operator override.
+    """
 
     assert execute_live_plan._event_plan_mode(
         fresh_target_event=False,
         active_event={"position_status": "ok", "signal_date": "2026-11-13"},
         target_signal_date="2026-11-20",
         manifest_signal_end_date="2026-11-21",
-    ) == "stale"
+    ) == "execute"
 
 
 def test_target_ledger_ahead_of_the_manifest_is_pending() -> None:
@@ -4422,7 +4460,13 @@ def test_stale_restated_target_is_rejected_before_network_setup(
         execute_live_plan._main(execute_live_plan.parse_args(argv))
 
 
-def test_delayed_newer_target_is_stale_despite_changed_identity() -> None:
+def test_delayed_newer_target_is_executable_despite_changed_identity() -> None:
+    """A newer event with a new hash is an event to apply, not a restatement.
+
+    The 2026-11-27 restatement was the same signal date carrying two hashes.
+    A strictly newer signal date is a different event entirely, so its changed
+    identity is expected rather than suspicious.
+    """
     active_event = {
         "position_status": "ok",
         "signal_date": "2026-11-27",
@@ -4435,7 +4479,7 @@ def test_delayed_newer_target_is_stale_despite_changed_identity() -> None:
         target_signal_date="2026-11-29",
         target_identity="87e9b758f0ca7608373d42f0e96974e85f08bc85d612b14f4c4754cd5176a9e4",
         manifest_signal_end_date="2026-11-30",
-    ) == "stale"
+    ) == "execute"
 
 
 def test_stale_event_identity_fails_before_timing_checks(
@@ -4587,3 +4631,82 @@ def test_persisted_run_records_the_frozen_quantity_anchor(tmp_path) -> None:
     runs = persisted.get("runs")
     assert isinstance(runs, list) and runs
     assert runs[-1]["target_quantities"] == active_event["target_quantities"]
+
+
+def test_newer_event_is_executable_when_data_has_advanced() -> None:
+    """A brand-new event must not be blocked just because data moved on.
+
+    An event-driven ledger only appends a row when the book changes, so the
+    newest target date is normally older than the manifest's evaluated data day.
+    The ``target_date < manifest_date`` branch used to return "stale" before the
+    active-date comparison ever ran, which permanently blocked the 2026-12-04
+    event: it could never catch up with a data day that keeps advancing.
+
+    "Stale" is reserved for a target that predates the applied event or whose
+    hash was restated for that date.
+    """
+    active = {
+        "signal_date": "2026-11-27",
+        "targets_sha256": "old-sha",
+        "position_status": "ok",
+    }
+
+    for manifest_day in ("2026-12-04", "2026-12-05", "2026-12-07"):
+        assert execute_live_plan._event_plan_mode(
+            fresh_target_event=manifest_day == "2026-12-04",
+            active_event=active,
+            target_signal_date="2026-12-04",
+            target_identity="new-sha",
+            manifest_signal_end_date=manifest_day,
+        ) == "execute"
+
+
+def test_target_older_than_the_active_event_is_still_stale() -> None:
+    """A rollback to an older event must remain a hard failure."""
+    active = {
+        "signal_date": "2026-12-04",
+        "targets_sha256": "new-sha",
+        "position_status": "ok",
+    }
+
+    assert execute_live_plan._event_plan_mode(
+        fresh_target_event=False,
+        active_event=active,
+        target_signal_date="2026-11-27",
+        target_identity="old-sha",
+        manifest_signal_end_date="2026-12-05",
+    ) == "stale"
+
+
+def test_restated_hash_for_the_same_date_is_still_stale() -> None:
+    """The 2026-11-27 restatement guard must keep working."""
+    active = {
+        "signal_date": "2026-11-27",
+        "targets_sha256": "old-sha",
+        "position_status": "ok",
+    }
+
+    assert execute_live_plan._event_plan_mode(
+        fresh_target_event=False,
+        active_event=active,
+        target_signal_date="2026-11-27",
+        target_identity="different-sha",
+        manifest_signal_end_date="2026-12-05",
+    ) == "stale"
+
+
+def test_target_ahead_of_the_manifest_is_still_pending() -> None:
+    """A mixed snapshot must stay fail-closed."""
+    active = {
+        "signal_date": "2026-11-27",
+        "targets_sha256": "old-sha",
+        "position_status": "ok",
+    }
+
+    assert execute_live_plan._event_plan_mode(
+        fresh_target_event=True,
+        active_event=active,
+        target_signal_date="2026-12-06",
+        target_identity="new-sha",
+        manifest_signal_end_date="2026-12-05",
+    ) == "pending"
