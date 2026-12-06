@@ -1,19 +1,19 @@
 {
   "checks": [
     {
-      "detail": "60 row(s)",
+      "detail": "75 row(s)",
       "hard": true,
       "name": "daily path has rows",
       "passed": true
     },
     {
-      "detail": "78 row(s)",
+      "detail": "91 row(s)",
       "hard": true,
       "name": "target ledger has rows",
       "passed": true
     },
     {
-      "detail": "2026-09-22 00:00:00+00:00 .. 2026-11-20 00:00:00+00:00",
+      "detail": "2026-09-22 00:00:00+00:00 .. 2026-12-05 00:00:00+00:00",
       "hard": true,
       "name": "daily dates are strictly increasing",
       "passed": true
@@ -31,7 +31,7 @@
       "passed": true
     },
     {
-      "detail": "33 event(s), 78 row(s)",
+      "detail": "35 event(s), 91 row(s)",
       "hard": true,
       "name": "target event weights are finite and unique per asset",
       "passed": true
@@ -67,13 +67,13 @@
       "passed": true
     },
     {
-      "detail": "67 normal trade(s)",
+      "detail": "78 normal trade(s)",
       "hard": true,
       "name": "normal trade fee = notional x 20bps",
       "passed": true
     },
     {
-      "detail": "67 trade(s)",
+      "detail": "78 trade(s)",
       "hard": true,
       "name": "all trade quantities/prices are positive",
       "passed": true
@@ -85,19 +85,19 @@
       "passed": true
     },
     {
-      "detail": "384 settlement(s)",
+      "detail": "564 settlement(s)",
       "hard": true,
       "name": "funding amount = -side x rate x notional",
       "passed": true
     },
     {
-      "detail": "max |rate| 0.002872",
+      "detail": "max |rate| 0.00436",
       "hard": true,
       "name": "funding rates are finite and not zero-filled",
       "passed": true
     },
     {
-      "detail": "61 event(s)",
+      "detail": "68 event(s)",
       "hard": true,
       "name": "margin event equity is unchanged",
       "passed": true
@@ -121,25 +121,25 @@
       "passed": true
     },
     {
-      "detail": "33 snapshot(s)",
+      "detail": "39 snapshot(s)",
       "hard": true,
       "name": "every position snapshot maps to an open/increase fill",
       "passed": true
     },
     {
-      "detail": "33 snapshot(s)",
+      "detail": "39 snapshot(s)",
       "hard": true,
       "name": "position snapshots match the replayed trade ledger",
       "passed": true
     },
     {
-      "detail": "33 snapshot(s)",
+      "detail": "39 snapshot(s)",
       "hard": true,
       "name": "position notional = snapshot quantity x fill price",
       "passed": true
     },
     {
-      "detail": "14 OPEN snapshot(s)",
+      "detail": "19 OPEN snapshot(s)",
       "hard": true,
       "name": "OPEN position entry margin = notional x margin_ratio",
       "passed": true
@@ -151,43 +151,49 @@
       "passed": true
     },
     {
-      "detail": "replay=520.71695260, reported=520.71695260",
+      "detail": "4 carry row(s) verified",
+      "hard": true,
+      "name": "mark carries reproduce raw marks and the declared carry limit",
+      "passed": true
+    },
+    {
+      "detail": "replay=553.70496245, reported=553.70496245",
       "hard": true,
       "name": "independent event replay reconstructs final equity",
       "passed": true
     },
     {
-      "detail": "60 day(s); worst 2026-09-22 23:00:00+00:00: replay=515.34529633, reported=515.34529633",
+      "detail": "75 day(s); worst 2026-09-22 23:00:00+00:00: replay=515.34529633, reported=515.34529633",
       "hard": true,
       "name": "independent daily replay reproduces every reported equity point",
       "passed": true
     },
     {
-      "detail": "60 observations",
+      "detail": "75 observations",
       "hard": true,
       "name": "daily returns reproduce the reported equity path",
       "passed": true
     },
     {
-      "detail": "final nav 1.0414339052",
+      "detail": "final nav 1.1074099249",
       "hard": true,
       "name": "reported nav_multiple is the compounded daily return",
       "passed": true
     },
     {
-      "detail": "summary=1.04143390521, replay=1.04143390521",
+      "detail": "summary=1.1074099249, replay=1.1074099249",
       "hard": true,
       "name": "summary multiple = independent daily-return calculation",
       "passed": true
     },
     {
-      "detail": "summary=0.280146239703, replay=0.280146239703",
+      "detail": "summary=0.642987537016, replay=0.642987537016",
       "hard": true,
       "name": "summary cagr = independent daily-return calculation",
       "passed": true
     },
     {
-      "detail": "summary=0.727358002288, replay=0.727358002288",
+      "detail": "summary=1.21847884259, replay=1.21847884259",
       "hard": true,
       "name": "summary sharpe = independent daily-return calculation",
       "passed": true
@@ -199,13 +205,13 @@
       "passed": true
     },
     {
-      "detail": "7.2282541000",
+      "detail": "8.5582294000",
       "hard": true,
       "name": "summary fees_total = trade ledger fee sum",
       "passed": true
     },
     {
-      "detail": "-2.0659181886",
+      "detail": "-2.1334318668",
       "hard": true,
       "name": "summary funding_total = funding ledger amount sum",
       "passed": true
@@ -229,7 +235,7 @@
       "passed": true
     },
     {
-      "detail": "days=60, metric_days=60, rows=60",
+      "detail": "days=75, metric_days=75, rows=75",
       "hard": true,
       "name": "summary days/metric_days match the daily path",
       "passed": true
@@ -247,19 +253,19 @@
       "passed": true
     },
     {
-      "detail": "60 day(s)",
+      "detail": "75 day(s)",
       "hard": true,
       "name": "daily gross exposure is the last hourly gross of each day",
       "passed": true
     },
     {
-      "detail": "1442 hour(s); worst 2026-09-22 00:00:00+00:00: replay=0.0000000000, reported=0.0000000000",
+      "detail": "1801 hour(s); worst 2026-09-22 00:00:00+00:00: replay=0.0000000000, reported=0.0000000000",
       "hard": true,
       "name": "independent hourly gross replay reproduces every gross observation",
       "passed": true
     },
     {
-      "detail": "1442 hour(s)",
+      "detail": "1801 hour(s)",
       "hard": true,
       "name": "all hourly gross observations <= 1.7500x",
       "passed": true
@@ -269,5 +275,5 @@
   "output_dir": "reports/ls45_live_g175",
   "passed": true,
   "raw_dir": "data/raw/bitget_derivatives/merged_oos_20261112",
-  "reconstructed_equity": 520.71695260298
+  "reconstructed_equity": 553.70496244951
 }

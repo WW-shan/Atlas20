@@ -4,6 +4,19 @@
       "field": "maxLever",
       "material": false,
       "reason": "all observed values support required 4x leverage",
+      "symbol": "BTWUSDT",
+      "values": {
+        "bitget_derivatives": "5",
+        "contract_snapshots": "10",
+        "merged_oos_20261009": "5",
+        "merged_oos_20261112": "10",
+        "oos_refresh_20261112": "5"
+      }
+    },
+    {
+      "field": "maxLever",
+      "material": false,
+      "reason": "all observed values support required 4x leverage",
       "symbol": "SANDUSDT",
       "values": {
         "bitget_derivatives": "10",
@@ -11,6 +24,19 @@
         "merged_oos_20261009": "20",
         "merged_oos_20261112": "20",
         "oos_refresh_20261112": "20"
+      }
+    },
+    {
+      "field": "maxLever",
+      "material": false,
+      "reason": "all observed values support required 4x leverage",
+      "symbol": "WLFIUSDT",
+      "values": {
+        "bitget_derivatives": "75",
+        "contract_snapshots": "25",
+        "merged_oos_20261009": "75",
+        "merged_oos_20261112": "25",
+        "oos_refresh_20261112": "75"
       }
     }
   ],
@@ -54,8 +80,8 @@
       "label": "merged_oos_20261112",
       "path": "data/raw/bitget_derivatives/merged_oos_20261112/contracts.json",
       "schema": "list",
-      "sha256": "708a009231059fe4146c89c0043f282d3cf29fe729dc28113c59590f9ea7fa1e",
-      "symbols": 902
+      "sha256": "9cefd66da3a4b9140d9b4b01cda19c5a569c04ebca3e9eef6ee01893390c9bbc",
+      "symbols": 914
     },
     {
       "label": "contract_snapshots",
@@ -210,7 +236,49 @@
       "schema": "capture_wrapper",
       "sha256": "e3066c88006e728d35476351c7daca7046d02e2ada47c95080868322f420d4d9",
       "symbols": 902
+    },
+    {
+      "label": "contract_snapshots",
+      "path": "data/raw/bitget_derivatives/merged_oos_20261112/contract_snapshots/contracts_20261129T003925Z_faa55c26a337.json",
+      "schema": "capture_wrapper",
+      "sha256": "cb8b8dc3d9df9bfa3b1ca432035b064a6b7150db4ad050512d5eeac625c11683",
+      "symbols": 902
+    },
+    {
+      "label": "contract_snapshots",
+      "path": "data/raw/bitget_derivatives/merged_oos_20261112/contract_snapshots/contracts_20261201T003924Z_45cbccbc47bf.json",
+      "schema": "capture_wrapper",
+      "sha256": "ff96bdb91abe67d5faf5a771527138f132504beed6d2dbbea90f9104eb99b8fe",
+      "symbols": 902
+    },
+    {
+      "label": "contract_snapshots",
+      "path": "data/raw/bitget_derivatives/merged_oos_20261112/contract_snapshots/contracts_20261202T003812Z_5709a3792c6a.json",
+      "schema": "capture_wrapper",
+      "sha256": "dd71f5d97da54b6917d3b377eb99358b3989475dcaa1c803b397db0e57d54ec5",
+      "symbols": 902
+    },
+    {
+      "label": "contract_snapshots",
+      "path": "data/raw/bitget_derivatives/merged_oos_20261112/contract_snapshots/contracts_20261203T003932Z_92cc95302af5.json",
+      "schema": "capture_wrapper",
+      "sha256": "ee7d33a5f38697b0654c7d2294c7da96fd973955d37992579ce606eed7225595",
+      "symbols": 902
+    },
+    {
+      "label": "contract_snapshots",
+      "path": "data/raw/bitget_derivatives/merged_oos_20261112/contract_snapshots/contracts_20261204T003810Z_d91635747487.json",
+      "schema": "capture_wrapper",
+      "sha256": "8d354abcd1a5a1b108bfbb8de814d0241910dff032139d7bcea7e68c7f7a2280",
+      "symbols": 914
+    },
+    {
+      "label": "contract_snapshots",
+      "path": "data/raw/bitget_derivatives/merged_oos_20261112/contract_snapshots/contracts_20261205T023645Z_046534f7585d.json",
+      "schema": "capture_wrapper",
+      "sha256": "c46392dd61bb3110d4daa77e4c7c73dcc9960f0f4b5be5151f8c6e32cbb38271",
+      "symbols": 914
     }
   ],
-  "track_symbols": 101
+  "track_symbols": 102
 }
