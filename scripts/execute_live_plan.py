@@ -106,6 +106,7 @@ from atlas20.derivatives.quotes import (  # noqa: E402
 )
 from atlas20.logging_utils import atomic_write_text, ensure_dir  # noqa: E402
 
+from scripts.live_execution_preparation import require_preparation  # noqa: E402
 from scripts.plan_live_execution import (  # noqa: E402
     DEFAULT_SYMBOL_MAP,
     DEFAULT_TARGETS_FILE,
@@ -291,6 +292,17 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="deprecated compatibility value; elapsed hours are not a freshness check",
     )
     parser.add_argument("--manifest-file", type=Path, default=DEFAULT_MANIFEST_FILE)
+    parser.add_argument(
+        "--require-prepared",
+        action="store_true",
+        help="require the successful same-day 08:05 preparation before trading",
+    )
+    parser.add_argument(
+        "--prepared-receipt",
+        type=Path,
+        default=Path("reports/ls45_live_g175_live/prepared.json"),
+        help="content-addressed preparation receipt used with --require-prepared",
+    )
     parser.add_argument("--raw-dir", type=Path, default=DEFAULT_RAW_DIR)
     parser.add_argument("--panel", type=Path, default=DEFAULT_PANEL_FILE)
     parser.add_argument(
@@ -444,6 +456,41 @@ def _apply_equity_floor(
         ],
     )
     return filtered, blocked
+
+
+def _require_prepared_inputs(
+    args: argparse.Namespace,
+    *,
+    manifest: Mapping[str, Any],
+    execution_hint: pd.Timestamp,
+) -> None:
+    """Bind the scheduled fill to the exact audited pre-fill artifacts."""
+
+    if not args.require_prepared:
+        return
+    track = str(os.environ.get("ATLAS20_TRACK_PROFILE") or "")
+    if not track:
+        raise SystemExit(
+            "--require-prepared needs ATLAS20_TRACK_PROFILE to bind the selected live track"
+        )
+    try:
+        signal_end = pd.Timestamp(manifest["signal_end_date"])
+        expected_day = (signal_end.date() + timedelta(days=1)).isoformat()
+        if execution_hint.date().isoformat() != expected_day:
+            raise ValueError(
+                f"execution hint {execution_hint.isoformat()} is not the fill for {signal_end.date()}"
+            )
+        require_preparation(
+            receipt_path=args.prepared_receipt,
+            targets_file=args.targets_file,
+            manifest_file=args.manifest_file,
+            track=track,
+            spec=args.spec,
+            execution_day=expected_day,
+            allow_manual_catchup=bool(args.allow_late_execution),
+        )
+    except (KeyError, TypeError, ValueError) as exc:
+        raise SystemExit(f"scheduled preparation check failed: {exc}") from exc
 
 
 def _execution_window_error(
@@ -2867,6 +2914,7 @@ def _main(args: argparse.Namespace) -> int:
     )
     if timing_error is not None:
         raise SystemExit(timing_error)
+    _require_prepared_inputs(args, manifest=manifest or {}, execution_hint=execution_hint)
     event_age_days = (
         pd.Timestamp.now(tz="UTC").normalize() - pd.Timestamp(signal_date).normalize()
     ).days

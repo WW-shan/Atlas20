@@ -1,7 +1,7 @@
 # Atlas20 derivatives data audit
 
 - passed: **True**
-- fingerprint: `sha256:73241e5b38044745b078dbb75be4168fc7432bfc4520e171bbc7cfb15741a5e4`
+- fingerprint: `sha256:d2957f24280fe4cd26d8fd04fe01e7f882ca4905803a599a2456e74244637216`
 - hard failures: 0
 - warnings: 0
 
@@ -49,16 +49,16 @@
     },
     "aero": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7819.564,
+        "publication_lag_seconds": 963.545,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:10:19.564000+00:00"
+        "verified_at": "2026-12-09T12:16:03.545000+00:00"
       },
-      "rows": 668,
+      "rows": 669,
       "stale": false
     },
     "algorand": {
@@ -119,16 +119,16 @@
     },
     "aster-2": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7824.866,
+        "publication_lag_seconds": 965.867,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:10:24.866000+00:00"
+        "verified_at": "2026-12-09T12:16:05.867000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "avalanche-2": {
@@ -147,16 +147,16 @@
     },
     "axie-infinity": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7827.628,
+        "publication_lag_seconds": 967.391,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:10:27.628000+00:00"
+        "verified_at": "2026-12-09T12:16:07.391000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "basic-attention-token": {
@@ -217,16 +217,16 @@
     },
     "bitcoin-cash-sv": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7833.6,
+        "publication_lag_seconds": 969.175,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:10:33.600000+00:00"
+        "verified_at": "2026-12-09T12:16:09.175000+00:00"
       },
-      "rows": 540,
+      "rows": 541,
       "stale": false
     },
     "bitget-token": {
@@ -245,30 +245,30 @@
     },
     "bittensor": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7836.165,
+        "publication_lag_seconds": 970.593,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:10:36.165000+00:00"
+        "verified_at": "2026-12-09T12:16:10.593000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "bitway": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7837.491,
+        "publication_lag_seconds": 973.366,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:10:37.491000+00:00"
+        "verified_at": "2026-12-09T12:16:13.366000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "blockstack": {
@@ -287,16 +287,16 @@
     },
     "canton-network": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7840.155,
+        "publication_lag_seconds": 975.588,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:10:40.155000+00:00"
+        "verified_at": "2026-12-09T12:16:15.588000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "cardano": {
@@ -315,16 +315,16 @@
     },
     "celestia": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7842.776,
+        "publication_lag_seconds": 977.912,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:10:42.776000+00:00"
+        "verified_at": "2026-12-09T12:16:17.912000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "chainlink": {
@@ -483,44 +483,44 @@
     },
     "enjincoin": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7854.716,
+        "publication_lag_seconds": 980.177,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:10:54.716000+00:00"
+        "verified_at": "2026-12-09T12:16:20.177000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "ethena": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7856.768,
+        "publication_lag_seconds": 982.294,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:10:56.768000+00:00"
+        "verified_at": "2026-12-09T12:16:22.294000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "ether-fi": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7858.845,
+        "publication_lag_seconds": 985.069,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:10:58.845000+00:00"
+        "verified_at": "2026-12-09T12:16:25.069000+00:00"
       },
-      "rows": 674,
+      "rows": 675,
       "stale": false
     },
     "ethereum": {
@@ -567,30 +567,30 @@
     },
     "falcon-finance-ff": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7863.418,
+        "publication_lag_seconds": 986.725,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:03.418000+00:00"
+        "verified_at": "2026-12-09T12:16:26.725000+00:00"
       },
-      "rows": 674,
+      "rows": 675,
       "stale": false
     },
     "fantom": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7864.812,
+        "publication_lag_seconds": 988.877,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:04.812000+00:00"
+        "verified_at": "2026-12-09T12:16:28.877000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "filecoin": {
@@ -651,30 +651,30 @@
     },
     "hyperliquid": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7870.378,
+        "publication_lag_seconds": 990.498,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:10.378000+00:00"
+        "verified_at": "2026-12-09T12:16:30.498000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "immutable-x": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7871.808,
+        "publication_lag_seconds": 992.968,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:11.808000+00:00"
+        "verified_at": "2026-12-09T12:16:32.968000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "injective-protocol": {
@@ -707,72 +707,72 @@
     },
     "jupiter-exchange-solana": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7875.478,
+        "publication_lag_seconds": 995.14,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:15.478000+00:00"
+        "verified_at": "2026-12-09T12:16:35.140000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "just": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7876.796,
+        "publication_lag_seconds": 997.171,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:16.796000+00:00"
+        "verified_at": "2026-12-09T12:16:37.171000+00:00"
       },
-      "rows": 674,
+      "rows": 675,
       "stale": false
     },
     "kaspa": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7878.472,
+        "publication_lag_seconds": 998.817,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:18.472000+00:00"
+        "verified_at": "2026-12-09T12:16:38.817000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "kite-2": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7880.005,
+        "publication_lag_seconds": 1000.378,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:20.005000+00:00"
+        "verified_at": "2026-12-09T12:16:40.378000+00:00"
       },
-      "rows": 662,
+      "rows": 663,
       "stale": false
     },
     "layerzero": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7881.91,
+        "publication_lag_seconds": 1001.94,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:21.910000+00:00"
+        "verified_at": "2026-12-09T12:16:41.940000+00:00"
       },
-      "rows": 674,
+      "rows": 675,
       "stale": false
     },
     "lido-dao": {
@@ -791,16 +791,16 @@
     },
     "lighter": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7884.134,
+        "publication_lag_seconds": 1004.053,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:24.134000+00:00"
+        "verified_at": "2026-12-09T12:16:44.053000+00:00"
       },
-      "rows": 674,
+      "rows": 675,
       "stale": false
     },
     "litecoin": {
@@ -819,44 +819,44 @@
     },
     "matic-network": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7886.637,
+        "publication_lag_seconds": 1006.919,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:26.637000+00:00"
+        "verified_at": "2026-12-09T12:16:46.919000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "memecore": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7888.265,
+        "publication_lag_seconds": 1008.638,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:28.265000+00:00"
+        "verified_at": "2026-12-09T12:16:48.638000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "midnight-3": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7889.959,
+        "publication_lag_seconds": 1011.638,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:29.959000+00:00"
+        "verified_at": "2026-12-09T12:16:51.638000+00:00"
       },
-      "rows": 674,
+      "rows": 675,
       "stale": false
     },
     "monero": {
@@ -875,16 +875,16 @@
     },
     "morpho": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7892.92,
+        "publication_lag_seconds": 1013.362,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:32.920000+00:00"
+        "verified_at": "2026-12-09T12:16:53.362000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "near": {
@@ -917,16 +917,16 @@
     },
     "ondo-finance": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7896.458,
+        "publication_lag_seconds": 1015.313,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:36.458000+00:00"
+        "verified_at": "2026-12-09T12:16:55.313000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "optimism": {
@@ -945,16 +945,16 @@
     },
     "pancakeswap-token": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7899.068,
+        "publication_lag_seconds": 1017.233,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:39.068000+00:00"
+        "verified_at": "2026-12-09T12:16:57.233000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "pepe": {
@@ -973,30 +973,30 @@
     },
     "pi-network": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7901.443,
+        "publication_lag_seconds": 1019.501,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:41.443000+00:00"
+        "verified_at": "2026-12-09T12:16:59.501000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "pieverse": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7903.02,
+        "publication_lag_seconds": 1021.806,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:43.020000+00:00"
+        "verified_at": "2026-12-09T12:17:01.806000+00:00"
       },
-      "rows": 674,
+      "rows": 675,
       "stale": false
     },
     "polkadot": {
@@ -1015,44 +1015,44 @@
     },
     "polygon-ecosystem-token": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7905.606,
+        "publication_lag_seconds": 1023.991,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:45.606000+00:00"
+        "verified_at": "2026-12-09T12:17:03.991000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "pump-fun": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7907.243,
+        "publication_lag_seconds": 1025.56,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:47.243000+00:00"
+        "verified_at": "2026-12-09T12:17:05.560000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "pyth-network": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7909.053,
+        "publication_lag_seconds": 1027.366,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:49.053000+00:00"
+        "verified_at": "2026-12-09T12:17:07.366000+00:00"
       },
-      "rows": 674,
+      "rows": 675,
       "stale": false
     },
     "quant-network": {
@@ -1071,30 +1071,30 @@
     },
     "raydium": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7912.001,
+        "publication_lag_seconds": 1028.753,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:52.001000+00:00"
+        "verified_at": "2026-12-09T12:17:08.753000+00:00"
       },
-      "rows": 674,
+      "rows": 675,
       "stale": false
     },
     "render-token": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7913.436,
+        "publication_lag_seconds": 1030.64,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:53.436000+00:00"
+        "verified_at": "2026-12-09T12:17:10.640000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "ripple": {
@@ -1141,16 +1141,16 @@
     },
     "sky": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7917.965,
+        "publication_lag_seconds": 1032.859,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:11:57.965000+00:00"
+        "verified_at": "2026-12-09T12:17:12.859000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "solana": {
@@ -1169,30 +1169,30 @@
     },
     "stable-2": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7920.167,
+        "publication_lag_seconds": 1034.848,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:12:00.167000+00:00"
+        "verified_at": "2026-12-09T12:17:14.848000+00:00"
       },
-      "rows": 674,
+      "rows": 675,
       "stale": false
     },
     "starknet": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7921.633,
+        "publication_lag_seconds": 1036.563,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:12:01.633000+00:00"
+        "verified_at": "2026-12-09T12:17:16.563000+00:00"
       },
-      "rows": 566,
+      "rows": 567,
       "stale": false
     },
     "stellar": {
@@ -1211,16 +1211,16 @@
     },
     "stepn": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7924.552,
+        "publication_lag_seconds": 1038.067,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:12:04.552000+00:00"
+        "verified_at": "2026-12-09T12:17:18.067000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "sui": {
@@ -1267,30 +1267,30 @@
     },
     "terra-luna-2": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7928.956,
+        "publication_lag_seconds": 1039.636,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:12:08.956000+00:00"
+        "verified_at": "2026-12-09T12:17:19.636000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "tezos": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7930.346,
+        "publication_lag_seconds": 1041.341,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:12:10.346000+00:00"
+        "verified_at": "2026-12-09T12:17:21.341000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "the-graph": {
@@ -1309,16 +1309,16 @@
     },
     "the-open-network": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7933.15,
+        "publication_lag_seconds": 1043.315,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:12:13.150000+00:00"
+        "verified_at": "2026-12-09T12:17:23.315000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "the-sandbox": {
@@ -1407,30 +1407,30 @@
     },
     "venice-token": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7940.63,
+        "publication_lag_seconds": 1045.214,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:12:20.630000+00:00"
+        "verified_at": "2026-12-09T12:17:25.214000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "world-liberty-financial": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7942.586,
+        "publication_lag_seconds": 1046.771,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:12:22.586000+00:00"
+        "verified_at": "2026-12-09T12:17:26.771000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     },
     "worldcoin-wld": {
@@ -1463,30 +1463,30 @@
     },
     "zilliqa": {
       "interval_matches_contract": true,
-      "last": "2026-12-09 08:00:00+00:00",
+      "last": "2026-12-09 12:00:00+00:00",
       "observed_interval_hours": 4.0,
       "publication": {
         "api_interval_hours": 4.0,
         "latest_source": "history",
-        "publication_lag_seconds": 7945.735,
+        "publication_lag_seconds": 1049.018,
         "rate_relation": "match",
-        "verified_at": "2026-12-09T10:12:25.735000+00:00"
+        "verified_at": "2026-12-09T12:17:29.018000+00:00"
       },
-      "rows": 706,
+      "rows": 707,
       "stale": false
     }
   },
   "funding_assets": 104,
   "hard_failures": 0,
   "historical_assets_without_mark_coverage": [],
-  "last_mark": "2026-12-09 10:00:00+00:00",
+  "last_mark": "2026-12-09 11:00:00+00:00",
   "mark_assets": 104,
-  "now": "2026-12-09T11:44:50.742350+00:00",
+  "now": "2026-12-09T12:25:04.713289+00:00",
   "panel_audited_day": "2026-12-08",
   "panel_audited_day_assets": 122,
   "panel_latest": "2026-12-08",
   "panel_latest_assets": 122,
-  "publication_now": "2026-12-09T11:44:50.745978+00:00",
+  "publication_now": "2026-12-09T12:25:04.717108+00:00",
   "required_leverage": 4.0,
   "required_leverage_assets": [
     "avalanche-2",
@@ -1497,7 +1497,7 @@
     "uniswap",
     "zcash"
   ],
-  "required_through": "2026-12-09T11:44:50.742350+00:00",
+  "required_through": "2026-12-09T12:25:04.713289+00:00",
   "warnings": 0
 }
 ```

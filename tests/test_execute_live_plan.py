@@ -4693,3 +4693,87 @@ def test_target_ahead_of_the_manifest_is_still_pending() -> None:
         target_identity="new-sha",
         manifest_signal_end_date="2026-12-05",
     ) == "pending"
+
+
+def test_scheduled_execution_requires_the_exact_preparation_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts.live_execution_preparation import publish_preparation
+    monkeypatch.setenv("ATLAS20_TRACK_PROFILE", "ls104-g175-m090")
+    args = execute_live_plan.parse_args(
+        [
+            "--live",
+            "--require-isolated",
+            "--require-prepared",
+            "--spec",
+            "spec",
+            "--targets-file",
+            str(tmp_path / "targets.csv"),
+            "--manifest-file",
+            str(tmp_path / "manifest.json"),
+            "--prepared-receipt",
+            str(tmp_path / "prepared.json"),
+        ]
+    )
+    targets = tmp_path / "targets.csv"
+    targets.write_text("targets")
+    import hashlib
+    manifest = {
+        "signal_end_date": "2026-12-09",
+        "targets_sha256": hashlib.sha256(b"targets").hexdigest(),
+        "data_fingerprint": "sha256:data",
+    }
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    publish_preparation(
+        receipt_path=tmp_path / "prepared.json",
+        targets_file=targets,
+        manifest_file=tmp_path / "manifest.json",
+        track="ls104-g175-m090",
+        spec="spec",
+        prepared_at="2026-12-10T00:20:00+00:00",
+    )
+    execute_live_plan._require_prepared_inputs(
+        args,
+        manifest=manifest,
+        execution_hint=pd.Timestamp("2026-12-10T01:05:00Z"),
+    )
+    (tmp_path / "prepared.json").unlink()
+    with pytest.raises(SystemExit, match="prepared receipt"):
+        execute_live_plan._require_prepared_inputs(
+            args,
+            manifest=manifest,
+            execution_hint=pd.Timestamp("2026-12-10T01:05:00Z"),
+        )
+
+
+def test_manual_catchup_may_use_a_receipt_refreshed_after_the_fill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from scripts.live_execution_preparation import publish_preparation
+    monkeypatch.setenv("ATLAS20_TRACK_PROFILE", "ls104-g175-m090")
+    args = execute_live_plan.parse_args(
+        [
+            "--live", "--require-isolated", "--require-prepared", "--allow-late-execution", "--spec", "spec",
+            "--targets-file", str(tmp_path / "targets.csv"),
+            "--manifest-file", str(tmp_path / "manifest.json"),
+            "--prepared-receipt", str(tmp_path / "prepared.json"),
+        ]
+    )
+    (tmp_path / "targets.csv").write_text("targets")
+    import hashlib
+    manifest = {
+        "signal_end_date": "2026-12-09",
+        "targets_sha256": hashlib.sha256(b"targets").hexdigest(),
+        "data_fingerprint": "sha256:data",
+    }
+    (tmp_path / "manifest.json").write_text(json.dumps(manifest))
+    publish_preparation(
+        receipt_path=tmp_path / "prepared.json",
+        targets_file=tmp_path / "targets.csv",
+        manifest_file=tmp_path / "manifest.json",
+        track="ls104-g175-m090", spec="spec",
+        prepared_at="2026-12-10T12:00:00+00:00",
+    )
+    execute_live_plan._require_prepared_inputs(
+        args, manifest=manifest, execution_hint=pd.Timestamp("2026-12-10T01:05:00Z")
+    )

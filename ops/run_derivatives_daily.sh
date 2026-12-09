@@ -1,12 +1,11 @@
 #!/bin/sh
-# Atlas20 09:05 Beijing single production chain.
+# Atlas20 09:05 Beijing: execute the exact 08:05 prepared book.
 
-# The same Make target used by the operator refreshes verified inputs, builds
-# Top50 and the frozen signal, runs the required audits once, then invokes the
-# executor.  There is no cross-job receipt, wall-clock preparation deadline, or
-# arbitrary late-execution refusal.  Data identity/freshness and account safety
-# remain enforced by the producing steps and executor.  The 19:00 monitor is a
-# separate read-only job.
+# Data, Top50, signal generation and full audits are deliberately absent here.
+# They run in ops/run_derivatives_prepare.sh one hour earlier. The executor
+# requires that successful receipt, then rechecks current inputs, fresh quotes,
+# account state, idempotency, isolated margin and stop protection.
+# The 19:00 monitor remains a separate read-only job.
 
 set -eu
 
@@ -54,10 +53,10 @@ fi
 cd "$PROJECT_ROOT"
 
 case "${ATLAS20_TRACK_PROFILE:-}" in
-  ls45-g125) LIVE_TARGET="derivatives-live" ;;
-  ls104-g175-m090) LIVE_TARGET="derivatives-live-ls104" ;;
-  *) echo "unknown or missing ATLAS20_TRACK_PROFILE; refusing to trade" >&2; exit 1 ;;
+  ls104-g175-m090) LIVE_TARGET="execute-live-plan-ls104" ;;
+  *) echo "scheduled fill is only configured for ls104-g175-m090; refusing to trade" >&2; exit 1 ;;
 esac
+
 export ATLAS20_TRACK_PROFILE
-echo "Atlas20 single live chain: $LIVE_TARGET"
-exec /usr/bin/make "$LIVE_TARGET"
+echo "Atlas20 09:05 prepared-plan execution: $LIVE_TARGET"
+exec /usr/bin/make "$LIVE_TARGET" "$@"

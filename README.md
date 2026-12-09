@@ -33,8 +33,9 @@ short entry/increase. The non-secret active profile is versioned at
 `config/track.env`; both live wrappers fail closed if it is missing or empty.
 Bitget and Telegram credentials remain in the external private config
 directory and are never committed. Signal generation,
-live-parity research and live execution now share one clock: 09:05 Beijing /
-01:05 UTC (T+1 +1h5m). Legacy 03:00 UTC reports are retained only for
+live-parity research and live execution now share one fill clock: 09:05 Beijing /
+01:05 UTC (T+1 +1h5m). The production job prepares and audits the frozen inputs at
+08:05, then only the receipt-bound executor runs at 09:05. Legacy 03:00 UTC reports are retained only for
 comparison. The live executor also requires a passing CMC/mark/funding/contract
 data audit and a manifest input fingerprint; the primary run and its retries
 are documented in the live runbook. The target book may be 100% cash, and
@@ -448,18 +449,18 @@ launchctl print gui/$(id -u)/com.atlas20.derivatives-execute | head
 launchctl list | grep atlas20        # confirms it is registered
 ```
 
-For another machine, install the checked-in execute plist with `cp` plus
-`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.atlas20.derivatives-execute.plist`.
+For another machine, install both checked-in prepare/execute plists with `cp` plus
+`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/<job>.plist`.
 launchd reads `StartCalendarInterval` in the machine's local timezone. The
 checked-in job targets Asia/Shanghai; convert it for another zone. The separate
 data/signal jobs and hard preparation deadlines are retired. The remaining
-operations are one 09:05 sequential production chain and the independent 19:00
-read-only monitor; see `docs/operations/derivatives_live_runbook.md`.
+operations are an 08:05 no-order preparation chain, the 09:05 receipt-bound
+executor, and the independent 19:00 read-only monitor; see `docs/operations/derivatives_live_runbook.md`.
 
 The old
 intraday CMC publication probe has completed its purpose and is no longer
-installed. The live chain now has exactly four production nodes: data, signal,
-execution and read-only monitor; see
+installed. The live schedule has three production nodes: preparation, execution and
+read-only monitor; see
 `docs/operations/derivatives_live_runbook.md`.
 
 Verify the result by checking the panel's last date, which is the number that

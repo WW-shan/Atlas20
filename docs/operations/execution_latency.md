@@ -2,7 +2,8 @@
 
 | UTC | Operation | Implementation |
 |---|---|---|
-| 01:05 | one sequential data → Top50 → signal → audit → execution chain | `ops/com.atlas20.derivatives-execute.plist`, `ops/run_derivatives_daily.sh`, `make derivatives-live-ls104` |
+| 00:05 | data → Top50 → signal → audit → bound receipt; no orders | `ops/com.atlas20.derivatives-prepare.plist`, `ops/run_derivatives_prepare.sh`, `make prepare-live-ls104` |
+| 01:05 | receipt-bound execution and account reconciliation | `ops/com.atlas20.derivatives-execute.plist`, `ops/run_derivatives_daily.sh`, `make execute-live-plan-ls104` |
 | 11:00 | independent read-only monitor | `ops/com.atlas20.live-monitor.plist`, `ops/run_live_monitor.sh` |
 
 The former 00:30/00:35 jobs, data-ready receipt and 00:50 deadline are retired.
@@ -56,7 +57,8 @@ for many days while the executor still reconciles and journals every day.
 | --- | --- | --- |
 | 00:00 | Day D-1 closes; CMC starts writing D-1 rows asset by asset | provider |
 
-The single 09:05 chain has no prepare/finalize handoff or later retry timer.
+The 08:05 preparation publishes a content-bound receipt only after all audits;
+the 09:05 executor consumes that exact book. There is no later retry timer.
 A missed run is surfaced by the monitor and requires an operator decision;
 there is no arbitrary late-execution cutoff for an explicitly reviewed rerun.
 
@@ -142,9 +144,11 @@ remain mandatory.
 
 ## Step 1 - Move the refresh (implemented)
 
-- The workstation `ops/com.atlas20.derivatives-execute.plist` fires once at
-  09:05 Beijing (01:05 UTC) and owns the entire sequential production chain.
-  The separate 08:30/08:35 jobs and their receipt/deadline handoff are retired.
+- The workstation `ops/com.atlas20.derivatives-prepare.plist` fires at 08:05 Beijing
+  (00:05 UTC) and owns the entire data/signal/audit preparation chain without trading.
+  `ops/com.atlas20.derivatives-execute.plist` fires at 09:05 Beijing (01:05 UTC) and
+  runs only the executor against the content-bound preparation receipt. The receipt
+  is a successful same-run handoff, not a wall-clock preparation deadline.
 - `scripts/refresh_daily_data.py` owns the panel lock, skip-if-current behavior,
   and latest-complete-day check. No preparation-wall-clock alarm can terminate
   a valid provider refresh; a genuine missing/partial provider day still fails.
@@ -153,8 +157,8 @@ remain mandatory.
 
 ## Step 2 - Move the fill (implemented)
 
-- **Current live chain:** execution starts at 01:05 UTC after the frozen
-  signal's completed day. A later manual run is not rejected merely for being
+- **Current live chain:** preparation starts at 00:05 UTC; execution starts at
+  01:05 UTC after the frozen signal's completed day. A later manual run is not rejected merely for being
   late: current data, fresh venue quotes, active-event ownership and
   idempotency govern it. Research reporting keeps the conservative +3h
   timestamp where explicitly labelled.

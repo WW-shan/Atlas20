@@ -1,0 +1,16 @@
+Atlas20 09:05 prepared-plan execution: execute-live-plan-ls104
+.venv/bin/python scripts/execute_live_plan.py \
+		--live --notify --require-isolated --require-prepared \
+		--prepared-receipt reports/ls45_live_g175_live/prepared.json \
+		--spec PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090 \
+		--targets-file reports/ls45_live_g175/oos_targets.csv \
+		--manifest-file reports/ls45_live_g175/manifest.json \
+		--state-file data/ls45_g175_execution_state.json \
+		--journal-file reports/ls45_live_g175_live/journal.csv \
+		--json-out reports/ls45_live_g175_live/latest.json \
+		--kill-switch data/ls45_g175_execution.KILL \
+		--lock-file data/derivatives_execution.lock \
+		--leverage 4.0 \
+		--max-gross-multiple 1.75 \
+		--max-margin-utilization 0.90  --allow-late-execution
+reconcile-only: no new venue stop; high-water 2026-12-09T12:30:19.759546+00:00

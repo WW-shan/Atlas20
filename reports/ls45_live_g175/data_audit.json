@@ -251,7 +251,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.1inch.last_bar",
       "passed": true
     },
@@ -371,7 +371,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.aave.last_bar",
       "passed": true
     },
@@ -491,7 +491,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.aero.last_bar",
       "passed": true
     },
@@ -611,7 +611,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.algorand.last_bar",
       "passed": true
     },
@@ -731,7 +731,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.apecoin.last_bar",
       "passed": true
     },
@@ -851,7 +851,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.aptos.last_bar",
       "passed": true
     },
@@ -971,7 +971,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.arbitrum.last_bar",
       "passed": true
     },
@@ -1091,7 +1091,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.aster-2.last_bar",
       "passed": true
     },
@@ -1216,7 +1216,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.avalanche-2.last_bar",
       "passed": true
     },
@@ -1336,7 +1336,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.axie-infinity.last_bar",
       "passed": true
     },
@@ -1456,7 +1456,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.basic-attention-token.last_bar",
       "passed": true
     },
@@ -1581,7 +1581,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.binancecoin.last_bar",
       "passed": true
     },
@@ -1706,7 +1706,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.bitcoin.last_bar",
       "passed": true
     },
@@ -1826,7 +1826,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.bitcoin-cash.last_bar",
       "passed": true
     },
@@ -1946,7 +1946,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.bitcoin-cash-sv.last_bar",
       "passed": true
     },
@@ -2066,7 +2066,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.bitget-token.last_bar",
       "passed": true
     },
@@ -2186,7 +2186,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.bittensor.last_bar",
       "passed": true
     },
@@ -2306,7 +2306,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.bitway.last_bar",
       "passed": true
     },
@@ -2426,7 +2426,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.blockstack.last_bar",
       "passed": true
     },
@@ -2546,7 +2546,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.canton-network.last_bar",
       "passed": true
     },
@@ -2666,7 +2666,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.cardano.last_bar",
       "passed": true
     },
@@ -2786,7 +2786,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.celestia.last_bar",
       "passed": true
     },
@@ -2906,7 +2906,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.chainlink.last_bar",
       "passed": true
     },
@@ -3026,7 +3026,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.chiliz.last_bar",
       "passed": true
     },
@@ -3146,7 +3146,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.compound-governance-token.last_bar",
       "passed": true
     },
@@ -3266,7 +3266,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.cosmos.last_bar",
       "passed": true
     },
@@ -3386,7 +3386,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.crypto-com-chain.last_bar",
       "passed": true
     },
@@ -3506,7 +3506,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.curve-dao-token.last_bar",
       "passed": true
     },
@@ -3626,7 +3626,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.dash.last_bar",
       "passed": true
     },
@@ -3746,7 +3746,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.decentraland.last_bar",
       "passed": true
     },
@@ -3866,7 +3866,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.dogecoin.last_bar",
       "passed": true
     },
@@ -3986,7 +3986,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.dydx-chain.last_bar",
       "passed": true
     },
@@ -4106,7 +4106,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.elrond-erd-2.last_bar",
       "passed": true
     },
@@ -4226,7 +4226,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.enjincoin.last_bar",
       "passed": true
     },
@@ -4346,7 +4346,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.ethena.last_bar",
       "passed": true
     },
@@ -4466,7 +4466,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.ether-fi.last_bar",
       "passed": true
     },
@@ -4586,7 +4586,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.ethereum.last_bar",
       "passed": true
     },
@@ -4706,7 +4706,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.ethereum-classic.last_bar",
       "passed": true
     },
@@ -4826,7 +4826,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.ethereum-name-service.last_bar",
       "passed": true
     },
@@ -4946,7 +4946,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.falcon-finance-ff.last_bar",
       "passed": true
     },
@@ -5066,7 +5066,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.fantom.last_bar",
       "passed": true
     },
@@ -5186,7 +5186,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.filecoin.last_bar",
       "passed": true
     },
@@ -5306,7 +5306,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.gala.last_bar",
       "passed": true
     },
@@ -5426,7 +5426,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.havven.last_bar",
       "passed": true
     },
@@ -5546,7 +5546,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.hedera-hashgraph.last_bar",
       "passed": true
     },
@@ -5666,7 +5666,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.hyperliquid.last_bar",
       "passed": true
     },
@@ -5786,7 +5786,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.immutable-x.last_bar",
       "passed": true
     },
@@ -5906,7 +5906,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.injective-protocol.last_bar",
       "passed": true
     },
@@ -6026,7 +6026,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.internet-computer.last_bar",
       "passed": true
     },
@@ -6146,7 +6146,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.jupiter-exchange-solana.last_bar",
       "passed": true
     },
@@ -6266,7 +6266,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.just.last_bar",
       "passed": true
     },
@@ -6386,7 +6386,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.kaspa.last_bar",
       "passed": true
     },
@@ -6506,7 +6506,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.kite-2.last_bar",
       "passed": true
     },
@@ -6626,7 +6626,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.layerzero.last_bar",
       "passed": true
     },
@@ -6746,7 +6746,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.lido-dao.last_bar",
       "passed": true
     },
@@ -6866,7 +6866,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.lighter.last_bar",
       "passed": true
     },
@@ -6986,7 +6986,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.litecoin.last_bar",
       "passed": true
     },
@@ -7106,7 +7106,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.matic-network.last_bar",
       "passed": true
     },
@@ -7226,7 +7226,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.memecore.last_bar",
       "passed": true
     },
@@ -7346,7 +7346,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.midnight-3.last_bar",
       "passed": true
     },
@@ -7471,7 +7471,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.monero.last_bar",
       "passed": true
     },
@@ -7591,7 +7591,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.morpho.last_bar",
       "passed": true
     },
@@ -7711,7 +7711,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.near.last_bar",
       "passed": true
     },
@@ -7831,7 +7831,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.neo.last_bar",
       "passed": true
     },
@@ -7951,7 +7951,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.ondo-finance.last_bar",
       "passed": true
     },
@@ -8071,7 +8071,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.optimism.last_bar",
       "passed": true
     },
@@ -8191,7 +8191,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.pancakeswap-token.last_bar",
       "passed": true
     },
@@ -8311,7 +8311,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.pepe.last_bar",
       "passed": true
     },
@@ -8431,7 +8431,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.pi-network.last_bar",
       "passed": true
     },
@@ -8551,7 +8551,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.pieverse.last_bar",
       "passed": true
     },
@@ -8671,7 +8671,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.polkadot.last_bar",
       "passed": true
     },
@@ -8791,7 +8791,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.polygon-ecosystem-token.last_bar",
       "passed": true
     },
@@ -8911,7 +8911,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.pump-fun.last_bar",
       "passed": true
     },
@@ -9031,7 +9031,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.pyth-network.last_bar",
       "passed": true
     },
@@ -9151,7 +9151,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.quant-network.last_bar",
       "passed": true
     },
@@ -9271,7 +9271,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.raydium.last_bar",
       "passed": true
     },
@@ -9391,7 +9391,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.render-token.last_bar",
       "passed": true
     },
@@ -9516,7 +9516,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.ripple.last_bar",
       "passed": true
     },
@@ -9636,7 +9636,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.sei-network.last_bar",
       "passed": true
     },
@@ -9756,7 +9756,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.shiba-inu.last_bar",
       "passed": true
     },
@@ -9876,7 +9876,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.sky.last_bar",
       "passed": true
     },
@@ -9996,7 +9996,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.solana.last_bar",
       "passed": true
     },
@@ -10116,7 +10116,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.stable-2.last_bar",
       "passed": true
     },
@@ -10236,7 +10236,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.starknet.last_bar",
       "passed": true
     },
@@ -10356,7 +10356,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.stellar.last_bar",
       "passed": true
     },
@@ -10476,7 +10476,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.stepn.last_bar",
       "passed": true
     },
@@ -10596,7 +10596,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.sui.last_bar",
       "passed": true
     },
@@ -10716,7 +10716,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.sushi.last_bar",
       "passed": true
     },
@@ -10836,7 +10836,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.terra-luna.last_bar",
       "passed": true
     },
@@ -10956,7 +10956,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.terra-luna-2.last_bar",
       "passed": true
     },
@@ -11076,7 +11076,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.tezos.last_bar",
       "passed": true
     },
@@ -11196,7 +11196,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.the-graph.last_bar",
       "passed": true
     },
@@ -11316,7 +11316,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.the-open-network.last_bar",
       "passed": true
     },
@@ -11436,7 +11436,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.the-sandbox.last_bar",
       "passed": true
     },
@@ -11556,7 +11556,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.theta-token.last_bar",
       "passed": true
     },
@@ -11676,7 +11676,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.thorchain.last_bar",
       "passed": true
     },
@@ -11796,7 +11796,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.tron.last_bar",
       "passed": true
     },
@@ -11921,7 +11921,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.uniswap.last_bar",
       "passed": true
     },
@@ -12041,7 +12041,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.vechain.last_bar",
       "passed": true
     },
@@ -12161,7 +12161,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.venice-token.last_bar",
       "passed": true
     },
@@ -12281,7 +12281,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.world-liberty-financial.last_bar",
       "passed": true
     },
@@ -12401,7 +12401,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.worldcoin-wld.last_bar",
       "passed": true
     },
@@ -12526,7 +12526,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.zcash.last_bar",
       "passed": true
     },
@@ -12646,7 +12646,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 10:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.zilliqa.last_bar",
       "passed": true
     },
@@ -12861,12 +12861,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.aero.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.aero.manifest_matches",
       "passed": true
     },
@@ -12881,7 +12881,7 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:10:19.564000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7820s)",
+      "detail": "verified at 2026-12-09 12:16:03.545000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 964s)",
       "name": "funding.aero.publication_time",
       "passed": true
     },
@@ -12896,12 +12896,12 @@
       "passed": true
     },
     {
-      "detail": "all 667 observed gaps are multiples of 4h",
+      "detail": "all 668 observed gaps are multiples of 4h",
       "name": "funding.aero.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 667 gaps match the declared 4h cadence",
+      "detail": "all 668 gaps match the declared 4h cadence",
       "name": "funding.aero.interval_history",
       "passed": true
     },
@@ -13286,12 +13286,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.aster-2.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.aster-2.manifest_matches",
       "passed": true
     },
@@ -13306,12 +13306,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:10:24.866000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7825s)",
+      "detail": "verified at 2026-12-09 12:16:05.867000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 966s)",
       "name": "funding.aster-2.publication_time",
       "passed": true
     },
     {
-      "detail": "rate 6e-06 matches history/current evidence (match)",
+      "detail": "rate 5e-05 matches history/current evidence (match)",
       "name": "funding.aster-2.publication_rate",
       "passed": true
     },
@@ -13321,12 +13321,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.aster-2.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.aster-2.interval_history",
       "passed": true
     },
@@ -13456,12 +13456,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.axie-infinity.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.axie-infinity.manifest_matches",
       "passed": true
     },
@@ -13476,7 +13476,7 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:10:27.628000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7828s)",
+      "detail": "verified at 2026-12-09 12:16:07.391000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 967s)",
       "name": "funding.axie-infinity.publication_time",
       "passed": true
     },
@@ -13491,12 +13491,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.axie-infinity.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.axie-infinity.interval_history",
       "passed": true
     },
@@ -13881,12 +13881,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.bitcoin-cash-sv.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.bitcoin-cash-sv.manifest_matches",
       "passed": true
     },
@@ -13901,7 +13901,7 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:10:33.600000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7834s)",
+      "detail": "verified at 2026-12-09 12:16:09.175000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 969s)",
       "name": "funding.bitcoin-cash-sv.publication_time",
       "passed": true
     },
@@ -13916,12 +13916,12 @@
       "passed": true
     },
     {
-      "detail": "all 539 observed gaps are multiples of 4h",
+      "detail": "all 540 observed gaps are multiples of 4h",
       "name": "funding.bitcoin-cash-sv.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 539 gaps match the declared 4h cadence",
+      "detail": "all 540 gaps match the declared 4h cadence",
       "name": "funding.bitcoin-cash-sv.interval_history",
       "passed": true
     },
@@ -14051,12 +14051,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.bittensor.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.bittensor.manifest_matches",
       "passed": true
     },
@@ -14071,12 +14071,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:10:36.165000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7836s)",
+      "detail": "verified at 2026-12-09 12:16:10.593000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 971s)",
       "name": "funding.bittensor.publication_time",
       "passed": true
     },
     {
-      "detail": "rate -2.4e-05 matches history/current evidence (match)",
+      "detail": "rate 1e-06 matches history/current evidence (match)",
       "name": "funding.bittensor.publication_rate",
       "passed": true
     },
@@ -14086,12 +14086,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.bittensor.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.bittensor.interval_history",
       "passed": true
     },
@@ -14136,12 +14136,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.bitway.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.bitway.manifest_matches",
       "passed": true
     },
@@ -14156,12 +14156,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:10:37.491000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7837s)",
+      "detail": "verified at 2026-12-09 12:16:13.366000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 973s)",
       "name": "funding.bitway.publication_time",
       "passed": true
     },
     {
-      "detail": "rate -0.001222 matches history/current evidence (match)",
+      "detail": "rate -0.001758 matches history/current evidence (match)",
       "name": "funding.bitway.publication_rate",
       "passed": true
     },
@@ -14171,12 +14171,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.bitway.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.bitway.interval_history",
       "passed": true
     },
@@ -14306,12 +14306,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.canton-network.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.canton-network.manifest_matches",
       "passed": true
     },
@@ -14326,12 +14326,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:10:40.155000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7840s)",
+      "detail": "verified at 2026-12-09 12:16:15.588000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 976s)",
       "name": "funding.canton-network.publication_time",
       "passed": true
     },
     {
-      "detail": "rate -0.000155 matches history/current evidence (match)",
+      "detail": "rate -0.000361 matches history/current evidence (match)",
       "name": "funding.canton-network.publication_rate",
       "passed": true
     },
@@ -14341,12 +14341,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.canton-network.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.canton-network.interval_history",
       "passed": true
     },
@@ -14476,12 +14476,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.celestia.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.celestia.manifest_matches",
       "passed": true
     },
@@ -14496,12 +14496,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:10:42.776000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7843s)",
+      "detail": "verified at 2026-12-09 12:16:17.912000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 978s)",
       "name": "funding.celestia.publication_time",
       "passed": true
     },
     {
-      "detail": "rate -6.8e-05 matches history/current evidence (match)",
+      "detail": "rate -8.7e-05 matches history/current evidence (match)",
       "name": "funding.celestia.publication_rate",
       "passed": true
     },
@@ -14511,12 +14511,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.celestia.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.celestia.interval_history",
       "passed": true
     },
@@ -15496,12 +15496,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.enjincoin.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.enjincoin.manifest_matches",
       "passed": true
     },
@@ -15516,7 +15516,7 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:10:54.716000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7855s)",
+      "detail": "verified at 2026-12-09 12:16:20.177000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 980s)",
       "name": "funding.enjincoin.publication_time",
       "passed": true
     },
@@ -15531,12 +15531,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.enjincoin.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.enjincoin.interval_history",
       "passed": true
     },
@@ -15581,12 +15581,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.ethena.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.ethena.manifest_matches",
       "passed": true
     },
@@ -15601,12 +15601,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:10:56.768000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7857s)",
+      "detail": "verified at 2026-12-09 12:16:22.294000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 982s)",
       "name": "funding.ethena.publication_time",
       "passed": true
     },
     {
-      "detail": "rate -0.00013 matches history/current evidence (match)",
+      "detail": "rate 2.3e-05 matches history/current evidence (match)",
       "name": "funding.ethena.publication_rate",
       "passed": true
     },
@@ -15616,12 +15616,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.ethena.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.ethena.interval_history",
       "passed": true
     },
@@ -15666,12 +15666,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.ether-fi.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.ether-fi.manifest_matches",
       "passed": true
     },
@@ -15686,7 +15686,7 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:10:58.845000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7859s)",
+      "detail": "verified at 2026-12-09 12:16:25.069000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 985s)",
       "name": "funding.ether-fi.publication_time",
       "passed": true
     },
@@ -15701,12 +15701,12 @@
       "passed": true
     },
     {
-      "detail": "all 673 observed gaps are multiples of 4h",
+      "detail": "all 674 observed gaps are multiples of 4h",
       "name": "funding.ether-fi.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 673 gaps match the declared 4h cadence",
+      "detail": "all 674 gaps match the declared 4h cadence",
       "name": "funding.ether-fi.interval_history",
       "passed": true
     },
@@ -16006,12 +16006,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.falcon-finance-ff.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.falcon-finance-ff.manifest_matches",
       "passed": true
     },
@@ -16026,7 +16026,7 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:03.418000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7863s)",
+      "detail": "verified at 2026-12-09 12:16:26.725000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 987s)",
       "name": "funding.falcon-finance-ff.publication_time",
       "passed": true
     },
@@ -16041,12 +16041,12 @@
       "passed": true
     },
     {
-      "detail": "all 673 observed gaps are multiples of 4h",
+      "detail": "all 674 observed gaps are multiples of 4h",
       "name": "funding.falcon-finance-ff.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 673 gaps match the declared 4h cadence",
+      "detail": "all 674 gaps match the declared 4h cadence",
       "name": "funding.falcon-finance-ff.interval_history",
       "passed": true
     },
@@ -16091,12 +16091,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.fantom.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.fantom.manifest_matches",
       "passed": true
     },
@@ -16111,12 +16111,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:04.812000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7865s)",
+      "detail": "verified at 2026-12-09 12:16:28.877000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 989s)",
       "name": "funding.fantom.publication_time",
       "passed": true
     },
     {
-      "detail": "rate -0.000103 matches history/current evidence (match)",
+      "detail": "rate 1e-05 matches history/current evidence (match)",
       "name": "funding.fantom.publication_rate",
       "passed": true
     },
@@ -16126,12 +16126,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.fantom.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.fantom.interval_history",
       "passed": true
     },
@@ -16516,12 +16516,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.hyperliquid.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.hyperliquid.manifest_matches",
       "passed": true
     },
@@ -16536,12 +16536,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:10.378000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7870s)",
+      "detail": "verified at 2026-12-09 12:16:30.498000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 990s)",
       "name": "funding.hyperliquid.publication_time",
       "passed": true
     },
     {
-      "detail": "rate 3.3e-05 matches history/current evidence (match)",
+      "detail": "rate 5e-05 matches history/current evidence (match)",
       "name": "funding.hyperliquid.publication_rate",
       "passed": true
     },
@@ -16551,12 +16551,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.hyperliquid.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.hyperliquid.interval_history",
       "passed": true
     },
@@ -16601,12 +16601,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.immutable-x.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.immutable-x.manifest_matches",
       "passed": true
     },
@@ -16621,7 +16621,7 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:11.808000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7872s)",
+      "detail": "verified at 2026-12-09 12:16:32.968000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 993s)",
       "name": "funding.immutable-x.publication_time",
       "passed": true
     },
@@ -16636,12 +16636,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.immutable-x.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.immutable-x.interval_history",
       "passed": true
     },
@@ -16856,12 +16856,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.jupiter-exchange-solana.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.jupiter-exchange-solana.manifest_matches",
       "passed": true
     },
@@ -16876,12 +16876,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:15.478000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7875s)",
+      "detail": "verified at 2026-12-09 12:16:35.140000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 995s)",
       "name": "funding.jupiter-exchange-solana.publication_time",
       "passed": true
     },
     {
-      "detail": "rate -5.9e-05 matches history/current evidence (match)",
+      "detail": "rate -6.5e-05 matches history/current evidence (match)",
       "name": "funding.jupiter-exchange-solana.publication_rate",
       "passed": true
     },
@@ -16891,12 +16891,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.jupiter-exchange-solana.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.jupiter-exchange-solana.interval_history",
       "passed": true
     },
@@ -16941,12 +16941,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.just.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.just.manifest_matches",
       "passed": true
     },
@@ -16961,12 +16961,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:16.796000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7877s)",
+      "detail": "verified at 2026-12-09 12:16:37.171000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 997s)",
       "name": "funding.just.publication_time",
       "passed": true
     },
     {
-      "detail": "rate -0.000121 matches history/current evidence (match)",
+      "detail": "rate -0.000132 matches history/current evidence (match)",
       "name": "funding.just.publication_rate",
       "passed": true
     },
@@ -16976,12 +16976,12 @@
       "passed": true
     },
     {
-      "detail": "all 673 observed gaps are multiples of 4h",
+      "detail": "all 674 observed gaps are multiples of 4h",
       "name": "funding.just.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 673 gaps match the declared 4h cadence",
+      "detail": "all 674 gaps match the declared 4h cadence",
       "name": "funding.just.interval_history",
       "passed": true
     },
@@ -17026,12 +17026,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.kaspa.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.kaspa.manifest_matches",
       "passed": true
     },
@@ -17046,7 +17046,7 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:18.472000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7878s)",
+      "detail": "verified at 2026-12-09 12:16:38.817000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 999s)",
       "name": "funding.kaspa.publication_time",
       "passed": true
     },
@@ -17061,12 +17061,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.kaspa.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.kaspa.interval_history",
       "passed": true
     },
@@ -17111,12 +17111,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.kite-2.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.kite-2.manifest_matches",
       "passed": true
     },
@@ -17131,7 +17131,7 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:20.005000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7880s)",
+      "detail": "verified at 2026-12-09 12:16:40.378000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1000s)",
       "name": "funding.kite-2.publication_time",
       "passed": true
     },
@@ -17146,12 +17146,12 @@
       "passed": true
     },
     {
-      "detail": "all 661 observed gaps are multiples of 4h",
+      "detail": "all 662 observed gaps are multiples of 4h",
       "name": "funding.kite-2.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 661 gaps match the declared 4h cadence",
+      "detail": "all 662 gaps match the declared 4h cadence",
       "name": "funding.kite-2.interval_history",
       "passed": true
     },
@@ -17196,12 +17196,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.layerzero.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.layerzero.manifest_matches",
       "passed": true
     },
@@ -17216,12 +17216,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:21.910000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7882s)",
+      "detail": "verified at 2026-12-09 12:16:41.940000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1002s)",
       "name": "funding.layerzero.publication_time",
       "passed": true
     },
     {
-      "detail": "rate 4.7e-05 matches history/current evidence (match)",
+      "detail": "rate 3.7e-05 matches history/current evidence (match)",
       "name": "funding.layerzero.publication_rate",
       "passed": true
     },
@@ -17231,12 +17231,12 @@
       "passed": true
     },
     {
-      "detail": "all 673 observed gaps are multiples of 4h",
+      "detail": "all 674 observed gaps are multiples of 4h",
       "name": "funding.layerzero.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 673 gaps match the declared 4h cadence",
+      "detail": "all 674 gaps match the declared 4h cadence",
       "name": "funding.layerzero.interval_history",
       "passed": true
     },
@@ -17366,12 +17366,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.lighter.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.lighter.manifest_matches",
       "passed": true
     },
@@ -17386,12 +17386,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:24.134000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7884s)",
+      "detail": "verified at 2026-12-09 12:16:44.053000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1004s)",
       "name": "funding.lighter.publication_time",
       "passed": true
     },
     {
-      "detail": "rate -1.4e-05 matches history/current evidence (match)",
+      "detail": "rate 3.5e-05 matches history/current evidence (match)",
       "name": "funding.lighter.publication_rate",
       "passed": true
     },
@@ -17401,12 +17401,12 @@
       "passed": true
     },
     {
-      "detail": "all 673 observed gaps are multiples of 4h",
+      "detail": "all 674 observed gaps are multiples of 4h",
       "name": "funding.lighter.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 673 gaps match the declared 4h cadence",
+      "detail": "all 674 gaps match the declared 4h cadence",
       "name": "funding.lighter.interval_history",
       "passed": true
     },
@@ -17536,12 +17536,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.matic-network.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.matic-network.manifest_matches",
       "passed": true
     },
@@ -17556,12 +17556,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:26.637000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7887s)",
+      "detail": "verified at 2026-12-09 12:16:46.919000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1007s)",
       "name": "funding.matic-network.publication_time",
       "passed": true
     },
     {
-      "detail": "rate -0.000218 matches history/current evidence (match)",
+      "detail": "rate -5.2e-05 matches history/current evidence (match)",
       "name": "funding.matic-network.publication_rate",
       "passed": true
     },
@@ -17571,12 +17571,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.matic-network.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.matic-network.interval_history",
       "passed": true
     },
@@ -17621,12 +17621,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.memecore.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.memecore.manifest_matches",
       "passed": true
     },
@@ -17641,7 +17641,7 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:28.265000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7888s)",
+      "detail": "verified at 2026-12-09 12:16:48.638000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1009s)",
       "name": "funding.memecore.publication_time",
       "passed": true
     },
@@ -17656,12 +17656,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.memecore.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.memecore.interval_history",
       "passed": true
     },
@@ -17706,12 +17706,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.midnight-3.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.midnight-3.manifest_matches",
       "passed": true
     },
@@ -17726,12 +17726,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:29.959000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7890s)",
+      "detail": "verified at 2026-12-09 12:16:51.638000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1012s)",
       "name": "funding.midnight-3.publication_time",
       "passed": true
     },
     {
-      "detail": "rate 2e-05 matches history/current evidence (match)",
+      "detail": "rate 5e-05 matches history/current evidence (match)",
       "name": "funding.midnight-3.publication_rate",
       "passed": true
     },
@@ -17741,12 +17741,12 @@
       "passed": true
     },
     {
-      "detail": "all 673 observed gaps are multiples of 4h",
+      "detail": "all 674 observed gaps are multiples of 4h",
       "name": "funding.midnight-3.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 673 gaps match the declared 4h cadence",
+      "detail": "all 674 gaps match the declared 4h cadence",
       "name": "funding.midnight-3.interval_history",
       "passed": true
     },
@@ -17876,12 +17876,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.morpho.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.morpho.manifest_matches",
       "passed": true
     },
@@ -17896,12 +17896,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:32.920000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7893s)",
+      "detail": "verified at 2026-12-09 12:16:53.362000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1013s)",
       "name": "funding.morpho.publication_time",
       "passed": true
     },
     {
-      "detail": "rate -6.7e-05 matches history/current evidence (match)",
+      "detail": "rate -0.000124 matches history/current evidence (match)",
       "name": "funding.morpho.publication_rate",
       "passed": true
     },
@@ -17911,12 +17911,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.morpho.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.morpho.interval_history",
       "passed": true
     },
@@ -18131,12 +18131,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.ondo-finance.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.ondo-finance.manifest_matches",
       "passed": true
     },
@@ -18151,12 +18151,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:36.458000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7896s)",
+      "detail": "verified at 2026-12-09 12:16:55.313000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1015s)",
       "name": "funding.ondo-finance.publication_time",
       "passed": true
     },
     {
-      "detail": "rate -5.9e-05 matches history/current evidence (match)",
+      "detail": "rate -4.1e-05 matches history/current evidence (match)",
       "name": "funding.ondo-finance.publication_rate",
       "passed": true
     },
@@ -18166,12 +18166,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.ondo-finance.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.ondo-finance.interval_history",
       "passed": true
     },
@@ -18301,12 +18301,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.pancakeswap-token.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.pancakeswap-token.manifest_matches",
       "passed": true
     },
@@ -18321,7 +18321,7 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:39.068000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7899s)",
+      "detail": "verified at 2026-12-09 12:16:57.233000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1017s)",
       "name": "funding.pancakeswap-token.publication_time",
       "passed": true
     },
@@ -18336,12 +18336,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.pancakeswap-token.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.pancakeswap-token.interval_history",
       "passed": true
     },
@@ -18471,12 +18471,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.pi-network.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.pi-network.manifest_matches",
       "passed": true
     },
@@ -18491,12 +18491,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:41.443000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7901s)",
+      "detail": "verified at 2026-12-09 12:16:59.501000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1020s)",
       "name": "funding.pi-network.publication_time",
       "passed": true
     },
     {
-      "detail": "rate -0.000161 matches history/current evidence (match)",
+      "detail": "rate -1.4e-05 matches history/current evidence (match)",
       "name": "funding.pi-network.publication_rate",
       "passed": true
     },
@@ -18506,12 +18506,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.pi-network.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.pi-network.interval_history",
       "passed": true
     },
@@ -18556,12 +18556,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.pieverse.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.pieverse.manifest_matches",
       "passed": true
     },
@@ -18576,12 +18576,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:43.020000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7903s)",
+      "detail": "verified at 2026-12-09 12:17:01.806000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1022s)",
       "name": "funding.pieverse.publication_time",
       "passed": true
     },
     {
-      "detail": "rate 0.000287 matches history/current evidence (match)",
+      "detail": "rate 0.000228 matches history/current evidence (match)",
       "name": "funding.pieverse.publication_rate",
       "passed": true
     },
@@ -18591,12 +18591,12 @@
       "passed": true
     },
     {
-      "detail": "all 673 observed gaps are multiples of 4h",
+      "detail": "all 674 observed gaps are multiples of 4h",
       "name": "funding.pieverse.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 673 gaps match the declared 4h cadence",
+      "detail": "all 674 gaps match the declared 4h cadence",
       "name": "funding.pieverse.interval_history",
       "passed": true
     },
@@ -18726,12 +18726,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.polygon-ecosystem-token.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.polygon-ecosystem-token.manifest_matches",
       "passed": true
     },
@@ -18746,12 +18746,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:45.606000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7906s)",
+      "detail": "verified at 2026-12-09 12:17:03.991000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1024s)",
       "name": "funding.polygon-ecosystem-token.publication_time",
       "passed": true
     },
     {
-      "detail": "rate -0.000218 matches history/current evidence (match)",
+      "detail": "rate -5.2e-05 matches history/current evidence (match)",
       "name": "funding.polygon-ecosystem-token.publication_rate",
       "passed": true
     },
@@ -18761,12 +18761,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.polygon-ecosystem-token.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.polygon-ecosystem-token.interval_history",
       "passed": true
     },
@@ -18811,12 +18811,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.pump-fun.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.pump-fun.manifest_matches",
       "passed": true
     },
@@ -18831,7 +18831,7 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:47.243000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7907s)",
+      "detail": "verified at 2026-12-09 12:17:05.560000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1026s)",
       "name": "funding.pump-fun.publication_time",
       "passed": true
     },
@@ -18846,12 +18846,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.pump-fun.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.pump-fun.interval_history",
       "passed": true
     },
@@ -18896,12 +18896,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.pyth-network.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.pyth-network.manifest_matches",
       "passed": true
     },
@@ -18916,12 +18916,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:49.053000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7909s)",
+      "detail": "verified at 2026-12-09 12:17:07.366000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1027s)",
       "name": "funding.pyth-network.publication_time",
       "passed": true
     },
     {
-      "detail": "rate 1.2e-05 matches history/current evidence (match)",
+      "detail": "rate 2.7e-05 matches history/current evidence (match)",
       "name": "funding.pyth-network.publication_rate",
       "passed": true
     },
@@ -18931,12 +18931,12 @@
       "passed": true
     },
     {
-      "detail": "all 673 observed gaps are multiples of 4h",
+      "detail": "all 674 observed gaps are multiples of 4h",
       "name": "funding.pyth-network.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 673 gaps match the declared 4h cadence",
+      "detail": "all 674 gaps match the declared 4h cadence",
       "name": "funding.pyth-network.interval_history",
       "passed": true
     },
@@ -19066,12 +19066,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.raydium.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.raydium.manifest_matches",
       "passed": true
     },
@@ -19086,12 +19086,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:52.001000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7912s)",
+      "detail": "verified at 2026-12-09 12:17:08.753000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1029s)",
       "name": "funding.raydium.publication_time",
       "passed": true
     },
     {
-      "detail": "rate -5.5e-05 matches history/current evidence (match)",
+      "detail": "rate 1.8e-05 matches history/current evidence (match)",
       "name": "funding.raydium.publication_rate",
       "passed": true
     },
@@ -19101,12 +19101,12 @@
       "passed": true
     },
     {
-      "detail": "all 673 observed gaps are multiples of 4h",
+      "detail": "all 674 observed gaps are multiples of 4h",
       "name": "funding.raydium.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 673 gaps match the declared 4h cadence",
+      "detail": "all 674 gaps match the declared 4h cadence",
       "name": "funding.raydium.interval_history",
       "passed": true
     },
@@ -19151,12 +19151,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.render-token.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.render-token.manifest_matches",
       "passed": true
     },
@@ -19171,12 +19171,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:53.436000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7913s)",
+      "detail": "verified at 2026-12-09 12:17:10.640000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1031s)",
       "name": "funding.render-token.publication_time",
       "passed": true
     },
     {
-      "detail": "rate -4.6e-05 matches history/current evidence (match)",
+      "detail": "rate -0.000151 matches history/current evidence (match)",
       "name": "funding.render-token.publication_rate",
       "passed": true
     },
@@ -19186,12 +19186,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.render-token.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.render-token.interval_history",
       "passed": true
     },
@@ -19491,12 +19491,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.sky.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.sky.manifest_matches",
       "passed": true
     },
@@ -19511,12 +19511,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:11:57.965000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7918s)",
+      "detail": "verified at 2026-12-09 12:17:12.859000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1033s)",
       "name": "funding.sky.publication_time",
       "passed": true
     },
     {
-      "detail": "rate 1.7e-05 matches history/current evidence (match)",
+      "detail": "rate 5e-05 matches history/current evidence (match)",
       "name": "funding.sky.publication_rate",
       "passed": true
     },
@@ -19526,12 +19526,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.sky.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.sky.interval_history",
       "passed": true
     },
@@ -19661,12 +19661,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.stable-2.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.stable-2.manifest_matches",
       "passed": true
     },
@@ -19681,12 +19681,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:12:00.167000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7920s)",
+      "detail": "verified at 2026-12-09 12:17:14.848000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1035s)",
       "name": "funding.stable-2.publication_time",
       "passed": true
     },
     {
-      "detail": "rate 1.9e-05 matches history/current evidence (match)",
+      "detail": "rate -6.7e-05 matches history/current evidence (match)",
       "name": "funding.stable-2.publication_rate",
       "passed": true
     },
@@ -19696,12 +19696,12 @@
       "passed": true
     },
     {
-      "detail": "all 673 observed gaps are multiples of 4h",
+      "detail": "all 674 observed gaps are multiples of 4h",
       "name": "funding.stable-2.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 673 gaps match the declared 4h cadence",
+      "detail": "all 674 gaps match the declared 4h cadence",
       "name": "funding.stable-2.interval_history",
       "passed": true
     },
@@ -19746,12 +19746,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.starknet.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.starknet.manifest_matches",
       "passed": true
     },
@@ -19766,12 +19766,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:12:01.633000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7922s)",
+      "detail": "verified at 2026-12-09 12:17:16.563000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1037s)",
       "name": "funding.starknet.publication_time",
       "passed": true
     },
     {
-      "detail": "rate -0.000179 matches history/current evidence (match)",
+      "detail": "rate -7.2e-05 matches history/current evidence (match)",
       "name": "funding.starknet.publication_rate",
       "passed": true
     },
@@ -19781,12 +19781,12 @@
       "passed": true
     },
     {
-      "detail": "all 565 observed gaps are multiples of 4h",
+      "detail": "all 566 observed gaps are multiples of 4h",
       "name": "funding.starknet.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 565 gaps match the declared 4h cadence",
+      "detail": "all 566 gaps match the declared 4h cadence",
       "name": "funding.starknet.interval_history",
       "passed": true
     },
@@ -19916,12 +19916,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.stepn.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.stepn.manifest_matches",
       "passed": true
     },
@@ -19936,12 +19936,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:12:04.552000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7925s)",
+      "detail": "verified at 2026-12-09 12:17:18.067000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1038s)",
       "name": "funding.stepn.publication_time",
       "passed": true
     },
     {
-      "detail": "rate 5e-05 matches history/current evidence (match)",
+      "detail": "rate 1.1e-05 matches history/current evidence (match)",
       "name": "funding.stepn.publication_rate",
       "passed": true
     },
@@ -19951,12 +19951,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.stepn.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.stepn.interval_history",
       "passed": true
     },
@@ -20256,12 +20256,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.terra-luna-2.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.terra-luna-2.manifest_matches",
       "passed": true
     },
@@ -20276,7 +20276,7 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:12:08.956000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7929s)",
+      "detail": "verified at 2026-12-09 12:17:19.636000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1040s)",
       "name": "funding.terra-luna-2.publication_time",
       "passed": true
     },
@@ -20291,12 +20291,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.terra-luna-2.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.terra-luna-2.interval_history",
       "passed": true
     },
@@ -20341,12 +20341,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.tezos.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.tezos.manifest_matches",
       "passed": true
     },
@@ -20361,12 +20361,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:12:10.346000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7930s)",
+      "detail": "verified at 2026-12-09 12:17:21.341000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1041s)",
       "name": "funding.tezos.publication_time",
       "passed": true
     },
     {
-      "detail": "rate -3e-05 matches history/current evidence (match)",
+      "detail": "rate -6.1e-05 matches history/current evidence (match)",
       "name": "funding.tezos.publication_rate",
       "passed": true
     },
@@ -20376,12 +20376,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.tezos.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.tezos.interval_history",
       "passed": true
     },
@@ -20511,12 +20511,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.the-open-network.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.the-open-network.manifest_matches",
       "passed": true
     },
@@ -20531,12 +20531,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:12:13.150000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7933s)",
+      "detail": "verified at 2026-12-09 12:17:23.315000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1043s)",
       "name": "funding.the-open-network.publication_time",
       "passed": true
     },
     {
-      "detail": "rate 4.9e-05 matches history/current evidence (match)",
+      "detail": "rate 1e-05 matches history/current evidence (match)",
       "name": "funding.the-open-network.publication_rate",
       "passed": true
     },
@@ -20546,12 +20546,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.the-open-network.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.the-open-network.interval_history",
       "passed": true
     },
@@ -21106,12 +21106,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.venice-token.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.venice-token.manifest_matches",
       "passed": true
     },
@@ -21126,7 +21126,7 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:12:20.630000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7941s)",
+      "detail": "verified at 2026-12-09 12:17:25.214000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1045s)",
       "name": "funding.venice-token.publication_time",
       "passed": true
     },
@@ -21141,12 +21141,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.venice-token.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.venice-token.interval_history",
       "passed": true
     },
@@ -21191,12 +21191,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.world-liberty-financial.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.world-liberty-financial.manifest_matches",
       "passed": true
     },
@@ -21211,12 +21211,12 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:12:22.586000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7943s)",
+      "detail": "verified at 2026-12-09 12:17:26.771000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1047s)",
       "name": "funding.world-liberty-financial.publication_time",
       "passed": true
     },
     {
-      "detail": "rate -0.000163 matches history/current evidence (match)",
+      "detail": "rate -0.000659 matches history/current evidence (match)",
       "name": "funding.world-liberty-financial.publication_rate",
       "passed": true
     },
@@ -21226,12 +21226,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.world-liberty-financial.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.world-liberty-financial.interval_history",
       "passed": true
     },
@@ -21446,12 +21446,12 @@
       "passed": true
     },
     {
-      "detail": "latest funding timestamp 2026-12-09 08:00:00+00:00 is materially in the future",
+      "detail": "latest funding timestamp 2026-12-09 12:00:00+00:00 is materially in the future",
       "name": "funding.zilliqa.no_future",
       "passed": true
     },
     {
-      "detail": "manifest last='2026-12-09 08:00:00+00:00' actual last=2026-12-09 08:00:00+00:00",
+      "detail": "manifest last='2026-12-09 12:00:00+00:00' actual last=2026-12-09 12:00:00+00:00",
       "name": "funding.zilliqa.manifest_matches",
       "passed": true
     },
@@ -21466,7 +21466,7 @@
       "passed": true
     },
     {
-      "detail": "verified at 2026-12-09 10:12:25.735000+00:00 after settlement 2026-12-09 08:00:00+00:00 (lag 7946s)",
+      "detail": "verified at 2026-12-09 12:17:29.018000+00:00 after settlement 2026-12-09 12:00:00+00:00 (lag 1049s)",
       "name": "funding.zilliqa.publication_time",
       "passed": true
     },
@@ -21481,12 +21481,12 @@
       "passed": true
     },
     {
-      "detail": "all 705 observed gaps are multiples of 4h",
+      "detail": "all 706 observed gaps are multiples of 4h",
       "name": "funding.zilliqa.observed_gap_grid",
       "passed": true
     },
     {
-      "detail": "all 705 gaps match the declared 4h cadence",
+      "detail": "all 706 gaps match the declared 4h cadence",
       "name": "funding.zilliqa.interval_history",
       "passed": true
     },
@@ -21510,134 +21510,134 @@
   "passed": true,
   "provenance": {
     "files": {
-      "candles/1INCHUSDT_mark.csv": "78dc19fdcfb4a07f3ea77e300cca991ee22a11d20fc897da2401eb836d71aad5",
-      "candles/AAVEUSDT_mark.csv": "5c2bb48ac06cf1e32e42c88f13831aa67abf9567c02e680e0f698ca0f815ea99",
-      "candles/ADAUSDT_mark.csv": "4e2e34fc0ce3943371c6b7124295da6dc0881abcf321a897bf4b4ca01d96bc7d",
-      "candles/AEROUSDT_mark.csv": "c1e71ad4b2a197c3a7d7ff9d5605c2c77f45937af0705d8437ee79bd4037d2cd",
-      "candles/ALGOUSDT_mark.csv": "33b37ab49262e98b2fc2c6f81f5bd23de26973a8cc107e1348c4c9a50207a44e",
-      "candles/APEUSDT_mark.csv": "c3224429a655f6c5ead361a729df32afdcc8375d69db8b39f2813e59fa4660fb",
-      "candles/APTUSDT_mark.csv": "1b78c5f95b5350e4e1363ce2372ac323bc8da38fe2d842121720ba2248e3411e",
-      "candles/ARBUSDT_mark.csv": "fe3206f2b3537f7341cf4b9a8a23e45c12dd3f463731ad83ae2263e7d13f908d",
-      "candles/ASTERUSDT_mark.csv": "2ae7ae561ab0ff61ce60b13b5defa868fceeed8afc2fc20f30b3de495848ee8e",
-      "candles/ATOMUSDT_mark.csv": "e2c15fae4605d79d8383aff5b3a55c6fc73aac8d9fac22ca6038cca0d596f064",
-      "candles/AVAXUSDT_mark.csv": "e3e12c98b1f5cfd4039f2b8d758f1b3aa0532930113992da884af5a5ebdc0d1a",
-      "candles/AXSUSDT_mark.csv": "ec2d0b939c79f01c7a2c734bb917d0ecabccc5b315daa7e5faa108249f93344c",
-      "candles/BATUSDT_mark.csv": "bbff76a6128521697e57633f9209bda1a80ddd0b426bdcc046241acd6235e77d",
-      "candles/BCHUSDT_mark.csv": "c20dbb8e98fb5de361cdb4cfec58aef0eab4de21b2a1734b34f5d9d2ff8549bb",
-      "candles/BGBUSDT_mark.csv": "f2bdd9d8427f39af0c470c5ad4d55d064a4e80f48547fe7853b5c81ae9211ea7",
-      "candles/BNBUSDT_mark.csv": "71cb3dd9d7589f0c9776de4d7ad78a353fe468e7e6f9cba26ceefa3ae6552e4e",
-      "candles/BSVUSDT_mark.csv": "59bef5e69bed6fb45a73e9d4f6a0f871af3f6fdc4978355ad8759ee6940c2a83",
-      "candles/BTCUSDT_mark.csv": "5a6d4f3f3ded2353e20c97e61b709ebc5a92e780c464fa11d5852399a7400c86",
-      "candles/BTWUSDT_mark.csv": "001ced15a9916af2abe4978446e6a84a2da0881277c411e0daa710a8c48ae7db",
-      "candles/CAKEUSDT_mark.csv": "f16bf8c13d2d7423c3f1f336c15a0104d99180c2c3c0478723bda1887bd00a02",
-      "candles/CCUSDT_mark.csv": "af1f1675788d069c83848622608ef3f1af075bf93716e8860f9c460c3fd2a989",
-      "candles/CHZUSDT_mark.csv": "0c6e71a3f420e3df9d6ec01fd8bb5354ceb3b7ebbccfba25d13487380cb77a92",
-      "candles/COMPUSDT_mark.csv": "2de80781d5046a0b56988b2efbb1f0db750377ba23e7b9819d5b7f556792b9fb",
-      "candles/CROUSDT_mark.csv": "2ac1617cd5fc733bbaf4d04eba5fb6907dfbd451cb8ba73ba1855f14280fc0a8",
-      "candles/CRVUSDT_mark.csv": "5313ce957569a82fb72cdaa858384e2d9a850fc1c178c37a5113296bc0040147",
-      "candles/DASHUSDT_mark.csv": "21b6b5f0351950b775672ee459db771be0a5cb55fc441bdb305b9420c0000811",
-      "candles/DOGEUSDT_mark.csv": "e06165eaf9bf0c1aec293c870413df0b42daa9446cdf802033d86df6ac42548d",
-      "candles/DOTUSDT_mark.csv": "2349616ae3ec4ba07c48bae6ad3d115203745350183efc96f895eafc3a4753d4",
-      "candles/DYDXUSDT_mark.csv": "3ea004624f5d78e90cbe1ac4b1309ef25f14b3fc1f064cfaef813cc6cd497ab9",
-      "candles/EGLDUSDT_mark.csv": "3f7cec2cabfe67087152fbc985d481954f31217bf2f50c8cff1968e159a30e12",
-      "candles/ENAUSDT_mark.csv": "20777ce4f0f8d3b513ebda5aa9275dcf8683ee5d359d246ea60a55539edb4b62",
-      "candles/ENJUSDT_mark.csv": "6a518ff375f5064451aebe33ade22bc3840cc99e17b77a4826877b58837c8d7a",
-      "candles/ENSUSDT_mark.csv": "c2966d161b0c3e9b17266a5f5243aeca104312f50756c5de463e6b85b5a8c7e1",
-      "candles/ETCUSDT_mark.csv": "e78a4fe90d00e46c7832332a7fff9adddb348e65a72964495fb0ca520418085c",
-      "candles/ETHFIUSDT_mark.csv": "3a04232e056674c5235c7d4a72282ee0cf6ef077dc7c4a93f49e829e3d0bfdc1",
-      "candles/ETHUSDT_mark.csv": "cd8a5ee3a0582ed01d6ea964f34ecc16b0b9399915e255698f2552ba17c8fcf2",
-      "candles/FFUSDT_mark.csv": "7a7e00829c5ac5cf2300729d341be854b133e5ca6197509b3846161ef75d9d7f",
-      "candles/FILUSDT_mark.csv": "1d2aa91d826e1c446dc77ff00a7678182b1263638f98a0141ed569407ce9d4c9",
-      "candles/GALAUSDT_mark.csv": "2724b9a74e9eac81225a67e452522fd52749f2314e013b6e693ae26b30e1f1d2",
-      "candles/GMTUSDT_mark.csv": "fd6f1adc05fee8d5600eddab1a3b1f2cf102a474fb1f245d1795ffea403af524",
-      "candles/GRAMUSDT_mark.csv": "b9de9e44ac982d0937a36167bd43333697979af978deb267391de095ed3ecfc6",
-      "candles/GRTUSDT_mark.csv": "dc521d66607096f9397fae69d2888bac5062a36d73ea7ff8792380a4ef16f7bd",
-      "candles/HBARUSDT_mark.csv": "d657955a8ba56ba28d657bfe80e2662d4936ad49adabee5b987bf58a0f4eeb7a",
-      "candles/HYPEUSDT_mark.csv": "ec2527d81eb650ddb6b73800d6237d6dd716d92ff19d06cb0f41016333ec6424",
-      "candles/ICPUSDT_mark.csv": "5b4e048fe079f96a10bdd3720f826cb4f06474118535eabe8cdea7c2567130a8",
-      "candles/IMXUSDT_mark.csv": "dfe1a5ac2e1ce1d4cf99590eddd01493a70a3ca3be8806f47c9598ab27d15a32",
-      "candles/INJUSDT_mark.csv": "da61eca6473eea177849569d0e7abf764d8e784f56508f06829cff39796dd9ec",
-      "candles/JSTUSDT_mark.csv": "76b6bf737bacd437b96056264bbf5c4572769f1a892703276ea536dd8a094157",
-      "candles/JUPUSDT_mark.csv": "1614b123206ed87902fdd16118597e3ef3784688eb9fffa92f1e2b37ea5fe0aa",
-      "candles/KASUSDT_mark.csv": "ee9de1face7360990b1147c9148ebbb2fb3d12c252c7e5fa3119af75faf55f04",
-      "candles/KITEUSDT_mark.csv": "90887efde30a6a243a83746ae247d7ddcf105c2cac894a8f443194ace17a913e",
-      "candles/LDOUSDT_mark.csv": "4ead586bf155f8cf966ca086b55f5a59f8b56a0353e3ff5811120612eb4f9473",
-      "candles/LINKUSDT_mark.csv": "a7b752748f5a2d9f5c932b11b4e45e70f82f4b28db20a4ea0f39b7b989d27797",
-      "candles/LITUSDT_mark.csv": "b0e4740633eae369a216e788d2e25a5f333d71ee92700355aac2aa6e16ae5783",
-      "candles/LTCUSDT_mark.csv": "72badeba25342f55e515f98d15cc6ecb3f4d81c61f9f89905dfa8c528261ba0c",
-      "candles/LUNAUSDT_mark.csv": "5323bc31285b28277979edca7b2d30adbd3ad9338748f3e6ba8211ea158479ef",
-      "candles/LUNCUSDT_mark.csv": "d03762f41957766c6f0f189bca4645e55fee891c66aeb377332f42feb91550e1",
-      "candles/MANAUSDT_mark.csv": "cf5cd1d3e94aa11ca579e69bf09ebd038a92e12e0ca964330706c6fe3cdb626d",
-      "candles/MORPHOUSDT_mark.csv": "d2911e318096dc214fa0669c5ad50fe84021ad43f83af3a1256b92e67dab958d",
-      "candles/MUSDT_mark.csv": "9b09628c108f4faac795f4fb7c2751b23bc93bb89942a92ba5c59853aaca32da",
-      "candles/NEARUSDT_mark.csv": "26bd92eb1cbe063acdcb10f603f9d205a9ea7960f80c5636e8e7fd865a40e9c4",
-      "candles/NEOUSDT_mark.csv": "eaa510b232c9dd9181714a7082d3bc9737732fe0cf0ec08ade5b745fa1bcb188",
-      "candles/NIGHTUSDT_mark.csv": "1b1daf580fcf841a2625cb22e6412055a0b1f6ec1827eafbb775a0b13c51b16c",
-      "candles/ONDOUSDT_mark.csv": "dd3a04941ed0d18589bd5321af970fe4ebfbca1d948779a5f35e24772f3a6758",
-      "candles/OPUSDT_mark.csv": "bb9c0b13dcddc618624c0ea69deb8da48b3bd3a72b9c4803bba59a264b2c49ba",
-      "candles/PEPEUSDT_mark.csv": "a1bc2a16e227fbd1ac244ea90c65f8f678b94383f934bedfb6abe3dd0a118647",
-      "candles/PIEVERSEUSDT_mark.csv": "2ffd464029c5e27c2104bb9a610a8f6a9292f69a8482761b2c4818e68169209b",
-      "candles/PIUSDT_mark.csv": "d41d889e5daa0c54f32e419acc251da94d561ea8e15666c28a887c09c71ed132",
-      "candles/POLUSDT_mark.csv": "f62195ee9386054549e800367c5326a05e24e226f91263203eb519e79784708b",
-      "candles/PUMPUSDT_mark.csv": "7e0ca22f8817fe6c0cfac9eba5b3955d413cb171ff2b2cdc36c3c3f6d3f1d6c0",
-      "candles/PYTHUSDT_mark.csv": "d6d8bb21fa62c321331c34ac4391bd5199dfb0229a3e9413f7e348f5825f053b",
-      "candles/QNTUSDT_mark.csv": "a3ac161623280819aa1d31efde78f0cfab389c7e8e6347fa8c5b1c8381e69bf3",
-      "candles/RAYUSDT_mark.csv": "1187eb9a461174b88ac37faebc9be7c3087f8b250884e6f04088de3638c7ffac",
-      "candles/RENDERUSDT_mark.csv": "e4ffec99c7481dda379cba24c3f1f9fcdf15c0905a6f63146f5b3ecf696d0dd6",
-      "candles/RUNEUSDT_mark.csv": "301e8b989204fd73f1368a84d69c06f92bab2c0750b279e923e73b83493b4444",
-      "candles/SANDUSDT_mark.csv": "2ab1a7edcd20ea9fa9d6dccabf0377b4f2abca31b97b6d3f62e77e045709c979",
-      "candles/SEIUSDT_mark.csv": "e1afe39009e2fee7987962dcaf2f8d93a8981e64b94c49f2a7baff37d09483bd",
-      "candles/SHIBUSDT_mark.csv": "5d324511c3336959c39e173af999d89663d568cc9d242cca2cf0fb9ca5330194",
-      "candles/SKYUSDT_mark.csv": "20470e275503aecb50f951e04f1926ad0fefd9e9323b7a30c2877167c6110b8a",
-      "candles/SNXUSDT_mark.csv": "b4289956582264fb8446db35bed718b554c724d971d65bec663e707b81c336e2",
-      "candles/SOLUSDT_mark.csv": "40666e03da42bad36e21124394042ba497d7b3cce1e6f316dbe9b3c7aa8d4d82",
-      "candles/STABLEUSDT_mark.csv": "d9d28abf8ae00535df07e2f2c4c14698831f9576c9aadc1fad03ccb49a469be8",
-      "candles/STRKUSDT_mark.csv": "074337ae9a9563a7e8cd873dc5e59aebd50865704683eebaaa2f9f61b2606b3b",
-      "candles/STXUSDT_mark.csv": "59c1bd6b9fdc2552c27e01d07fbd6de468cfe6e1ac5be741d656c1becf2f35eb",
-      "candles/SUIUSDT_mark.csv": "36558975b5a050c7c8db887637a0563d90ad291b0c8c45adb5b1a6ce50d83b38",
-      "candles/SUSDT_mark.csv": "a5958f71eb8e63aaecd43198fc5f63f6918a077a9053cc26edea1537aec7556e",
-      "candles/SUSHIUSDT_mark.csv": "d28ca0119923d594004fb59ebd351b49baed2053a8615a9c0f6f570202da18ed",
-      "candles/TAOUSDT_mark.csv": "158222ccb16337839a22c296be2bccecbd01f0de9be90b07a21f3253789c5ee7",
-      "candles/THETAUSDT_mark.csv": "f3b877fa89100a63fd423e7811d7d31aa9f1f0e402f19067210a687679d5ed38",
-      "candles/TIAUSDT_mark.csv": "cb5f120a858ee25354e98f027eda1919dc2f9cac3147cfd8bd8082d4a086b2f4",
-      "candles/TRXUSDT_mark.csv": "f5f4fc8f9f18c5aa6423f2340ca6e19e53bde5edc945401d9550b9dfc8f10a45",
-      "candles/UNIUSDT_mark.csv": "e478af1e11a0dbebf1de783b7111191444029959e51b417bc70e3af409f1c075",
-      "candles/VETUSDT_mark.csv": "03395a069ac5aeb199060d6893b441bdb5122b5d4772b9c11d34c62f499181ac",
-      "candles/VVVUSDT_mark.csv": "2efca21849b8bc4b65ae498d3da2787f3537d2aca23c5a39e06f322d15820ed2",
-      "candles/WLDUSDT_mark.csv": "026ca157a1361dd7e188f95f5e4353b77f724ba497b2965a829350d424effba8",
-      "candles/WLFIUSDT_mark.csv": "f3eab0e784906c3fe22d6a79b8dd1ce6bbe48537bfe0eaeaab80acd5a2b60ab3",
-      "candles/XLMUSDT_mark.csv": "06f411174de05998058859c9c5a89941afc7d8ed27273d8deddbb9dadf881a6a",
-      "candles/XMRUSDT_mark.csv": "347fd0340671623d4b38c458d0b39a4bc1f47f3a5f951f8f1ee1a2a8717794cb",
-      "candles/XRPUSDT_mark.csv": "f28e220c9e8b5574e47721f4dbc59bf40f3fcb4c3381efe8170216916ed42c51",
-      "candles/XTZUSDT_mark.csv": "7a8cbef4ec439d30c91de4bfd4cbc80cfc7aa4552a0d088b41ea19419613ab63",
-      "candles/ZECUSDT_mark.csv": "ef921ac10584254f5604d36569d368b1a9e5645548dda0f465e9ea8355da8ff2",
-      "candles/ZILUSDT_mark.csv": "af75ed8c65cfec2c655723b088d534671fc05a3f5e875ed0cb2c070e9587a5fd",
-      "candles/ZROUSDT_mark.csv": "a8e0c6b8b67644dbdfaf2eb638280aa69dbd9ee53e32c210a957282100c407b9",
+      "candles/1INCHUSDT_mark.csv": "5e7edf477797b78779455c129b676981b791a75b034ccc8348f58766f2daa2bf",
+      "candles/AAVEUSDT_mark.csv": "52d6795fe39eb458ac6a1fd254277bf485021d3080c1d79f7fcbb3aabb600005",
+      "candles/ADAUSDT_mark.csv": "d1772bee4f19c7c6580ee1284a7167c4f17d9057f191112f0baaaca5f3f97916",
+      "candles/AEROUSDT_mark.csv": "ff997f76baa22e300b5bb5db268769aa0211ee9d61741bd5ee6bdb17f8c607f4",
+      "candles/ALGOUSDT_mark.csv": "b7677db1bd636e5739a708afe87424053afeea822afe32b353de830858208095",
+      "candles/APEUSDT_mark.csv": "68edf58267381f9c92a43e5d5f0734c49668596d8d9dc59b8e0ed6696e35f114",
+      "candles/APTUSDT_mark.csv": "c4726c0c051b90c093aca2d02ea50c6c5c79bc33a85c6d9ea323e275a7e40bd1",
+      "candles/ARBUSDT_mark.csv": "f8b76c138e7943eb9724a64efe3dc14625456343fd8f994971ef0b65a66c9dab",
+      "candles/ASTERUSDT_mark.csv": "ce2f4d8259202ce5556177cefa2c72293b0ed6063d9155bb5c0702faeaa122f5",
+      "candles/ATOMUSDT_mark.csv": "792eed8d30994f06037bd5c5d38199d896ffbf8b19670ea1d6290bd3a604e401",
+      "candles/AVAXUSDT_mark.csv": "9d498a7154430735aa8288b531292a37956b6e7b2c1e4950637e4fe4a9b19173",
+      "candles/AXSUSDT_mark.csv": "2d0afb66229e25d4262f346bec03c5752db54837a6752cf611255c3cd9a207b3",
+      "candles/BATUSDT_mark.csv": "c2cee739945f4ff7ec4fc790181a0f8ed7a6255725c24b3bbfe56c5e24b6b7a8",
+      "candles/BCHUSDT_mark.csv": "88b4905071c7004bdf38742fce5192b36c4afb7535c96e70c087d4fff39d704c",
+      "candles/BGBUSDT_mark.csv": "0129acf6e2d5c45a60b239984b271154a2f15212dae6ef54e4c42b33b6af5140",
+      "candles/BNBUSDT_mark.csv": "628ec47b6271c7e9688cba732b5e1dd5b60c8aa6e82e8f17b07ca1ad5a2511d2",
+      "candles/BSVUSDT_mark.csv": "d71270cd03538c7c74eac98589d2f766a6da9d83907115ac89e841fa836a4bd3",
+      "candles/BTCUSDT_mark.csv": "af86db32da1f75ca215dfa74e8ed566349fd4b622dc2146bb64f7f352fa22910",
+      "candles/BTWUSDT_mark.csv": "a13156cee0c143777af523adf5cb51002cf9b8fd869c1b75eefb5bc65863be6c",
+      "candles/CAKEUSDT_mark.csv": "3067c7fce354bce85be7a6425466af2b06580bd7aa2465c19c6cfea4f3f266dc",
+      "candles/CCUSDT_mark.csv": "4c6a45723d30b9a7e22574f32160311077ebde84324cb2c49451c247ff4e7d7b",
+      "candles/CHZUSDT_mark.csv": "9bc9ef5570a48b278bf70f7f15816e88e88dd51b0c1d9c61c9a239757a9644ef",
+      "candles/COMPUSDT_mark.csv": "cb6e4980503e6a9897193267e004d1619b6bf9c7b0c8fc3f8108feecb889ff91",
+      "candles/CROUSDT_mark.csv": "1268d96000148337fb4f4f8ca1e8c904cb58d0c06f572f320eef6429812d6d8c",
+      "candles/CRVUSDT_mark.csv": "c3630a949a6853f80ab169e88b63efbd0932387dfc11b1f6444a75c6b10f1ac5",
+      "candles/DASHUSDT_mark.csv": "58ac1dfd5928c060f78d0eca9da97a4dc8e8fad28c71768a46405a870eb05372",
+      "candles/DOGEUSDT_mark.csv": "27be1b6cc286e27aa84bbe40b65373eeb019c211b4f0ef48b47e9aad88a211f7",
+      "candles/DOTUSDT_mark.csv": "0b6a69444dc0d9e15f2aab02ae921e36536c5a8f1438c727ea5e2d421b15f02e",
+      "candles/DYDXUSDT_mark.csv": "f1fb92e97c978a7d811bbbf5f75837a1eed837ec586b9e881a66e9e6cdddf51c",
+      "candles/EGLDUSDT_mark.csv": "812bcb741dba5618667eeddab926b9ee19340b5d2c2769759edfb492aa5722e6",
+      "candles/ENAUSDT_mark.csv": "4a12dc9cde129724748de36cff9e7682e85616fd04262ecb071af0d69b52bb0e",
+      "candles/ENJUSDT_mark.csv": "3f4f265fa7b3452b7287200a4ca70b6858a75d7ef46045468abed0bedcb6a866",
+      "candles/ENSUSDT_mark.csv": "6c19dedabb1afaf2e632dd30473c4e0d47eb5a53a6e42e14a279ffee1d490c23",
+      "candles/ETCUSDT_mark.csv": "c266a44d0bae7082911ae3a98a015723b64046441643d1d9000cf1f420c434df",
+      "candles/ETHFIUSDT_mark.csv": "a4bb5c991304bbd29fb185545e5cdb4698b4750603b39fb1a025aaebd2e80fb0",
+      "candles/ETHUSDT_mark.csv": "9c5d71d9852889a6c2026b8d3e8172dbd7354e90c55cbf7c1369145a6a306f1f",
+      "candles/FFUSDT_mark.csv": "a011ab3f10e02d700ee3727ee8fa98f5765a424f52c85a1838f49df413471221",
+      "candles/FILUSDT_mark.csv": "c6b2eba6b8279550155f5b96413291b1d01d7f9724945c170d2bffa0cd51b9bb",
+      "candles/GALAUSDT_mark.csv": "fd132b020cfd62208650f63f319a02fc267280d7c69e143e584b30bc77e6b4c9",
+      "candles/GMTUSDT_mark.csv": "91686c63dcf8984e4f0d14c7582712963ab750abb497e7fb1de1ac2284168ea9",
+      "candles/GRAMUSDT_mark.csv": "000628c0be4e0aec50a83017fa73735adc30cdd2b31cdeba487d19eab58de0c2",
+      "candles/GRTUSDT_mark.csv": "72adbd3a53b20773c068b5a90e39520b2b909d65c22c663d9dc6b773437fc509",
+      "candles/HBARUSDT_mark.csv": "af5690a333dfd1cca53a93928236b61792e9a7005f54d4b1ff4c395ddafd4fd3",
+      "candles/HYPEUSDT_mark.csv": "09a2403a228bca5a35ebdb4f68fa0e928bc323187bc2f06efeda69a93740198e",
+      "candles/ICPUSDT_mark.csv": "7a183b8f6793b5e3b96b7d4a6a3cb52a43d0262fbbad80d9b4388f326c4b23f6",
+      "candles/IMXUSDT_mark.csv": "dcc18a4c76cf27a9533cf2847665157a9b2e8f44bc9ca7b19e119c9614d60452",
+      "candles/INJUSDT_mark.csv": "8dfe556a2986a6d52260e3824266dc86ca24cb61fbc52abfc79e1ac63a892a6d",
+      "candles/JSTUSDT_mark.csv": "f460ec4c54e966c7e2a57b45ce3c5fedf69c08d818faf342950060cec3703917",
+      "candles/JUPUSDT_mark.csv": "04dde7c00dfdd5c477dfc762d35d8abdcacf1137471a278a3a3cb1de5bf1c72e",
+      "candles/KASUSDT_mark.csv": "7a50e6a05b4dba114b19f74f9e77c30108e0e56376884b768145cb5c79a0e0af",
+      "candles/KITEUSDT_mark.csv": "fadcb79f3c3b473305ace7def681cff713b6e9c51d1703915ba900091b48a5df",
+      "candles/LDOUSDT_mark.csv": "2d2495245334522df27f28c26b996374b34f9b5a74c9a0fe69a612895b64f169",
+      "candles/LINKUSDT_mark.csv": "eb74b2e8d1a805f1d8a9e93a71f1c09b847496277030d340224c61a023bdc598",
+      "candles/LITUSDT_mark.csv": "bdc40a742ac9403f043c9bf7441aca0df387eebb9a96ef72c67247b424a43b40",
+      "candles/LTCUSDT_mark.csv": "4c2d4b716874abd95965af9c7b8af1f413980b99d44b925a322a4216c5d3bd71",
+      "candles/LUNAUSDT_mark.csv": "7fa19c6302bfbb3810d3884b31843370403f205f7c98f57d16d9000b6244e96b",
+      "candles/LUNCUSDT_mark.csv": "db3a09d6e6ef73b04c175e247e7fd094a168e31440c75ae2c6b9ca481f9c4891",
+      "candles/MANAUSDT_mark.csv": "8f902295c765261af983a129d245cca7c9cf8ba61e35bf22e1ee5fbcf1b977cd",
+      "candles/MORPHOUSDT_mark.csv": "dd54821a73220db78189ad3d84bfe28867d86cf7179b0a479a315b767ce0e0d0",
+      "candles/MUSDT_mark.csv": "3402c5ee76f846054e4144db01b976a5b7202c75cd1b8db534ec5a5f2f70bea0",
+      "candles/NEARUSDT_mark.csv": "cd26b4df33495df557e3c58a9f999d93d173cd0dda2f93313e46ec404dfc0ddd",
+      "candles/NEOUSDT_mark.csv": "ce5cb9c8eb8f21d1648fab205bd03e505d53298171f72292d8f1b73ac8376e80",
+      "candles/NIGHTUSDT_mark.csv": "d09316d4a92cdba0a24bd3f0c299634534b48a0aef6a9ea8e9f4fa36a1e25960",
+      "candles/ONDOUSDT_mark.csv": "03a1b74a98747ec7adeb281358017637a52ee163c82df5135c67ca2043cded87",
+      "candles/OPUSDT_mark.csv": "0f8550db107ec98b401a7e17f26e81f41d292e3deeb528dd3fd8c7d96c506640",
+      "candles/PEPEUSDT_mark.csv": "7ed9ecc7cf0e54d6d6587483fad26c9475542d3d093266875b2d908f3e2adbb8",
+      "candles/PIEVERSEUSDT_mark.csv": "4340833a44ff37d59e6b3c0ebad2187ef412a2d17c9702f432e3f52bea837c09",
+      "candles/PIUSDT_mark.csv": "a99fcff88df90184a0228eaa3b2da1091ecd421450e469e84d49487d1f5bbc8d",
+      "candles/POLUSDT_mark.csv": "451836bd69ddb63e54a2bcec62626da0cc683d8d012dccb9367ac1bca51d96bd",
+      "candles/PUMPUSDT_mark.csv": "2462d53c4a737dc35d3c72d3af0324f68af24e973d51440c438664bba09c0417",
+      "candles/PYTHUSDT_mark.csv": "dbeb9ec50d425d0ba23b9d0ce28f70b682f8dd6018123b500ef016c5bc93a8de",
+      "candles/QNTUSDT_mark.csv": "6d2187360bf7c2ee9a784d5023136b41eb89db9abea2203772e1bb4192cad821",
+      "candles/RAYUSDT_mark.csv": "6e4e932927d051e9592710ae270867a3d3ce904eec39bc4acf2373a4aa274fda",
+      "candles/RENDERUSDT_mark.csv": "4d1447e3391d2be0b7178304827c7ab5b87baf9aabe38d9f8f1286badd674b00",
+      "candles/RUNEUSDT_mark.csv": "37f711f789675b3c0155c0d6fcf2572411a52fe34812b0f8c53218319de7c195",
+      "candles/SANDUSDT_mark.csv": "b88dbf1f9785d835439fee055a6eb35e24c43c44bd394f6af120e9d550a159ea",
+      "candles/SEIUSDT_mark.csv": "c4ba213e27a02fb4ce765ab481a33cbe2851c4107571f7033c2a3f26bee11c88",
+      "candles/SHIBUSDT_mark.csv": "6d12599817570b6c93da92deca52e0a106e6a8d2a149b598801209251c8ac2b8",
+      "candles/SKYUSDT_mark.csv": "2ee395e2232369cf322b381bdc708b295cbc3ca970c96e34e068398812e45c11",
+      "candles/SNXUSDT_mark.csv": "820ddaf78054f662b33a9e00820a55131679e5514f820424aef8a36b88b56c98",
+      "candles/SOLUSDT_mark.csv": "463dc04f15c63cf7a1b17f9cbddd10705165a97f507f011dae67a523b9b31f0f",
+      "candles/STABLEUSDT_mark.csv": "d5fd7780f1bbb3414f1faa672c27b2f1104ae4265ecef124b3ce231aea5bec57",
+      "candles/STRKUSDT_mark.csv": "6c1a03d7c5ba1e56e1ab85430e1212c53569df0fad6116f3a235eb04111edb70",
+      "candles/STXUSDT_mark.csv": "963767726278748d90a24403cbd340d47fdc9818e73f54821e50cd16b40553e4",
+      "candles/SUIUSDT_mark.csv": "2bc274a37fbe6f1b0441d97a78587cc66635c53291ba550aa1ba1ae0381be54c",
+      "candles/SUSDT_mark.csv": "2b8c75913881b7b013c85df0965a26ff124d3d450e7e3c9b1caddd60abdadbc4",
+      "candles/SUSHIUSDT_mark.csv": "938f8f821f278a334667e42fe57747a9deae67a2930e594a3459b0180213e966",
+      "candles/TAOUSDT_mark.csv": "c20199373b4de31f0343bf4589d14680c379cee4f4be355c1b1da60bfd59a7f4",
+      "candles/THETAUSDT_mark.csv": "24e909469a5f19004f8d6fdee8e0d17c7079a07f6d301d7a6b347faf54773514",
+      "candles/TIAUSDT_mark.csv": "ecd83a357ce39b7b7f622c18858eff6d07dca0ce87b9be323552e6740fb6d5e0",
+      "candles/TRXUSDT_mark.csv": "2618077b43135ae3640872d5a0da3777dc28214c45b120f63231033c5a374ccc",
+      "candles/UNIUSDT_mark.csv": "632966da59b4e6ced7e13223f45d2a84c7162874c8e001a83e225569976cd8da",
+      "candles/VETUSDT_mark.csv": "6fef31434ff93443c760d17d4c5161f10e92e5c76c4df2e0107c951b933a5c4d",
+      "candles/VVVUSDT_mark.csv": "240cb03be0ac454d4cad9389ba8c54e1e5a4bad2e17c44821786e10c92f61bb1",
+      "candles/WLDUSDT_mark.csv": "6a2dd058b75be3ff492bd4de2901a53cfc9fbd55b9686c91a5bc00eb94dd8b05",
+      "candles/WLFIUSDT_mark.csv": "bc674eeb171c21d3744a13c4f436a32f1b86441ee950dd12c00ac9dd2ff00b76",
+      "candles/XLMUSDT_mark.csv": "9b7e53a43c894f1e38820febc5e044abd658dd4ed177b735c82ad5abcb127353",
+      "candles/XMRUSDT_mark.csv": "04cb726923f430050c356fdcd9599e146edef92ef3da47b4f370ea5e3c6bc384",
+      "candles/XRPUSDT_mark.csv": "981c22dd5bf6aa6699e2f917353bf075e6c64beda984eb83f35678e7cbfbc014",
+      "candles/XTZUSDT_mark.csv": "912b89988c5156bd6e88a0616b1b73f1142e1c8b46c523566474e095c1403b15",
+      "candles/ZECUSDT_mark.csv": "69f2e09e8f2326c62f62930a4ed06a8382de9b10e0d3a7ab5c8ce11727e55da3",
+      "candles/ZILUSDT_mark.csv": "f642ea73fafc6bd8379d2487317f7140aef878a6c268bca7d6c3e600aedc8339",
+      "candles/ZROUSDT_mark.csv": "d438ef3ea7517aa398eceb935e7eb070c6e20f08fe4d097ee14cf59184acaaaa",
       "contracts.json": "0672faa356129a64b22f2ea834135697ef3da8b3df964e0a5ce44c66e4425209",
-      "coverage.json": "d56488ae310ab110fc1042b29c736bccaf42de79fd7e592a2bca48e82c87fe63",
+      "coverage.json": "8cdfe0a68b3690146f4b1bd7b6599e36921226b64e54e11bf2f796251b554794",
       "data/processed/panel_daily.csv": "1b0f165b725da2ffb412001353688bd579a3adfdb3534f8733e430a7da7c8785",
       "funding/1inch.csv": "3eb1c9c3c70a35063ff0a86a93995ad990ce359ee02afae738eaf8bd521964d7",
       "funding/aave.csv": "bd0ed36dc5d47317911e1013accad3381b9b89c8829162a4ff3f8a2334d2e444",
-      "funding/aero.csv": "1487f6e52410477668ce2597ba69b29d13152b2d516e997c8a805ae53135ed07",
+      "funding/aero.csv": "6198eb7390af0d08f324a136fd8afe17a646829fa1c73a6287e7c1e0a3ceaad4",
       "funding/algorand.csv": "8263d1723c8d79b2c89a20811ceaff57723b39b3a6089fe76b13c8a7fc2dbe05",
       "funding/apecoin.csv": "794696845b0c2369f2dff0716aeb12524d6eae6eaa02558eaae029f83d9947b2",
       "funding/aptos.csv": "1bf4331c3625fe579adaadc9de91afdd1ff4c89c238803e83aba536e1c62b752",
       "funding/arbitrum.csv": "3e1a36ccf0cbbb5a8d566e724179a1dbafa68066535f1556d9abbdb1c3782526",
-      "funding/aster-2.csv": "52fb6e103522ef14ef1fd87d22b7df46e7b19332c261e0ebb698d624abf611f0",
+      "funding/aster-2.csv": "a99b5666c395272df4af3813afe9a619a344778c2a290a1f0625366637ccc2f1",
       "funding/avalanche-2.csv": "548727d88d2640dffdabda560c70dd057c5934fc2eba1e675559a0c4d544eb5c",
-      "funding/axie-infinity.csv": "aa02887c5d1b97834d23ddd5bf8f317434e0ce310cfd17941d7619f6b3a7c1e2",
+      "funding/axie-infinity.csv": "700cb866f05ec0e5021edf72693b888764d32744e790c6584311f9598983069e",
       "funding/basic-attention-token.csv": "afc4c4d35ea2b2c0cd951791a3111abcfc214d161332a61b6aa8f96b0cb977e5",
       "funding/binancecoin.csv": "4cbefa73176537dadd70ca641ba18a3071e621f91805c890f663a3e30b19c322",
-      "funding/bitcoin-cash-sv.csv": "213fa888197ed209f544d5ccbbdcb22b15570fc5b7f8931e9274177c6617d993",
+      "funding/bitcoin-cash-sv.csv": "128d3ab30b5cd74e9ef4f781906ae83bf57c61b7c59d4d547a829cf60df36c42",
       "funding/bitcoin-cash.csv": "f921e4bdfbc04793cb8a8e67761caad12093047b26940f26cf314ed58bde7cfe",
       "funding/bitcoin.csv": "3d67c3f3d80ef1520608737d35c458dc78f505dc7a1e4b96956a07beddd93f8c",
       "funding/bitget-token.csv": "2f73bcf9fa33ef587518b79278ae823128075de8c536d3c4aeb1b9b769fc10df",
-      "funding/bittensor.csv": "d4663bdcfd867d1a9a3459fe203956a858cccea3820e5340c20c9fed5103aa5f",
-      "funding/bitway.csv": "2d87f4a9dcced65edbdcecf6e685c46d06ccfd6248749a310b6a6e9bf5d8b351",
+      "funding/bittensor.csv": "df90b71adeae2e01f445a07fe42605fd9eac7ae8ea32a7b81e4c4a2e8bd6a3ad",
+      "funding/bitway.csv": "49a0354026d4b0cf5942ab944c9252896ab9d5ccbd50dea308132e38336ee5a2",
       "funding/blockstack.csv": "9cad56b0c3d7f1300643b23b56be3c3d2c5661f4c1513b264541060e7eaec1f2",
-      "funding/canton-network.csv": "24f932dfb5a40644e45ac5ed67d8abe718df51731dbb7d59e03d01cfc2d4a984",
+      "funding/canton-network.csv": "6e0d7def3565439e2d4f9880154aaa8818285e539cf2c0e2ab0625bfc3dd403d",
       "funding/cardano.csv": "0a5c66e93d3f720c696db6c9e170af5d5b430e70e01669971f9b552bc6ebc6ba",
-      "funding/celestia.csv": "037918127e680795a830b02d4bd101b3989399df5b5dcbd4848aaeb396d489ab",
+      "funding/celestia.csv": "2e5fcb37b28ca32857e31cfd5ab7027ac64528bc4517b73c8e519fdf1e92508a",
       "funding/chainlink.csv": "1beaab29143dcd7a325abe3865a0d0efd17f815cc05f2cc49ebd97c6a034fae0",
       "funding/chiliz.csv": "891c9573b6a674d9531e6b0f419376dc68d652300ffab24ef44f7895342a0360",
       "funding/compound-governance-token.csv": "a3da3bd9dfb12d289e99c17d0939c8ea95263d9bc74a9915090416987d630b3f",
@@ -21649,83 +21649,83 @@
       "funding/dogecoin.csv": "950cc56ad9fcd6f85120639e9618449f3cc1e85eed08c9098a975fd23b8d2679",
       "funding/dydx-chain.csv": "ef4da8580416782cea28570c2d7dd634604cb2038416c88be3c4016bfa337795",
       "funding/elrond-erd-2.csv": "aec7a8e27283d77eea8335fd06ed8ef6c867668d8e4ba8510466c4d539627573",
-      "funding/enjincoin.csv": "8215d0f7686c0b9f6e26d26c0b4df1b5dc650cb5aae16f978c9d07fbd74bcd09",
-      "funding/ethena.csv": "d202cea16b10369a8225774ecb2e9a68bd564430e21db3ec5fc61a4d30614b1c",
-      "funding/ether-fi.csv": "b441d561ed79350728209604831b7176c11f6c8b037f9465e6d15b55ae8e966d",
+      "funding/enjincoin.csv": "e543fa39f62f966e91582d06df35fe89817c8f2e0ede1560e897d58e89397b34",
+      "funding/ethena.csv": "c6b4320dd0415bf5d4851cb202831cc41b0cfc968a979f86228180c59165b4a6",
+      "funding/ether-fi.csv": "593a0b584f234dd10e5189962a76511696d3a13f681de36b69c0a4c792dfc30c",
       "funding/ethereum-classic.csv": "f3078085514046b23a759a7810957b2fa25e7ba2496f3924c5286d71b004c054",
       "funding/ethereum-name-service.csv": "37f0077a46146ba32828f8cb9cca601f755b9361e340be5f6b37aeb0b769bf54",
       "funding/ethereum.csv": "e099e42721a9182745ca3597613ab8abed2d2614e8754dc23bd96edb84430dcb",
-      "funding/falcon-finance-ff.csv": "79e2744884d0d955e55175b11c8f43f596023974cc51289c199997245b8f2029",
-      "funding/fantom.csv": "26a2bf2b77ea1a60635a39beb9f2def0378ce90272f17f93919b8c9233b8d6be",
+      "funding/falcon-finance-ff.csv": "2377d2f910ba2f62fea5d7123597f14c6b1ab8dbb379411734875324b55e63ca",
+      "funding/fantom.csv": "ee749a90946d86429f5e5971879e462420c543bf4368d9f5fffc98fc578cf514",
       "funding/filecoin.csv": "c42b185c13a95662c8d667157eda9c3bb8846f973b0be753d5dc8de63489eefe",
       "funding/gala.csv": "fe9f8911ebe6fcd4b31c9750d7c97ab6fc25809961d992b4d18876a36b575f31",
       "funding/havven.csv": "6e5d947401f0907389a25eadb8ca670c64636688b1cef913a0465eeb9471051b",
       "funding/hedera-hashgraph.csv": "b306e2f166504bf1a07815f8a9af2302e456a5c08eaad7225858541791880550",
-      "funding/hyperliquid.csv": "385b1a3fb5a734ba27d408a89b5618fe28523bbbdbbc09122546cbadbfdd808e",
-      "funding/immutable-x.csv": "83e128a000e00681b2d3b26e5454c9cdeb714bf8feded8a0dfbfebb57a510363",
+      "funding/hyperliquid.csv": "e69d6cea6be21465e519a6cb5ec9a77563c72f11aed4f2b973e0e97120533440",
+      "funding/immutable-x.csv": "3039ea7763dcb89e62bc046570bc0cf496c4b7fdc2b7c462c5e58b4e7e8479cb",
       "funding/injective-protocol.csv": "a5adf20a75f2d7f54e81da616fdb3e7e8f5402caafa46e59f1fca47f8862c4f8",
       "funding/internet-computer.csv": "51ca77904b39657e9b04a7356ff20767bd7d1feaca4ebc8d42809031d537ea56",
-      "funding/jupiter-exchange-solana.csv": "49906839f98c2ddc502555ac15e18171d5b039a1a3d6c3d5d18434bd7c67a2db",
-      "funding/just.csv": "01f02c8c8666e3e21bf4dec1eee6c21e35c692996f15d556e8cb5f58ca8bc2ba",
-      "funding/kaspa.csv": "4589cc3b3186fc360807f276a6d83a9c72e5233a87ae6371207ba945d56372c0",
-      "funding/kite-2.csv": "c7bc33608b58974f60916e85b0f39bb4db64735aa935eeb17d071fb22eb28050",
-      "funding/layerzero.csv": "2ec2f6f2ebc1c239003f9a8f0d993c32f56122fa23ad234f309984ff78108f95",
+      "funding/jupiter-exchange-solana.csv": "49ab26b2e3fdb1c4a1b11f7f74c0b8ccb4396336e888e935d655cc0a4cf92904",
+      "funding/just.csv": "bae451d6dfc632c86fd36f1aadfa108d6729241704a0c2b109555339652f14a0",
+      "funding/kaspa.csv": "ddc77966a1da67eda8d246835ffae0166bb239dcfc414b16c27cf0ab7869f25a",
+      "funding/kite-2.csv": "cfe4bea3dd1557c5251396bd2bf5b2fcb566f9507a495b84dac436d56c892f37",
+      "funding/layerzero.csv": "8e1c8e7ef55762aca604062e37fd4f07902ce520e7091b7c8a4f2ee95219bb39",
       "funding/lido-dao.csv": "132b64ddad75672417a241655debc05e17a9a08f3f5ee5110100e4ee0af80897",
-      "funding/lighter.csv": "27c5557c111c81df159eb5867cddfdb9e35c4412e31098fef2f4e2c9b2ed5e8d",
+      "funding/lighter.csv": "28d17fe8dd12ae5d51bacecf693f06e9af19804d006d9b10b9de3c86ad1f1b1e",
       "funding/litecoin.csv": "4c841663edb8303335e4f4b54c0170c3a2df11926f4f16e772fbaf835bddabcd",
-      "funding/matic-network.csv": "61fc48fd3b99fdc1bfeaec79e385348ce5470f717752ce434eae6c5fa0ab6143",
-      "funding/memecore.csv": "5851cdc122e6ecccbac5d3c7b05d556e2869474c76ceb93d6569466f78280cf1",
-      "funding/midnight-3.csv": "36a056f41fb35eb39980007ceb16b0c20a191adc7981f9182382e1999acf1422",
+      "funding/matic-network.csv": "8e9e1cf93a6c466c23c8ac7a1dbb8ab1dba5f6c82bea9f8e2f47765ec2a2f2fd",
+      "funding/memecore.csv": "75bc268566f39304a9120054d69d71fca554c8b4a63c4d1cd3da926a6f398d25",
+      "funding/midnight-3.csv": "1ea1472db8e155351363e197eef16d4b136202e70f8cc49e913810e2dc908e5f",
       "funding/monero.csv": "5c39f71dc9ce7ef66e8e4e0942f88cb8ea37c76201794dc97d99496711d9e3db",
-      "funding/morpho.csv": "fd6113daf932de363013d6827635a1f3f03b1d59585d0cbdd1e2dc6c6354216d",
+      "funding/morpho.csv": "cc9f9f252529f07b0fcaff621706b01819c206f9ef30b002dd659ad2da9bc7c3",
       "funding/near.csv": "a55011155903c70c7823f5e90f8103cf678069a3f8b0bc69a8bd0cf6d79c7f29",
       "funding/neo.csv": "2bbdcf096929f63e959638bd4e861a69fe69eadfba5b786e7be2aa784b993188",
-      "funding/ondo-finance.csv": "dd0cd3980de793f6d76dd1f1c79374e685ac4053ff0dcb55cace1877f95d1a12",
+      "funding/ondo-finance.csv": "02daddbe5bedfcdcabba80e11cc5100aa239c1700a16edeeb6b42e248eae5e12",
       "funding/optimism.csv": "6caa1d083df5510d5dd8cc6e2f5db739a7bba0fa761ec7994b4a5203abedeb60",
-      "funding/pancakeswap-token.csv": "c3c45997c935e06611bde60d7bf3ef155f4c658dcd2ba4d27ada15968e2ffaf9",
+      "funding/pancakeswap-token.csv": "c73ea75645354095d80d7797cfb932364313887ddb9f259c09ac4688ffcc7df4",
       "funding/pepe.csv": "bfb1778fceee934339ea7839745a2894eb004c51d9074952db67398e31bf0397",
-      "funding/pi-network.csv": "4a96b3b870d906d96734cf236373e64f936cbe8ca72697c07700ba11852787c4",
-      "funding/pieverse.csv": "391ff63e60d140b07ba5397d6e3f1c645922c5cacabbb952fdee960750802b12",
+      "funding/pi-network.csv": "7738844e56a4e59c152edf207edb793ddf37209c1bee1944b1740b503e81dfce",
+      "funding/pieverse.csv": "5bb1c30d0237583029a742854dcf1038065f119ae90ee4c06d41c1b19431d248",
       "funding/polkadot.csv": "9abce2d3e131952c2511f411dbcf98bce94f3e2315645f86169cc9bad72443c7",
-      "funding/polygon-ecosystem-token.csv": "61fc48fd3b99fdc1bfeaec79e385348ce5470f717752ce434eae6c5fa0ab6143",
-      "funding/pump-fun.csv": "6ee30a3bb44ac86ff555e99a87e004a57cb0a3b9a2580a52f34de9055a2c1d07",
-      "funding/pyth-network.csv": "b980174b918a1256af17bb1b7f186c80b649da81c4f4249b3b26ff78952dee0c",
+      "funding/polygon-ecosystem-token.csv": "8e9e1cf93a6c466c23c8ac7a1dbb8ab1dba5f6c82bea9f8e2f47765ec2a2f2fd",
+      "funding/pump-fun.csv": "bf28c24cfafa01ca9d9f5eba7131c39b3041e8da36a5ace40351da421bb0dee3",
+      "funding/pyth-network.csv": "06b8548d0850aa4d62ffae6a9f0ddc0612a3d79c08adf4e85a6a56649fb19f3f",
       "funding/quant-network.csv": "3379110d9d3d034924580b2c01aa6a6dc5a5b7a1818000ea6a5b2d31543364f6",
-      "funding/raydium.csv": "c8f9ad90f267cfaa35d123112db42fad5d995633367443a60d1c0e8dc7c5f95f",
-      "funding/render-token.csv": "583faa1301f4cb2d39434f9467f8e224aa28cced9536e8c7f692e292ad906460",
+      "funding/raydium.csv": "0dfe1bb0cb87cca1ef4a4b2bfaf4c96bcfd8d9c57520ab991a8149319befd84a",
+      "funding/render-token.csv": "f832af36693934207cbc0ff875524458457b8629c85058a91d8040f5fda03178",
       "funding/ripple.csv": "ce0c3e2c533343d3910b7f2dd303455c1c7c2ecc77638216ed7a7111a87640e3",
       "funding/sei-network.csv": "19ad90280b5a7b812afb7267b85ad7ef7658fdd022344dd53c95056b315c234d",
       "funding/shiba-inu.csv": "de55b9bae9f875bab214728b4596c763628f0d23ce56d53e2f93943c598033e1",
-      "funding/sky.csv": "9bc8f3a26265e5a93fd82667d57d56fa9d3107ff093ef0a68a6c5d5856e59411",
+      "funding/sky.csv": "584b9b4a5349dac0e38ef761c2fbb7b483adc107dbd700437187498e9def70b1",
       "funding/solana.csv": "67d5a03e7298011f416cb323483514ad1b00ce7fd2fc6ae8e04ec788e6d98109",
-      "funding/stable-2.csv": "e9723011725444a6c7991445e85c1d6fff6f1d551e3156374b739ac3486d6cba",
-      "funding/starknet.csv": "08591dde98e82bbb14249f4c6756f3471831b17e59dba634c993ad662674332a",
+      "funding/stable-2.csv": "27726207718c15f415a8561db2c175d1988f2a14e1329704491a832fea2664ad",
+      "funding/starknet.csv": "285b5f6f2a16b765223e36d9c9da25845106e8772fc524e4ebd241477e68a276",
       "funding/stellar.csv": "2639f45167374a4cee549c05940db9ff8959537f4d017eb3cc44068e57ac4a74",
-      "funding/stepn.csv": "44f776fa300697cff8e559c4ba5dc31b845d203b31dcd48da80c924cc9687bbf",
+      "funding/stepn.csv": "1efcdeb66e04070e1e23731f335d6e7bef726a7fa4d29a090f7b5f16bb514ac4",
       "funding/sui.csv": "f1aa28d63ee62d7f2a84baa0d4014447a00ead751b48e101db6e9716d182b477",
       "funding/sushi.csv": "099f032ad02c732cbc9e9bc10715c88281f1f41ac613e1a1c5c96528c34440f0",
-      "funding/terra-luna-2.csv": "4c5483935a8e2a8e3a61db85de6f6496faed00216e1a4bbd570e07e16ec09186",
+      "funding/terra-luna-2.csv": "4e46e76b6dcbc788f164375a7c504a837d4b66636655c3d0c751960b83ebb2cf",
       "funding/terra-luna.csv": "09bee3abf776e1591d2215f6a5e9b33b137651e12338834ce84a2492e6966e33",
-      "funding/tezos.csv": "293df173d48b822bfcd1c6f764cebff36627f44366cf934d730638b3cbf4b2ba",
+      "funding/tezos.csv": "ab93d23f23cfda7bec75dccf9126048e881a30b76a02e5ccc73b1646e90e7d91",
       "funding/the-graph.csv": "55d1691a2aea647e3f2cea5f9d37eb6c66a3adad0f408fc11f8da4770d82334a",
-      "funding/the-open-network.csv": "515a9bd17712be4f56086803b882dba6b8035e0721cbeecd373b72744633dab2",
+      "funding/the-open-network.csv": "dd9966ad0fb192a459dd3f25cbea254020ede548a57be335f062fdef8e290588",
       "funding/the-sandbox.csv": "92e68b158f17869eb71d19d9f9cf14855622479cbf02c2299e53f3c9ff2cfe33",
       "funding/theta-token.csv": "a26f7746946e0b914558220b4d8288248d213aba58b65a5513719a7e1f5cec01",
       "funding/thorchain.csv": "c4a8ef2836db61f4c6286502e85b2c735e26c44ac62882edb5a89b85fcb7744d",
       "funding/tron.csv": "ede1d3ed18b079fcda1055c74794129b3cf068a98f1eed55b74359c78fa55e48",
       "funding/uniswap.csv": "43a874965631398bff2461af526fac27173c610a78e886dcddb69ab9b824bf32",
       "funding/vechain.csv": "5b5c6a31044a9bcfffce67888062e4ea4c4dddc9022c88e0aab5eda0ea5afde2",
-      "funding/venice-token.csv": "30720f13eb4b97a60defe35e53eeed81e6d5de66d0312b1db556ba52b7609b1d",
-      "funding/world-liberty-financial.csv": "f8d2cc9aeae5b31e97e543ce94ee0372d7f4445ec1e2dd79c865785a59c3e3b6",
+      "funding/venice-token.csv": "784948776cffc47da337b8edbdfe6e9fbd058aa29950480fe6903244edb71653",
+      "funding/world-liberty-financial.csv": "3a94dbf5ebb994878990a5555639dc24ac543792c61a2dddbe07b6a8369a269d",
       "funding/worldcoin-wld.csv": "9b0fe37e6bcd2b031c5a5d515173065411e881f5241effa0fd3f2e4d43b5546f",
       "funding/zcash.csv": "97ecfcda65d838f072daf727b63f790089a81d6cb0b6b05c1b9495ba8830d58c",
-      "funding/zilliqa.csv": "a362f3150ebad2f792018ce10fca2a02619ac127cfe3ad013fb2aebfa7c4ed00",
-      "funding_manifest.json": "0d9b935ee492bc7c6a20db7174c4b0fa321f1b916a5c823a28e25d46d074f99a",
-      "funding_publication.json": "d89d6b0ff3205dcd17458b197868f5ea0142342b059458146b40a94f902c8080",
+      "funding/zilliqa.csv": "32a709c28a3bd15c3918ea48499cee7f9e55f936d9d06d97439743d5aa904b50",
+      "funding_manifest.json": "d44ee1f8e66f8c4bc6ec0153ede94211a369ac1da7e06f24aa0bbfb3ca2ff14e",
+      "funding_publication.json": "7d2d8902a5e9cea983256f6d63997dfb0de6f515bf6c1d1add9625190674e4df",
       "symbol_map.csv": "ad3fb371ba0d9689db83b32d746f044ed7a7b4e880888d9490e178c7c7977ae1"
     },
-    "fingerprint": "sha256:73241e5b38044745b078dbb75be4168fc7432bfc4520e171bbc7cfb15741a5e4",
-    "manifest_sha256": "6781aa603a1f1d2cf58fa814e62e1c6a6f8ba6738c807e32b07bb1baf12990b1",
+    "fingerprint": "sha256:d2957f24280fe4cd26d8fd04fe01e7f882ca4905803a599a2456e74244637216",
+    "manifest_sha256": "03a1db8cf020e7e60d81393411134c8e51c00e81eb90655276d8e902a395e7ce",
     "panel_path": "data/processed/panel_daily.csv",
     "raw_dir": "data/raw/bitget_derivatives/merged_oos_20261112",
     "symbol_map_path": "data/raw/bitget_derivatives/merged_oos_20261112/symbol_map.csv"
@@ -21763,16 +21763,16 @@
       },
       "aero": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7819.564,
+          "publication_lag_seconds": 963.545,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:10:19.564000+00:00"
+          "verified_at": "2026-12-09T12:16:03.545000+00:00"
         },
-        "rows": 668,
+        "rows": 669,
         "stale": false
       },
       "algorand": {
@@ -21833,16 +21833,16 @@
       },
       "aster-2": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7824.866,
+          "publication_lag_seconds": 965.867,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:10:24.866000+00:00"
+          "verified_at": "2026-12-09T12:16:05.867000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "avalanche-2": {
@@ -21861,16 +21861,16 @@
       },
       "axie-infinity": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7827.628,
+          "publication_lag_seconds": 967.391,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:10:27.628000+00:00"
+          "verified_at": "2026-12-09T12:16:07.391000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "basic-attention-token": {
@@ -21931,16 +21931,16 @@
       },
       "bitcoin-cash-sv": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7833.6,
+          "publication_lag_seconds": 969.175,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:10:33.600000+00:00"
+          "verified_at": "2026-12-09T12:16:09.175000+00:00"
         },
-        "rows": 540,
+        "rows": 541,
         "stale": false
       },
       "bitget-token": {
@@ -21959,30 +21959,30 @@
       },
       "bittensor": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7836.165,
+          "publication_lag_seconds": 970.593,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:10:36.165000+00:00"
+          "verified_at": "2026-12-09T12:16:10.593000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "bitway": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7837.491,
+          "publication_lag_seconds": 973.366,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:10:37.491000+00:00"
+          "verified_at": "2026-12-09T12:16:13.366000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "blockstack": {
@@ -22001,16 +22001,16 @@
       },
       "canton-network": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7840.155,
+          "publication_lag_seconds": 975.588,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:10:40.155000+00:00"
+          "verified_at": "2026-12-09T12:16:15.588000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "cardano": {
@@ -22029,16 +22029,16 @@
       },
       "celestia": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7842.776,
+          "publication_lag_seconds": 977.912,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:10:42.776000+00:00"
+          "verified_at": "2026-12-09T12:16:17.912000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "chainlink": {
@@ -22197,44 +22197,44 @@
       },
       "enjincoin": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7854.716,
+          "publication_lag_seconds": 980.177,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:10:54.716000+00:00"
+          "verified_at": "2026-12-09T12:16:20.177000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "ethena": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7856.768,
+          "publication_lag_seconds": 982.294,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:10:56.768000+00:00"
+          "verified_at": "2026-12-09T12:16:22.294000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "ether-fi": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7858.845,
+          "publication_lag_seconds": 985.069,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:10:58.845000+00:00"
+          "verified_at": "2026-12-09T12:16:25.069000+00:00"
         },
-        "rows": 674,
+        "rows": 675,
         "stale": false
       },
       "ethereum": {
@@ -22281,30 +22281,30 @@
       },
       "falcon-finance-ff": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7863.418,
+          "publication_lag_seconds": 986.725,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:03.418000+00:00"
+          "verified_at": "2026-12-09T12:16:26.725000+00:00"
         },
-        "rows": 674,
+        "rows": 675,
         "stale": false
       },
       "fantom": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7864.812,
+          "publication_lag_seconds": 988.877,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:04.812000+00:00"
+          "verified_at": "2026-12-09T12:16:28.877000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "filecoin": {
@@ -22365,30 +22365,30 @@
       },
       "hyperliquid": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7870.378,
+          "publication_lag_seconds": 990.498,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:10.378000+00:00"
+          "verified_at": "2026-12-09T12:16:30.498000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "immutable-x": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7871.808,
+          "publication_lag_seconds": 992.968,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:11.808000+00:00"
+          "verified_at": "2026-12-09T12:16:32.968000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "injective-protocol": {
@@ -22421,72 +22421,72 @@
       },
       "jupiter-exchange-solana": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7875.478,
+          "publication_lag_seconds": 995.14,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:15.478000+00:00"
+          "verified_at": "2026-12-09T12:16:35.140000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "just": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7876.796,
+          "publication_lag_seconds": 997.171,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:16.796000+00:00"
+          "verified_at": "2026-12-09T12:16:37.171000+00:00"
         },
-        "rows": 674,
+        "rows": 675,
         "stale": false
       },
       "kaspa": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7878.472,
+          "publication_lag_seconds": 998.817,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:18.472000+00:00"
+          "verified_at": "2026-12-09T12:16:38.817000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "kite-2": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7880.005,
+          "publication_lag_seconds": 1000.378,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:20.005000+00:00"
+          "verified_at": "2026-12-09T12:16:40.378000+00:00"
         },
-        "rows": 662,
+        "rows": 663,
         "stale": false
       },
       "layerzero": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7881.91,
+          "publication_lag_seconds": 1001.94,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:21.910000+00:00"
+          "verified_at": "2026-12-09T12:16:41.940000+00:00"
         },
-        "rows": 674,
+        "rows": 675,
         "stale": false
       },
       "lido-dao": {
@@ -22505,16 +22505,16 @@
       },
       "lighter": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7884.134,
+          "publication_lag_seconds": 1004.053,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:24.134000+00:00"
+          "verified_at": "2026-12-09T12:16:44.053000+00:00"
         },
-        "rows": 674,
+        "rows": 675,
         "stale": false
       },
       "litecoin": {
@@ -22533,44 +22533,44 @@
       },
       "matic-network": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7886.637,
+          "publication_lag_seconds": 1006.919,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:26.637000+00:00"
+          "verified_at": "2026-12-09T12:16:46.919000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "memecore": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7888.265,
+          "publication_lag_seconds": 1008.638,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:28.265000+00:00"
+          "verified_at": "2026-12-09T12:16:48.638000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "midnight-3": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7889.959,
+          "publication_lag_seconds": 1011.638,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:29.959000+00:00"
+          "verified_at": "2026-12-09T12:16:51.638000+00:00"
         },
-        "rows": 674,
+        "rows": 675,
         "stale": false
       },
       "monero": {
@@ -22589,16 +22589,16 @@
       },
       "morpho": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7892.92,
+          "publication_lag_seconds": 1013.362,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:32.920000+00:00"
+          "verified_at": "2026-12-09T12:16:53.362000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "near": {
@@ -22631,16 +22631,16 @@
       },
       "ondo-finance": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7896.458,
+          "publication_lag_seconds": 1015.313,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:36.458000+00:00"
+          "verified_at": "2026-12-09T12:16:55.313000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "optimism": {
@@ -22659,16 +22659,16 @@
       },
       "pancakeswap-token": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7899.068,
+          "publication_lag_seconds": 1017.233,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:39.068000+00:00"
+          "verified_at": "2026-12-09T12:16:57.233000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "pepe": {
@@ -22687,30 +22687,30 @@
       },
       "pi-network": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7901.443,
+          "publication_lag_seconds": 1019.501,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:41.443000+00:00"
+          "verified_at": "2026-12-09T12:16:59.501000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "pieverse": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7903.02,
+          "publication_lag_seconds": 1021.806,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:43.020000+00:00"
+          "verified_at": "2026-12-09T12:17:01.806000+00:00"
         },
-        "rows": 674,
+        "rows": 675,
         "stale": false
       },
       "polkadot": {
@@ -22729,44 +22729,44 @@
       },
       "polygon-ecosystem-token": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7905.606,
+          "publication_lag_seconds": 1023.991,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:45.606000+00:00"
+          "verified_at": "2026-12-09T12:17:03.991000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "pump-fun": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7907.243,
+          "publication_lag_seconds": 1025.56,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:47.243000+00:00"
+          "verified_at": "2026-12-09T12:17:05.560000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "pyth-network": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7909.053,
+          "publication_lag_seconds": 1027.366,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:49.053000+00:00"
+          "verified_at": "2026-12-09T12:17:07.366000+00:00"
         },
-        "rows": 674,
+        "rows": 675,
         "stale": false
       },
       "quant-network": {
@@ -22785,30 +22785,30 @@
       },
       "raydium": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7912.001,
+          "publication_lag_seconds": 1028.753,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:52.001000+00:00"
+          "verified_at": "2026-12-09T12:17:08.753000+00:00"
         },
-        "rows": 674,
+        "rows": 675,
         "stale": false
       },
       "render-token": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7913.436,
+          "publication_lag_seconds": 1030.64,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:53.436000+00:00"
+          "verified_at": "2026-12-09T12:17:10.640000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "ripple": {
@@ -22855,16 +22855,16 @@
       },
       "sky": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7917.965,
+          "publication_lag_seconds": 1032.859,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:11:57.965000+00:00"
+          "verified_at": "2026-12-09T12:17:12.859000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "solana": {
@@ -22883,30 +22883,30 @@
       },
       "stable-2": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7920.167,
+          "publication_lag_seconds": 1034.848,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:12:00.167000+00:00"
+          "verified_at": "2026-12-09T12:17:14.848000+00:00"
         },
-        "rows": 674,
+        "rows": 675,
         "stale": false
       },
       "starknet": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7921.633,
+          "publication_lag_seconds": 1036.563,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:12:01.633000+00:00"
+          "verified_at": "2026-12-09T12:17:16.563000+00:00"
         },
-        "rows": 566,
+        "rows": 567,
         "stale": false
       },
       "stellar": {
@@ -22925,16 +22925,16 @@
       },
       "stepn": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7924.552,
+          "publication_lag_seconds": 1038.067,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:12:04.552000+00:00"
+          "verified_at": "2026-12-09T12:17:18.067000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "sui": {
@@ -22981,30 +22981,30 @@
       },
       "terra-luna-2": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7928.956,
+          "publication_lag_seconds": 1039.636,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:12:08.956000+00:00"
+          "verified_at": "2026-12-09T12:17:19.636000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "tezos": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7930.346,
+          "publication_lag_seconds": 1041.341,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:12:10.346000+00:00"
+          "verified_at": "2026-12-09T12:17:21.341000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "the-graph": {
@@ -23023,16 +23023,16 @@
       },
       "the-open-network": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7933.15,
+          "publication_lag_seconds": 1043.315,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:12:13.150000+00:00"
+          "verified_at": "2026-12-09T12:17:23.315000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "the-sandbox": {
@@ -23121,30 +23121,30 @@
       },
       "venice-token": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7940.63,
+          "publication_lag_seconds": 1045.214,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:12:20.630000+00:00"
+          "verified_at": "2026-12-09T12:17:25.214000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "world-liberty-financial": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7942.586,
+          "publication_lag_seconds": 1046.771,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:12:22.586000+00:00"
+          "verified_at": "2026-12-09T12:17:26.771000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       },
       "worldcoin-wld": {
@@ -23177,30 +23177,30 @@
       },
       "zilliqa": {
         "interval_matches_contract": true,
-        "last": "2026-12-09 08:00:00+00:00",
+        "last": "2026-12-09 12:00:00+00:00",
         "observed_interval_hours": 4.0,
         "publication": {
           "api_interval_hours": 4.0,
           "latest_source": "history",
-          "publication_lag_seconds": 7945.735,
+          "publication_lag_seconds": 1049.018,
           "rate_relation": "match",
-          "verified_at": "2026-12-09T10:12:25.735000+00:00"
+          "verified_at": "2026-12-09T12:17:29.018000+00:00"
         },
-        "rows": 706,
+        "rows": 707,
         "stale": false
       }
     },
     "funding_assets": 104,
     "hard_failures": 0,
     "historical_assets_without_mark_coverage": [],
-    "last_mark": "2026-12-09 10:00:00+00:00",
+    "last_mark": "2026-12-09 11:00:00+00:00",
     "mark_assets": 104,
-    "now": "2026-12-09T11:44:50.742350+00:00",
+    "now": "2026-12-09T12:25:04.713289+00:00",
     "panel_audited_day": "2026-12-08",
     "panel_audited_day_assets": 122,
     "panel_latest": "2026-12-08",
     "panel_latest_assets": 122,
-    "publication_now": "2026-12-09T11:44:50.745978+00:00",
+    "publication_now": "2026-12-09T12:25:04.717108+00:00",
     "required_leverage": 4.0,
     "required_leverage_assets": [
       "avalanche-2",
@@ -23211,7 +23211,7 @@
       "uniswap",
       "zcash"
     ],
-    "required_through": "2026-12-09T11:44:50.742350+00:00",
+    "required_through": "2026-12-09T12:25:04.713289+00:00",
     "warnings": 0
   },
   "warnings": []

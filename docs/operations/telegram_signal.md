@@ -116,7 +116,7 @@ same successful execution report was already delivered; `--force` is the
 explicit override for a deliberate resend. If the executor notification fails,
 the marker is not written, so the later fallback attempt remains active.
 
-On Ubuntu, install the single 01:05 UTC sequential production chain documented
+On Ubuntu, install the 00:05 UTC preparation and 01:05 UTC receipt-bound execution chain documented
 in the live runbook, plus the independent read-only monitor. Do not install
 separate data/signal production timers, a notification timer, or a retry timer; the
 executor sends the execution report, and a failed node is surfaced by the

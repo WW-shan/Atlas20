@@ -7428,6 +7428,35 @@ Bitget 公共资金费历史（兼容 4h/8h）并核验仍可得的重叠结算�
   均通过。上述结果证明执行、数据和对账链，不代表收益研究目标已完成，也不保证外部
   CMC/Bitget 服务永远可用。
 
+### 00.170 2026-12-09 08:05 准备、09:05 执行的真实时钟修正
+
+负责人明确指出：09:05 启动完整数据/回测链不等于 09:05 调仓，回测与实盘必须在同一
+成交时钟操作。生产调度因此改为 **08:05 北京准备，09:05 北京执行**，不是把成交提前。
+
+- `ops/run_derivatives_prepare.sh` 只运行 CMC/Bitget、Top50、冻结信号和全部必要审计；
+  代码路径没有 executor。全部成功后才原子发布 `prepared.json`。receipt 绑定 track/spec、
+  数据日、执行日、targets/manifest/data 指纹及自身内容哈希；旧格式、被修改、跨日或不匹配的
+  receipt 均拒绝。旧独立生产任务仍保持卸载。
+- `ops/run_derivatives_daily.sh` 只调用 `execute-live-plan-ls104`，并强制
+  `--require-prepared`。定时任务不接受 09:05 后才生成的 receipt；显式
+  `--allow-late-execution` 只允许人工恢复，未恢复任何纯迟到自动交易。
+- 执行器原有当前数据指纹、实时报价、账户、事件归属、幂等、逐仓、保证金、止损和成交对账
+  均保留。手工 `make derivatives-live-ls104` 用串行 sub-make 完成同样两步。
+- 真实准备 **EXIT=0、708 秒（11 分 48 秒）**，没有下单；Top50 READY，数据链 53/53，
+  LS104 数据审计 0 硬失败/0 warning，冻结账本 91/91 行、0 差异。
+- 同一 receipt 的显式人工补跑 **EXIT=0、6 秒**，进入幂等 reconcile-only，没有重复成交。
+  另一次不带补跑参数的测试正确拒绝迟到 receipt，也未下单。
+- launchd 已实际注册 `com.atlas20.derivatives-prepare`（08:05）与
+  `com.atlas20.derivatives-execute`（09:05）；19:00 monitor 仍为只读。
+  最终交易所审计 **45/45 通过**，四腿 isolated 4x、四张 20% mark/market 止损，
+  0 未成交普通单、无计划外持仓。
+- Python **2910 passed / 1 skipped**；调度/执行 focused **232 passed**；前端
+  **249 passed**；Ruff、strict mypy API、前端 lint/typecheck、shell/plist 通过。
+  证据：`reports/ls45_live_g175_live/verification_20261210_prefill/`。
+
+这证明准备与成交时钟已经分离并真实运行，不保证外部数据每天准点发布；准备失败时 09:05
+不会用旧 receipt 或另一份未审计信号交易。
+
 ### 00.167 2026-12-04 真钱 venue drill：逐环节验证 LS104 执行原语
 
 为确认 §00.166 的加固在真实交易所上成立，用**最小金额（5.00 USDT 名义）**在

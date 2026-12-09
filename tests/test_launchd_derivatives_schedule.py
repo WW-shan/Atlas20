@@ -60,10 +60,10 @@ def test_derivatives_job_has_one_execution_attempt_per_day() -> None:
     assert _scheduled_utc_times(EXECUTE_PLIST) == [(1, 5)]
 
 
-def test_one_wrapper_delegates_the_ordered_production_chain_to_make() -> None:
-    script = (PROJECT_ROOT / "ops" / "run_derivatives_daily.sh").read_text()
+def test_prepare_wrapper_delegates_only_preparation_to_make() -> None:
+    script = (PROJECT_ROOT / "ops" / "run_derivatives_prepare.sh").read_text()
     makefile = (PROJECT_ROOT / "Makefile").read_text()
-    chain = makefile.split("\nderivatives-live-ls104:", 1)[1].split("\n\n", 1)[0]
+    chain = makefile.split("\nprepare-live-ls104:", 1)[1].split("\n\n", 1)[0]
     commands = [
         "scripts/refresh_daily_data.py",
         "$(MAKE) derivatives-live-data",
@@ -74,17 +74,33 @@ def test_one_wrapper_delegates_the_ordered_production_chain_to_make() -> None:
         "$(MAKE) audit-symbols-ls104",
         "$(MAKE) audit-contract-specs-ls104",
         "$(MAKE) audit-signal-ls104",
-        "$(MAKE) execute-live-plan-ls104",
+        "$(MAKE) publish-live-preparation-ls104",
     ]
     positions = [chain.index(command) for command in commands]
     assert positions == sorted(positions)
-    assert '/usr/bin/make "$LIVE_TARGET"' in script
-    assert "data_ready_receipt" not in script
-    assert "run_node_deadline" not in script
-    assert "top50-readiness-check" not in chain
-    assert "--allow-stale" not in chain
-    assert "--allow-late-execution" not in chain
+    assert "execute-live-plan-ls104" not in chain
+    assert '/usr/bin/make "$PREPARE_TARGET"' in script
     assert "execute_live_plan.py" not in script
+
+
+def test_execution_wrapper_requires_the_preparation_receipt() -> None:
+    script = (PROJECT_ROOT / "ops" / "run_derivatives_daily.sh").read_text()
+    makefile = (PROJECT_ROOT / "Makefile").read_text()
+    execute = makefile.split("\nexecute-live-plan-ls104:", 1)[1].split("\n\n", 1)[0]
+    assert "--require-prepared" in execute
+    assert "--prepared-receipt $(LS104_PREPARED)" in execute
+    assert '/usr/bin/make "$LIVE_TARGET"' in script
+    assert "derivatives-live-ls104:" not in makefile.split("prepare-live-ls104:", 1)[0].split("execute-live-plan-ls104:", 1)[1]
+    prepare = PROJECT_ROOT / "ops" / "com.atlas20.derivatives-prepare.plist"
+    assert _scheduled_utc_times(prepare) == [(0, 5)]
+
+
+def test_live_chain_alias_preserves_manual_prepare_then_execute_order() -> None:
+    makefile = (PROJECT_ROOT / "Makefile").read_text()
+    chain = makefile.split("\nderivatives-live-ls104:", 1)[1].split("\n\n", 1)[0]
+    assert chain.index("prepare-live-ls104") < chain.index("execute-live-plan-ls104")
+    assert "scripts/refresh_daily_data.py" not in chain
+    assert "audit-signal-ls104" not in chain
 
 
 def test_monitor_is_the_only_post_execution_node() -> None:
@@ -261,3 +277,15 @@ def test_wrappers_fail_closed_without_a_track_profile(tmp_path: Path) -> None:
                 f"stdout={result.stdout!r} stderr={result.stderr!r}"
             )
             assert "missing ATLAS20_TRACK_PROFILE" in result.stderr
+
+
+def test_manual_full_chain_invokes_sequential_submakes() -> None:
+    makefile = (PROJECT_ROOT / "Makefile").read_text()
+    chain = makefile.split("\nderivatives-live-ls104:", 1)[1].split("\n\n", 1)[0]
+    assert "$(MAKE) prepare-live-ls104" in chain
+    assert "$(MAKE) execute-live-plan-ls104" in chain
+
+
+def test_manual_wrapper_forwards_make_arguments() -> None:
+    script = (PROJECT_ROOT / "ops" / "run_derivatives_daily.sh").read_text()
+    assert 'exec /usr/bin/make "$LIVE_TARGET" "$@"' in script

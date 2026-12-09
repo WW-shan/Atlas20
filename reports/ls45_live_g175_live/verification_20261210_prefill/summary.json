@@ -1,0 +1,39 @@
+{
+  "date": "2026-12-09",
+  "schedule": {
+    "prepare": "08:05 Asia/Shanghai / 00:05 UTC",
+    "execute": "09:05 Asia/Shanghai / 01:05 UTC",
+    "monitor": "19:00 read-only"
+  },
+  "prepare": {
+    "exit": 0,
+    "seconds": 708,
+    "orders": 0,
+    "receipt_sha256": "c5415554b9f5daa086289871dffd2713ffa96f4f8a2e8c325fe7e840d0d9c9d3"
+  },
+  "execute": {
+    "exit": 0,
+    "seconds": 6,
+    "mode": "reconcile_only",
+    "fills": 0,
+    "manual_catchup_flag": "--allow-late-execution",
+    "note": "Scheduled execution has no catch-up flag and requires a pre-09:05 receipt."
+  },
+  "live_audit": {
+    "checks": 45,
+    "hard_failures": 0,
+    "equity": 509.74771847,
+    "position_value": 305.59884999999997
+  },
+  "installed_launchd": {
+    "com.atlas20.derivatives-prepare": {
+      "Hour": 8,
+      "Minute": 5
+    },
+    "com.atlas20.derivatives-execute": {
+      "Hour": 9,
+      "Minute": 5
+    }
+  },
+  "proxy_configuration_changed": false
+}

@@ -2,7 +2,7 @@
 Description=Run the Atlas20 derivatives rebalance once at the backtest clock
 
 [Timer]
-# 09:05 Beijing = 01:05 UTC. One sequential data/signal/execution chain.
+# 09:05 Beijing = 01:05 UTC. Execute the receipt-bound 08:05 prepared book.
 # A later manual run is safe when current inputs and the active event agree;
 # execution idempotency prevents a repeated fill. No automatic reboot replay.
 OnCalendar=*-*-* 01:05:00 UTC

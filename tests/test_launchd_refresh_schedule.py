@@ -10,6 +10,7 @@ def test_separate_refresh_and_signal_jobs_are_retired() -> None:
     assert not (ROOT / "ops/run_derivatives_data.sh").exists()
     assert not (ROOT / "ops/run_derivatives_data_inner.sh").exists()
     assert not (ROOT / "ops/run_derivatives_signal.sh").exists()
+    assert (ROOT / "ops/com.atlas20.derivatives-prepare.plist").is_file()
 
 
 def test_daily_refresh_runs_inside_the_single_execution_chain() -> None:

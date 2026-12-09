@@ -1,0 +1,449 @@
+Atlas20 pre-fill preparation: prepare-live-ls104 (no orders)
+.venv/bin/python scripts/refresh_daily_data.py --config config/base.yaml --wait-seconds 300
+panel already carries 2026-12-08; skipping refresh
+/Library/Developer/CommandLineTools/usr/bin/make derivatives-live-data
+.venv/bin/python scripts/download_bitget_derivatives_data.py \
+		--output-dir data/raw/bitget_derivatives/merged_oos_20261112 \
+		--start 2026-12-06 \
+		--end 2026-12-10 \
+		--types mark,market \
+		--wait-for-live-mark-seconds 180 \
+		--wait-for-live-mark-poll-seconds 30 \
+		--execution-utc 01:05
+2026-12-09 20:16:01,827 | INFO | __main__ | Bitget contracts: 922; mapped coins: 104
+2026-12-09 20:17:29,112 | INFO | __main__ | candle windows: 1 x 104 symbols x 2 types
+2026-12-09 20:17:29,511 | INFO | __main__ | 1INCHUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:17:29,715 | INFO | __main__ | 1INCHUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:29,991 | INFO | __main__ | AAVEUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:30,733 | INFO | __main__ | AAVEUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:31,041 | INFO | __main__ | AEROUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:31,253 | INFO | __main__ | AEROUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:31,549 | INFO | __main__ | ALGOUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:31,707 | INFO | __main__ | ALGOUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:31,886 | INFO | __main__ | APEUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:17:32,613 | INFO | __main__ | APEUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:17:32,784 | INFO | __main__ | APTUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:33,189 | INFO | __main__ | APTUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:33,409 | INFO | __main__ | ARBUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:33,742 | INFO | __main__ | ARBUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:33,966 | INFO | __main__ | ASTERUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:34,344 | INFO | __main__ | ASTERUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:34,713 | INFO | __main__ | AVAXUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:34,960 | INFO | __main__ | AVAXUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:35,230 | INFO | __main__ | AXSUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:17:35,753 | INFO | __main__ | AXSUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:35,941 | INFO | __main__ | BATUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:17:36,279 | INFO | __main__ | BATUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:36,448 | INFO | __main__ | BNBUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:36,813 | INFO | __main__ | BNBUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:37,084 | INFO | __main__ | BTCUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:37,477 | INFO | __main__ | BTCUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:37,856 | INFO | __main__ | BCHUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:38,031 | INFO | __main__ | BCHUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:38,192 | INFO | __main__ | BSVUSDT mark: 84 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:38,442 | INFO | __main__ | BSVUSDT market: 84 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:38,612 | INFO | __main__ | BGBUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:17:38,978 | INFO | __main__ | BGBUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:39,154 | INFO | __main__ | TAOUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:39,429 | INFO | __main__ | TAOUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:39,619 | INFO | __main__ | BTWUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:39,957 | INFO | __main__ | BTWUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:40,195 | INFO | __main__ | STXUSDT mark: 612 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:40,696 | INFO | __main__ | STXUSDT market: 612 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:42,052 | INFO | __main__ | CCUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:17:42,583 | INFO | __main__ | CCUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:17:43,432 | INFO | __main__ | ADAUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:44,311 | INFO | __main__ | ADAUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:44,485 | INFO | __main__ | TIAUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:44,764 | INFO | __main__ | TIAUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:45,321 | INFO | __main__ | LINKUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:45,725 | INFO | __main__ | LINKUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:45,891 | INFO | __main__ | CHZUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:17:46,251 | INFO | __main__ | CHZUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:47,062 | INFO | __main__ | COMPUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:17:47,392 | INFO | __main__ | COMPUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:47,637 | INFO | __main__ | ATOMUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:47,925 | INFO | __main__ | ATOMUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:48,097 | INFO | __main__ | CROUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:17:48,698 | INFO | __main__ | CROUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:48,940 | INFO | __main__ | CRVUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:49,433 | INFO | __main__ | CRVUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:49,987 | INFO | __main__ | DASHUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:50,192 | INFO | __main__ | DASHUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:50,545 | INFO | __main__ | MANAUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:17:50,710 | INFO | __main__ | MANAUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:51,020 | INFO | __main__ | DOGEUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:51,274 | INFO | __main__ | DOGEUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:51,544 | INFO | __main__ | DYDXUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:17:51,719 | INFO | __main__ | DYDXUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:52,012 | INFO | __main__ | EGLDUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:17:52,207 | INFO | __main__ | EGLDUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:52,536 | INFO | __main__ | ENJUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:17:52,713 | INFO | __main__ | ENJUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:52,881 | INFO | __main__ | ENAUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:53,202 | INFO | __main__ | ENAUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:53,430 | INFO | __main__ | ETHFIUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:53,688 | INFO | __main__ | ETHFIUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:53,855 | INFO | __main__ | ETHUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:54,165 | INFO | __main__ | ETHUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:54,326 | INFO | __main__ | ETCUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:54,678 | INFO | __main__ | ETCUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:55,172 | INFO | __main__ | ENSUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:17:55,391 | INFO | __main__ | ENSUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:55,677 | INFO | __main__ | FFUSDT mark: 612 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:55,907 | INFO | __main__ | FFUSDT market: 612 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:56,203 | INFO | __main__ | SUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:17:56,735 | INFO | __main__ | SUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:57,304 | INFO | __main__ | FILUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:57,507 | INFO | __main__ | FILUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:57,781 | INFO | __main__ | GALAUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:58,032 | INFO | __main__ | GALAUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:58,359 | INFO | __main__ | SNXUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:17:58,861 | INFO | __main__ | SNXUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:59,038 | INFO | __main__ | HBARUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:59,397 | INFO | __main__ | HBARUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:59,577 | INFO | __main__ | HYPEUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:17:59,961 | INFO | __main__ | HYPEUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:00,155 | INFO | __main__ | IMXUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:01,508 | INFO | __main__ | IMXUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:01,720 | INFO | __main__ | INJUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:02,135 | INFO | __main__ | INJUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:02,316 | INFO | __main__ | ICPUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:03,039 | INFO | __main__ | ICPUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:03,296 | INFO | __main__ | JUPUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:03,903 | INFO | __main__ | JUPUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:04,356 | INFO | __main__ | JSTUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:05,137 | INFO | __main__ | JSTUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:05,468 | INFO | __main__ | KASUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:05,792 | INFO | __main__ | KASUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:06,329 | INFO | __main__ | KITEUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:06,716 | INFO | __main__ | KITEUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:06,896 | INFO | __main__ | ZROUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:07,265 | INFO | __main__ | ZROUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:07,519 | INFO | __main__ | LDOUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:07,964 | INFO | __main__ | LDOUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:08,285 | INFO | __main__ | LITUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:08,603 | INFO | __main__ | LITUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:08,916 | INFO | __main__ | LTCUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:09,408 | INFO | __main__ | LTCUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:09,600 | INFO | __main__ | POLUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:09,961 | INFO | __main__ | POLUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:10,431 | INFO | __main__ | MUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:10,663 | INFO | __main__ | MUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:11,062 | INFO | __main__ | NIGHTUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:11,428 | INFO | __main__ | NIGHTUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:11,957 | INFO | __main__ | XMRUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:12,209 | INFO | __main__ | XMRUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:12,593 | INFO | __main__ | MORPHOUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:12,840 | INFO | __main__ | MORPHOUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:13,117 | INFO | __main__ | NEARUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:13,520 | INFO | __main__ | NEARUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:13,700 | INFO | __main__ | NEOUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:13,863 | INFO | __main__ | NEOUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:14,103 | INFO | __main__ | ONDOUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:14,290 | INFO | __main__ | ONDOUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:14,561 | INFO | __main__ | OPUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:14,726 | INFO | __main__ | OPUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:15,090 | INFO | __main__ | CAKEUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:15,355 | INFO | __main__ | CAKEUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:15,679 | INFO | __main__ | PEPEUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:16,210 | INFO | __main__ | PEPEUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:16,713 | INFO | __main__ | PIUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:16,976 | INFO | __main__ | PIUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:17,735 | INFO | __main__ | PIEVERSEUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:17,919 | INFO | __main__ | PIEVERSEUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:18,272 | INFO | __main__ | DOTUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:18,444 | INFO | __main__ | DOTUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:18,785 | INFO | __main__ | POLUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:19,356 | INFO | __main__ | POLUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:19,924 | INFO | __main__ | PUMPUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:20,374 | INFO | __main__ | PUMPUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:20,942 | INFO | __main__ | PYTHUSDT mark: 612 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:21,193 | INFO | __main__ | PYTHUSDT market: 612 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:21,492 | INFO | __main__ | QNTUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:22,004 | INFO | __main__ | QNTUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:22,272 | INFO | __main__ | RAYUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:22,548 | INFO | __main__ | RAYUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:22,775 | INFO | __main__ | RENDERUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:23,078 | INFO | __main__ | RENDERUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:23,492 | INFO | __main__ | XRPUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:23,733 | INFO | __main__ | XRPUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:24,139 | INFO | __main__ | SEIUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:24,362 | INFO | __main__ | SEIUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:24,890 | INFO | __main__ | SHIBUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:25,174 | INFO | __main__ | SHIBUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:25,579 | INFO | __main__ | SKYUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:25,760 | INFO | __main__ | SKYUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:25,930 | INFO | __main__ | SOLUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:26,153 | INFO | __main__ | SOLUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:26,396 | INFO | __main__ | STABLEUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:26,703 | INFO | __main__ | STABLEUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:26,987 | INFO | __main__ | STRKUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:27,306 | INFO | __main__ | STRKUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:27,672 | INFO | __main__ | XLMUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:27,862 | INFO | __main__ | XLMUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:28,200 | INFO | __main__ | GMTUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:28,365 | INFO | __main__ | GMTUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:28,545 | INFO | __main__ | SUIUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:28,796 | INFO | __main__ | SUIUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:29,254 | INFO | __main__ | SUSHIUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:29,440 | INFO | __main__ | SUSHIUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:29,779 | INFO | __main__ | LUNCUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:30,043 | INFO | __main__ | LUNCUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:30,378 | INFO | __main__ | LUNAUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:30,564 | INFO | __main__ | LUNAUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:30,926 | INFO | __main__ | XTZUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:31,151 | INFO | __main__ | XTZUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:31,869 | INFO | __main__ | GRTUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:32,087 | INFO | __main__ | GRTUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:32,402 | INFO | __main__ | GRAMUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:32,578 | INFO | __main__ | GRAMUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:32,974 | INFO | __main__ | SANDUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:33,264 | INFO | __main__ | SANDUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:33,577 | INFO | __main__ | THETAUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:33,760 | INFO | __main__ | THETAUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:34,028 | INFO | __main__ | RUNEUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:34,286 | INFO | __main__ | RUNEUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:34,561 | INFO | __main__ | TRXUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:34,729 | INFO | __main__ | TRXUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:35,003 | INFO | __main__ | UNIUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:35,605 | INFO | __main__ | UNIUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:35,780 | INFO | __main__ | VETUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:36,034 | INFO | __main__ | VETUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:36,279 | INFO | __main__ | VVVUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:36,587 | INFO | __main__ | VVVUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:36,772 | INFO | __main__ | WLFIUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:37,446 | INFO | __main__ | WLFIUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:38,162 | INFO | __main__ | WLDUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:38,390 | INFO | __main__ | WLDUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:38,680 | INFO | __main__ | ZECUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:39,220 | INFO | __main__ | ZECUSDT market: 2388 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:39,398 | INFO | __main__ | ZILUSDT mark: 2388 rows, last=2026-12-09 11:00:00+00:00, 1 complete windows, 0 missing
+2026-12-09 20:18:39,752 | INFO | __main__ | ZILUSDT market: 660 rows, last=2026-12-09 11:00:00+00:00, 0 complete windows, 0 missing
+2026-12-09 20:18:39,752 | INFO | __main__ | live mark requirement: 2026-12-08 23:00:00+00:00
+wrote data/raw/bitget_derivatives/merged_oos_20261112 (104 symbols, 561 requests)
+/Library/Developer/CommandLineTools/usr/bin/make top50-readiness
+.venv/bin/python scripts/run_top50_readiness.py \
+		--state-file data/top50_readiness_state.json \
+		--reports-dir reports/top50_data_readiness \
+		--lock-file data/derivatives_execution.lock \
+		--wait-seconds 900 
+39 coin-day(s) carried from the previous print (limit 3 days; price 21, market cap 36, volume 21): aero 2024-02-02..2024-02-04 (3); beldex 2021-06-25..2021-06-27 (3); eos 2025-05-28..2025-05-30 (3); fantom 2025-01-14..2025-01-16 (3); huobi-token 2025-02-05..2025-03-16 (9); maker 2025-05-26..2025-05-28 (3); matic-network 2025-03-21..2025-03-27 (6); near 2021-01-20..2021-01-20 (1); pepe 2023-04-17..2023-04-19 (3); polygon-ecosystem-token 2023-10-30..2023-11-01 (3) and 1 more coin(s)
+34 coin-day(s) of provider gaps inside a live price series have no return; the next print spans the gap: huobi-token 2025-02-05..2025-03-11 (34)
+top50 readiness: READY as_of=2026-12-08 blocked=0
+/Library/Developer/CommandLineTools/usr/bin/make derivatives-ls104-signal
+.venv/bin/python scripts/run_ls45_live_signal.py --track ls104-g175-m090 --allow-final-provisional-fill --end-date 2026-12-08
+{
+  "days": 78,
+  "end_date": "2026-12-08 00:00:00+00:00",
+  "funding_source": "bitget-exact",
+  "metrics": {
+    "cagr": 0.15261847118066818,
+    "max_drawdown": -0.19304855354414596,
+    "multiple": 1.0308183070232195,
+    "sharpe": 0.5339913089281275
+  },
+  "spec": "PR2026-11-LS45-H5-LS23-PROFITLOCK-STRONGER21"
+}
+Wrote research-only shadow tracker to reports/ls45_live_g175
+/Library/Developer/CommandLineTools/usr/bin/make audit-data-chain
+.venv/bin/python scripts/audit_data_chain.py --config config/base.yaml
+
+Atlas20 data-chain audit - 53 checks
+============================================================================================================
+[PASS] cmc cache: every file parses                                                    8600 files, corrupt=[]
+[PASS] cmc cache: no empty backfill windows                                            6 empty window(s), backfill-sized=[]
+[PASS] cmc cache: empty tail windows are only for ended series                         empty tail windows=6; ended series=['3513 (ended 2025-01-13)', '3890 (ended 2025-03-24)']; empty tails the series does not explain=none
+[PASS] cmc cache: one full window per coin                                             133 coins with cached history
+[PASS] gateio cache: every file parses                                                 10953 files, corrupt=[]
+[PASS] gateio cache: no empty payloads                                                 10953 files, empty=[]
+[PASS] gateio cache: populated for the venue vote                                      10953 cached pair window(s) from Gate.io
+[PASS] binance cache: every file parses                                                8272 files, corrupt=[]
+[PASS] binance cache: venue-wide empty responses are ruled out                         6645/8272 cached pair(s) carry data; unlisted/delisted=['APEPEUSDT', 'APEPEUSDT', 'APEPEUSDT', 'APEPEUSDT', 'APEPEUSDT', 'APEPEUSDT', 'APEPEUSDT', 'APEPEUSDT', 'APEPEUSDT', 'APEPEUSDT', 'APEPEUSDT', 'APEPEUSDT', 'APEPEUSDT', 'APEPEUSDT', 'APEPEUSDT', 'APEPEUSDT', 'APEPEUSDT', 'APEPEUSDT', 'APEPEUSDT', 'AUSDT', 'BDXUSDT', 'BDXUSDT', 'BDXUSDT', 'BDXUSDT', 'BDXUSDT', 'BDXUSDT', 'BDXUSDT', 'BDXUSDT', 'BDXUSDT', 'BDXUSDT', 'BDXUSDT', 'BDXUSDT', 'BDXUSDT', 'BDXUSDT', 'BDXUSDT', 'BDXUSDT', 'BDXUSDT', 'BDXUSDT', 'BDXUSDT', 'BDXUSDT', 'BDXUSDT', 'BDXUSDT', 'BDXUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BGBUSDT', 'BSVUSDT', 'BTTUSDT', 'BTTUSDT', 'BTTUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'BTWUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CCUSDT', 'CELUSDT', 'CELUSDT', 'CELUSDT', 'CELUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'CROUSDT', 'DRVUSDT', 'DRVUSDT', 'DRVUSDT', 'DRVUSDT', 'DRVUSDT', 'DRVUSDT', 'DRVUSDT', 'DRVUSDT', 'DRVUSDT', 'DRVUSDT', 'DRVUSDT', 'DRVUSDT', 'DRVUSDT', 'DRVUSDT', 'DRVUSDT', 'DRVUSDT', 'DRVUSDT', 'DRVUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'EOSUSDT', 'FLRUSDT', 'FLRUSDT', 'FLRUSDT', 'FLRUSDT', 'FLRUSDT', 'FLRUSDT', 'FLRUSDT', 'FLRUSDT', 'FLRUSDT', 'FLRUSDT', 'FLRUSDT', 'FLRUSDT', 'FLRUSDT', 'FLRUSDT', 'FLRUSDT', 'FLRUSDT', 'FLRUSDT', 'FLRUSDT', 'FLRUSDT', 'FLRUSDT', 'FLRUSDT', 'FLRUSDT', 'FLRUSDT', 'GTUSDT', 'GTUSDT', 'GTUSDT', 'GTUSDT', 'GTUSDT', 'GTUSDT', 'GTUSDT', 'GTUSDT', 'GTUSDT', 'GTUSDT', 'GTUSDT', 'GTUSDT', 'GTUSDT', 'GTUSDT', 'GTUSDT', 'GTUSDT', 'GTUSDT', 'GTUSDT', 'GTUSDT', 'GTUSDT', 'GTUSDT', 'GTUSDT', 'GTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HNTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HTXUSDT', 'HYPEUSDT', 'HYPEUSDT', 'HYPEUSDT', 'HYPEUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KASUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'KCSUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LEOUSDT', 'LITUSDT', 'LITUSDT', 'LITUSDT', 'LITUSDT', 'LITUSDT', 'LITUSDT', 'LITUSDT', 'LITUSDT', 'LITUSDT', 'LITUSDT', 'LITUSDT', 'LITUSDT', 'LITUSDT', 'LITUSDT', 'LITUSDT', 'LITUSDT', 'LITUSDT', 'LITUSDT', 'LITUSDT', 'LITUSDT', 'LITUSDT', 'LITUSDT', 'LITUSDT', 'MKRUSDT', 'MKRUSDT', 'MKRUSDT', 'MKRUSDT', 'MKRUSDT', 'MKRUSDT', 'MKRUSDT', 'MKRUSDT', 'MKRUSDT', 'MKRUSDT', 'MKRUSDT', 'MKRUSDT', 'MKRUSDT', 'MKRUSDT', 'MKRUSDT', 'MKRUSDT', 'MKRUSDT', 'MKRUSDT', 'MKRUSDT', 'MKRUSDT', 'MKRUSDT', 'MKRUSDT', 'MKRUSDT', 'MKRUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MNTUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'MUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'OKBUSDT', 'PEARLUSDT', 'PEARLUSDT', 'PEARLUSDT', 'PEARLUSDT', 'PEARLUSDT', 'PEARLUSDT', 'PEARLUSDT', 'PEARLUSDT', 'PEARLUSDT', 'PEARLUSDT', 'PEARLUSDT', 'PEARLUSDT', 'PEARLUSDT', 'PEARLUSDT', 'PEARLUSDT', 'PEARLUSDT', 'PEARLUSDT', 'PEARLUSDT', 'PEARLUSDT', 'PEARLUSDT', 'PEARLUSDT', 'PEARLUSDT', 'PEARLUSDT', 'PIEVERSEUSDT', 'PIEVERSEUSDT', 'PIEVERSEUSDT', 'PIEVERSEUSDT', 'PIEVERSEUSDT', 'PIEVERSEUSDT', 'PIEVERSEUSDT', 'PIEVERSEUSDT', 'PIEVERSEUSDT', 'PIEVERSEUSDT', 'PIEVERSEUSDT', 'PIEVERSEUSDT', 'PIEVERSEUSDT', 'PIEVERSEUSDT', 'PIEVERSEUSDT', 'PIEVERSEUSDT', 'PIEVERSEUSDT', 'PIEVERSEUSDT', 'PIEVERSEUSDT', 'PIEVERSEUSDT', 'PIEVERSEUSDT', 'PIEVERSEUSDT', 'PIEVERSEUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'PIUSDT', 'RAINUSDT', 'RAINUSDT', 'RAINUSDT', 'RITUALUSDT', 'RITUALUSDT', 'RITUALUSDT', 'RITUALUSDT', 'RITUALUSDT', 'RITUALUSDT', 'RITUALUSDT', 'STABLEUSDT', 'STABLEUSDT', 'STABLEUSDT', 'STABLEUSDT', 'STABLEUSDT', 'STABLEUSDT', 'STABLEUSDT', 'STABLEUSDT', 'STABLEUSDT', 'STABLEUSDT', 'STABLEUSDT', 'STABLEUSDT', 'STABLEUSDT', 'STABLEUSDT', 'STABLEUSDT', 'STABLEUSDT', 'STABLEUSDT', 'STABLEUSDT', 'STABLEUSDT', 'STABLEUSDT', 'STABLEUSDT', 'STABLEUSDT', 'STABLEUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'VVVUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'WAVESUSDT', 'XDCUSDT', 'XDCUSDT', 'XDCUSDT', 'XDCUSDT', 'XDCUSDT', 'XDCUSDT', 'XDCUSDT', 'XDCUSDT', 'XDCUSDT', 'XDCUSDT', 'XDCUSDT', 'XDCUSDT', 'XDCUSDT', 'XDCUSDT', 'XDCUSDT', 'XDCUSDT', 'XDCUSDT', 'XDCUSDT', 'XDCUSDT', 'XDCUSDT', 'XDCUSDT', 'XDCUSDT', 'XDCUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT', 'XMRUSDT']
+[PASS] binance cache: populated for the venue vote                                     8272 cached pair window(s) from Binance
+[PASS] binance cache: every cached pair has a day above the volume floor               pairs with no liquid day=[] (floor=$100,000/day)
+[PASS] binance cache: covers a meaningful share of the panel                           100 pair(s) with liquid history
+[PASS] coinpaprika cache: every file parses                                            195 files, corrupt=[]
+[PASS] coinpaprika cache: no empty payloads                                            empty=[]
+[PASS] processed: persisted artifacts are one build                                    127 coin(s) in panel_daily/metadata/data_quality; written within 0s
+[PASS] processed: an in-memory rebuild reproduces the persisted panel                  persisted 219041 rows (2020-09-03..2026-12-08), rebuild 219041 rows (2020-09-03..2026-12-08); coins only in the persisted panel=[], only in the rebuild=[]; rows only in the persisted panel=0, rows only in the rebuild=0; differing cells=0
+[PASS] panel: no duplicate (date, coin)                                                duplicates=0
+[PASS] panel: all prices positive                                                      offending rows=0
+[PASS] panel: volume non-negative                                                      offending rows=0
+[PASS] panel: price and volume are finite                                              non-finite cells=0
+[PASS] panel: unrankable rows are rare                                                 685 rows (0.31%) carry no market cap and can never be ranked
+[PASS] panel: exchange gap fills carry explicit provenance                             7 exchange-sourced panel row(s) across 4 coin(s); quality counts=7; unmarked=[]; missing-quality-count=[]; stale-quality-count=[]; date-mismatch=[]; source-mismatch=[]
+[PASS] panel: history starts at first real circulation                                 coins starting without supply=[]
+[PASS] provider: market cap is usable and plausible against price x supply             unique provider rows=247139, rows >1%=64, worst=40.1556% (1518@2025-05-25); rankings use CMC's reported market cap directly
+[PASS] panel: no single-day bad prints                                                 flagged=[]
+[PASS] panel: no reverted price-level corruption                                       removed before the panel was written: 34 row(s) - HT (34), per data_quality.csv level_corruption_rows; still in the persisted panel: 0 row(s); independently disputed by gateio on 34 removed row(s)
+[PASS] cross-check: every admitted asset agrees with an independent provider           127 admitted, verified=127; still disagreeing=[]
+[PASS] cross-check: independent source available for every admitted asset              assets without a usable independent source=[]
+[PASS] cross-check: independent source covers the latest primary print                 122 live asset(s) checked; latest-date-uncovered=[]
+[PASS] cross-check: ended series verify on their overlap                               ended feed(s) verified over an overlap: EOS (2319d union overlap vs binance,gateio, 0d unverifiable tail), FTM (2006d union overlap vs binance, 0d unverifiable tail), HT (2210d union overlap vs gateio, 0d unverifiable tail), MKR (1768d union overlap vs binance, 0d unverifiable tail), MATIC (2148d union overlap vs binance,gateio, 0d unverifiable tail)
+[PASS] cross-check: unverified assets are refused                                      require_cross_check=True
+[PASS] cross-check: effective provider noise stays small                               worst effective median gap among admitted assets=0.2928%
+[PASS] cross-check: third-source adjudications are explicit                            third-source checks=1, CMC confirmed by third source=1
+[PASS] cross-check: every third-source check names its provider                        unnamed third-source checks=0
+[PASS] cross-check: disputed assets have a usable third-source window                  usable third-source windows=1/1
+[PASS] cross-check: rejected assets are reported, not silent                           blocked by the independent-source check: 
+[PASS] feed: ended feeds are explicitly classified and liquidated                      5 ended feed(s): EOS (to 2025-05-27), FTM (to 2025-01-13), HT (to 2025-03-13), MKR (to 2025-05-25), MATIC (to 2025-03-24). Every feed ending is classified from a provider-end condition; the engine liquidation check below proves the terminal hold is sold, not carried flat.
+[PASS] feed: interior provider gaps are short and named                                assets with gaps in the traded window: HT (34d, longest run 24d, 34d documented corruption removals); runs longer than 10d explained by documented corruption removals on an ended feed that can no longer rank: HT (34d, longest run 24d, 34d documented corruption removals)
+[PASS] feed: no frozen price runs                                                      assets with >=5 identical consecutive closes=[]
+[PASS] universe: ranks use the same-day market cap only                                2168 decision date(s) (monthly=71, biweekly=155, daily=2168); 43360 member-row(s) checked; mismatched rows=[] (0)
+[PASS] universe: sorted by market cap descending                                       2168 rebalance snapshots
+[PASS] universe: never exceeds universe_size                                           max=20
+[PASS] universe: no unexplained real Top-N member is missing (survivorship)            policy-excluded absent=RAIN (174d), USTC (160d)
+[PASS] universe: every legacy watchlist coin is onboarded or excused                   62 watchlist coin(s); never onboarded and unexcused=[]; onboarded but refused by the cross-check=[]
+[PASS] universe: excused watchlist coins are declared with a reason                    excused=bitcoin-sv, celsius-degree-token
+[PASS] universe: no rank leans on a forward-filled market cap                          stale-ranked members=[] (0 of 43360)
+[PASS] engine: per-coin cap is enforced                                                cap(0.6/0.4, 0.35) -> max=0.350 sum=0.700
+[PASS] engine: missing returns fail closed                                             policy=carry: a held coin is marked at its last close through a provider gap inside its printed range for at most 3 day(s), every carried day is recorded in gap_carries, a longer gap aborts the run; ended feeds are sold at their last print; terminal missing return cells=3075
+[PASS] engine: ended feeds are liquidated, interior gaps follow the configured policy  terminal missing return cells=3075; policy=carry; ended feed liquidated=True, 1-day interior gap carried and recorded in gap_carries=True, 4-day gap refused=True
+[PASS] freshness: panel reaches the latest completed UTC day                           last date=2026-12-08, latest completed UTC day=2026-12-08 (0d behind; limit 1d)
+[PASS] freshness: the last panel day is a finished provider day                        last day 2026-12-08: 122 asset(s) with a full trailing 7-day week; volume vs trailing median: median 0.70x (floor 0.60x), 29% of assets below 0.60x; market-cap coverage 100.0% (floor 95%)
+[PASS] modelling: leverage is refused (unlevered spot only)                            a 2x gross cap is refused (max_gross_exposure=2.0 is outside [0, 1]: Atlas20 backtests are unlevered); no leverage can be modelled, so no funding cost is owed
+[PASS] modelling: missing returns are explicitly handled                               policy=carry: a held coin is marked at its last close through a provider gap inside its printed range for at most 3 day(s), every carried day is recorded in gap_carries, a longer gap aborts the run; ended feeds are sold at their last print. No halted or delisted holding is silently marked flat.
+============================================================================================================
+PASS=53 WARN=0 FAIL=0
+/Library/Developer/CommandLineTools/usr/bin/make audit-data-ls104
+.venv/bin/python scripts/audit_derivatives_data.py \
+		--manifest reports/ls45_live_g175/manifest.json \
+		--targets-file reports/ls45_live_g175/oos_targets.csv \
+		--json-out reports/ls45_live_g175/data_audit.json \
+		--markdown-out reports/ls45_live_g175/data_audit.md \
+		--required-leverage 4.0 \
+		--require-all-funding-fresh
+derivatives data audit: PASS (0 hard failure(s), 0 warning(s))
+  fingerprint: sha256:d2957f24280fe4cd26d8fd04fe01e7f882ca4905803a599a2456e74244637216
+/Library/Developer/CommandLineTools/usr/bin/make audit-market-cap-gaps
+.venv/bin/python scripts/audit_market_cap_gaps.py \
+		--config config/base.yaml \
+		--panel data/processed/panel_daily.csv \
+		--csv-out reports/ls45_live_g175/market_cap_gaps.csv \
+		--json-out reports/ls45_live_g175/market_cap_gaps.json
+{
+  "affected_asset_count": 7,
+  "affected_assets": [
+    "aero",
+    "beldex",
+    "matic-network",
+    "near",
+    "pepe",
+    "polygon-ecosystem-token",
+    "render-token"
+  ],
+  "affected_assets_current_count": 6,
+  "affected_assets_current_valid": true,
+  "affected_assets_last_observed_valid": false,
+  "invalid_market_cap_rows": 685,
+  "latest_panel_date": "2026-12-08",
+  "latest_panel_rows_valid": true,
+  "latest_rows_valid": true,
+  "panel_assets": 127,
+  "panel_rows": 219041,
+  "passed": true,
+  "status_counts": {
+    "provider_zero_supply": 685
+  },
+  "unexplained_rows": 0
+}
+wrote reports/ls45_live_g175/market_cap_gaps.csv
+/Library/Developer/CommandLineTools/usr/bin/make audit-symbols-ls104
+.venv/bin/python scripts/audit_venue_symbols.py \
+		--required-leverage 4.0 \
+		--out reports/ls45_live_g175_live/venue_symbol_audit.json
+{
+  "passed": true,
+  "panel_assets": 122,
+  "panel_executable_assets": 102,
+  "panel_executable_coverage": 0.8360655737704918,
+  "panel_unmapped_assets": [
+    "ape-and-pepe",
+    "beldex",
+    "bianrensheng",
+    "bittorrent",
+    "derive",
+    "flare-networks",
+    "flow",
+    "ftx-token",
+    "gatechain-token",
+    "helium",
+    "htx-dao",
+    "kucoin-shares",
+    "leo-token",
+    "mantle",
+    "nexo",
+    "okb",
+    "osmosis",
+    "waves",
+    "xdce-crowd-sale",
+    "yearn-finance"
+  ],
+  "mapped_assets": 104,
+  "unique_symbols": 103,
+  "mapped_specs": 104,
+  "mapped_online": 104,
+  "required_leverage": 4.0,
+  "required_leverage_supported": 104,
+  "long_ok": 104,
+  "short_ok": 104,
+  "flip_ok": 104,
+  "all_quotes_fresh": true,
+  "missing_instruments": [],
+  "missing_prices": [],
+  "issues": []
+}
+wrote reports/ls45_live_g175_live/venue_symbol_audit.json
+/Library/Developer/CommandLineTools/usr/bin/make audit-contract-specs-ls104
+.venv/bin/python scripts/audit_contract_spec_snapshots.py
+contract spec snapshots: PASS (33 snapshot(s), 0 material change(s), 4 observed change(s))
+  INFO BTWUSDT.maxLever: {'bitget_derivatives': '5', 'oos_refresh_20261112': '5', 'merged_oos_20261009': '5', 'merged_oos_20261112': '10', 'contract_snapshots': '10'} — all observed values support required 4x leverage
+  INFO QNTUSDT.maxLever: {'bitget_derivatives': '75', 'oos_refresh_20261112': '75', 'merged_oos_20261009': '75', 'merged_oos_20261112': '50', 'contract_snapshots': '50'} — all observed values support required 4x leverage
+  INFO SANDUSDT.maxLever: {'bitget_derivatives': '10', 'oos_refresh_20261112': '20', 'merged_oos_20261009': '20', 'merged_oos_20261112': '20', 'contract_snapshots': '20'} — all observed values support required 4x leverage
+  INFO WLFIUSDT.maxLever: {'bitget_derivatives': '75', 'oos_refresh_20261112': '75', 'merged_oos_20261009': '75', 'merged_oos_20261112': '25', 'contract_snapshots': '25'} — all observed values support required 4x leverage
+/Library/Developer/CommandLineTools/usr/bin/make audit-signal-ls104
+.venv/bin/python scripts/audit_signal_equivalence.py \
+		--targets-file reports/ls45_live_g175/oos_targets.csv \
+		--manifest-file reports/ls45_live_g175/manifest.json \
+		--json-out reports/ls45_live_g175_live/signal_equivalence.json \
+		--track ls104-g175-m090 \
+		--execution-state-file data/ls45_g175_execution_state.json \
+		--acknowledged-restatements reports/ls45_live_g175_live/acknowledged_restatements.json
+{
+  "days": 78,
+  "end_date": "2026-12-08 00:00:00+00:00",
+  "funding_source": "bitget-exact",
+  "metrics": {
+    "cagr": 0.15261847118066818,
+    "max_drawdown": -0.19304855354414596,
+    "multiple": 1.0308183070232195,
+    "sharpe": 0.5339913089281275
+  },
+  "spec": "PR2026-11-LS45-H5-LS23-PROFITLOCK-STRONGER21"
+}
+Wrote research-only shadow tracker to /var/folders/3h/c9wgw8wx1qzbpvj1kvlhgm3r0000gn/T/atlas20-ls45-audit-xd_j74l3/ledger
+衍生品信号等价性核对 · PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090 · end 2026-12-08
+  冻结账本 91 行 / 重建账本 91 行；重叠信号日 35，差异 0
+  ⚠️ 已登记的历史重述: 2026-11-27: 87e9b758f0ca7608373d42f0e96974e85f08bc85d612b14f4c4754cd5176a9e4, ea13cf9259083d8e3d3fb31ea0a91dce2472b348af318f38d555d6f4447da33e
+  结论: 一致（同一套冻结信号计算）
+/Library/Developer/CommandLineTools/usr/bin/make publish-live-preparation-ls104
+.venv/bin/python scripts/live_execution_preparation.py \
+		--receipt reports/ls45_live_g175_live/prepared.json \
+		--targets-file reports/ls45_live_g175/oos_targets.csv \
+		--manifest-file reports/ls45_live_g175/manifest.json \
+		--track "ls104-g175-m090" \
+		--spec "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090"
+{
+  "data_fingerprint": "sha256:d2957f24280fe4cd26d8fd04fe01e7f882ca4905803a599a2456e74244637216",
+  "execution_day": "2026-12-09",
+  "manifest_sha256": "03a1db8cf020e7e60d81393411134c8e51c00e81eb90655276d8e902a395e7ce",
+  "prepared_at": "2026-12-09T12:27:46.233867+00:00",
+  "receipt_sha256": "c5415554b9f5daa086289871dffd2713ffa96f4f8a2e8c325fe7e840d0d9c9d3",
+  "signal_end_date": "2026-12-08",
+  "spec": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090",
+  "status": "prepared",
+  "targets_sha256": "f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b",
+  "track": "ls104-g175-m090",
+  "version": 1
+}
