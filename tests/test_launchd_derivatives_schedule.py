@@ -291,13 +291,17 @@ def test_manual_wrapper_forwards_make_arguments() -> None:
     assert 'exec /usr/bin/make "$LIVE_TARGET" "$@"' in script
 
 
-def test_prepare_wrapper_forwards_make_arguments_and_notifies_on_failure() -> None:
+def test_prepare_wrapper_forwards_make_arguments_and_notifies_on_failure(
+    tmp_path: Path,
+) -> None:
     from scripts.notify_live_failure import format_stage_failure_message
 
     script = (PROJECT_ROOT / "ops" / "run_derivatives_prepare.sh").read_text()
     assert '/usr/bin/make "$PREPARE_TARGET" "$@"' in script
     assert "scripts/notify_live_failure.py" in script
-    assert 'exit "$status"' in script
+    assert 'exit "$prepare_rc"' in script
+    # In zsh, `status` is a read-only alias for `$?`; assigning it crashes launchd.
+    assert "status=$?" not in script
 
     message = format_stage_failure_message(
         stage="08:05 盘前准备",
@@ -309,6 +313,65 @@ def test_prepare_wrapper_forwards_make_arguments_and_notifies_on_failure() -> No
     assert "08:05 盘前准备失败" in message
     assert "LS104-G175-M090" in message
     assert "退出码：3" in message
+
+    # Execute the wrapper under both sh and zsh (launchd uses zsh, systemd uses sh)
+    # against tiny temporary Makefiles to verify both exit 0 and failure exit codes
+    # without touching the live data tree.
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "bitget.env").write_text("", encoding="utf-8")
+    (cfg / "telegram.env").write_text("", encoding="utf-8")
+    ok_mk = tmp_path / "ok.mk"
+    ok_mk.write_text("prepare-live-ls104:\n\t@true\n", encoding="utf-8")
+    fail_mk = tmp_path / "fail.mk"
+    fail_mk.write_text("prepare-live-ls104:\n\t@exit 3\n", encoding="utf-8")
+    shells = [shutil.which("sh") or "/bin/sh"]
+    zsh = shutil.which("zsh")
+    if zsh is not None:
+        shells.append(zsh)
+    env = {
+        **os.environ,
+        "ATLAS20_CONFIG_DIR": str(cfg),
+        "ATLAS20_TRACK_PROFILE": "ls104-g175-m090",
+    }
+    for shell in shells:
+        ok = subprocess.run(
+            [
+                shell,
+                str(PROJECT_ROOT / "ops" / "run_derivatives_prepare.sh"),
+                "-f",
+                str(ok_mk),
+            ],
+            cwd=PROJECT_ROOT,
+            env=env,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert ok.returncode == 0, (
+            f"{Path(shell).name} stub ok failed: stdout={ok.stdout!r} stderr={ok.stderr!r}"
+        )
+        assert "read-only variable" not in ok.stderr
+
+        fail = subprocess.run(
+            [
+                shell,
+                str(PROJECT_ROOT / "ops" / "run_derivatives_prepare.sh"),
+                "-f",
+                str(fail_mk),
+            ],
+            cwd=PROJECT_ROOT,
+            env=env,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert fail.returncode == 2, (
+            f"{Path(shell).name} expected make exit 2, got {fail.returncode}: "
+            f"stdout={fail.stdout!r} stderr={fail.stderr!r}"
+        )
+        assert "08:05 盘前准备失败" in fail.stdout
+        assert "read-only variable" not in fail.stderr
 
 
 def test_manual_catchup_isolates_execute_args_from_top50_readiness() -> None:

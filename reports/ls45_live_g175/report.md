@@ -12,7 +12,7 @@
 - engine end: 2026-12-09 01:05:01+00:00 (includes the final T+1 execution; daily metrics end 2026-12-08)
 - target ledger: oos_targets.csv; sha256 f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b
 - funding: bitget-exact (complete for the OOS window)
-- last mark: 2026-12-09 11:00:00+00:00; staleness: 1.3h
+- last mark: 2026-12-09 13:00:00+00:00; staleness: 1.1h
 - warmup history: data/raw/bitget_derivatives/merged_20261009
 - warmup provenance: sha256:8035ce8df3b1162e804d8148ec7e21aefecf140fe2413c99acd8fdbcae0d597e; 99 mark files; 0 missing hours; 0 gaps (0 two-hour); max gap 1.0h
 - mark coverage: 0 missing hours; 104 assets checked; 0 gaps (0 two-hour); max gap 1.0h

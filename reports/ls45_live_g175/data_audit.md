@@ -1,7 +1,7 @@
 # Atlas20 derivatives data audit
 
 - passed: **True**
-- fingerprint: `sha256:d2957f24280fe4cd26d8fd04fe01e7f882ca4905803a599a2456e74244637216`
+- fingerprint: `sha256:7f65b574b9eed6a913025b9735c5b54d4096c6a3fbaf4512799905bd5661fa6a`
 - hard failures: 0
 - warnings: 0
 
@@ -1479,14 +1479,14 @@
   "funding_assets": 104,
   "hard_failures": 0,
   "historical_assets_without_mark_coverage": [],
-  "last_mark": "2026-12-09 11:00:00+00:00",
+  "last_mark": "2026-12-09 13:00:00+00:00",
   "mark_assets": 104,
-  "now": "2026-12-09T12:25:04.713289+00:00",
+  "now": "2026-12-09T14:14:58.788056+00:00",
   "panel_audited_day": "2026-12-08",
   "panel_audited_day_assets": 122,
   "panel_latest": "2026-12-08",
   "panel_latest_assets": 122,
-  "publication_now": "2026-12-09T12:25:04.717108+00:00",
+  "publication_now": "2026-12-09T14:14:58.792872+00:00",
   "required_leverage": 4.0,
   "required_leverage_assets": [
     "avalanche-2",
@@ -1497,7 +1497,7 @@
     "uniswap",
     "zcash"
   ],
-  "required_through": "2026-12-09T12:25:04.713289+00:00",
+  "required_through": "2026-12-09T14:14:58.788056+00:00",
   "warnings": 0
 }
 ```

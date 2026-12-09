@@ -38,13 +38,13 @@ export ATLAS20_TRACK_PROFILE
 echo "Atlas20 pre-fill preparation: $PREPARE_TARGET (no orders)"
 set +e
 /usr/bin/make "$PREPARE_TARGET" "$@"
-status=$?
+prepare_rc=$?
 set -e
-if [ "$status" -ne 0 ]; then
+if [ "$prepare_rc" -ne 0 ]; then
   .venv/bin/python scripts/notify_live_failure.py \
     --stage "08:05 盘前准备" \
     --profile "$ATLAS20_TRACK_PROFILE" \
-    --exit-code "$status" \
+    --exit-code "$prepare_rc" \
     --log-hint "~/Library/Logs/atlas20-derivatives-prepare.log" || true
 fi
-exit "$status"
+exit "$prepare_rc"

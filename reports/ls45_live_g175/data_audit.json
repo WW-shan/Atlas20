@@ -251,7 +251,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.1inch.last_bar",
       "passed": true
     },
@@ -371,7 +371,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.aave.last_bar",
       "passed": true
     },
@@ -491,7 +491,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.aero.last_bar",
       "passed": true
     },
@@ -611,7 +611,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.algorand.last_bar",
       "passed": true
     },
@@ -731,7 +731,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.apecoin.last_bar",
       "passed": true
     },
@@ -851,7 +851,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.aptos.last_bar",
       "passed": true
     },
@@ -971,7 +971,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.arbitrum.last_bar",
       "passed": true
     },
@@ -1091,7 +1091,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.aster-2.last_bar",
       "passed": true
     },
@@ -1216,7 +1216,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.avalanche-2.last_bar",
       "passed": true
     },
@@ -1336,7 +1336,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.axie-infinity.last_bar",
       "passed": true
     },
@@ -1456,7 +1456,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.basic-attention-token.last_bar",
       "passed": true
     },
@@ -1581,7 +1581,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.binancecoin.last_bar",
       "passed": true
     },
@@ -1706,7 +1706,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.bitcoin.last_bar",
       "passed": true
     },
@@ -1826,7 +1826,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.bitcoin-cash.last_bar",
       "passed": true
     },
@@ -1946,7 +1946,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.bitcoin-cash-sv.last_bar",
       "passed": true
     },
@@ -2066,7 +2066,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.bitget-token.last_bar",
       "passed": true
     },
@@ -2186,7 +2186,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.bittensor.last_bar",
       "passed": true
     },
@@ -2306,7 +2306,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.bitway.last_bar",
       "passed": true
     },
@@ -2426,7 +2426,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.blockstack.last_bar",
       "passed": true
     },
@@ -2546,7 +2546,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.canton-network.last_bar",
       "passed": true
     },
@@ -2666,7 +2666,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.cardano.last_bar",
       "passed": true
     },
@@ -2786,7 +2786,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.celestia.last_bar",
       "passed": true
     },
@@ -2906,7 +2906,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.chainlink.last_bar",
       "passed": true
     },
@@ -3026,7 +3026,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.chiliz.last_bar",
       "passed": true
     },
@@ -3146,7 +3146,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.compound-governance-token.last_bar",
       "passed": true
     },
@@ -3266,7 +3266,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.cosmos.last_bar",
       "passed": true
     },
@@ -3386,7 +3386,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.crypto-com-chain.last_bar",
       "passed": true
     },
@@ -3506,7 +3506,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.curve-dao-token.last_bar",
       "passed": true
     },
@@ -3626,7 +3626,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.dash.last_bar",
       "passed": true
     },
@@ -3746,7 +3746,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.decentraland.last_bar",
       "passed": true
     },
@@ -3866,7 +3866,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.dogecoin.last_bar",
       "passed": true
     },
@@ -3986,7 +3986,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.dydx-chain.last_bar",
       "passed": true
     },
@@ -4106,7 +4106,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.elrond-erd-2.last_bar",
       "passed": true
     },
@@ -4226,7 +4226,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.enjincoin.last_bar",
       "passed": true
     },
@@ -4346,7 +4346,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.ethena.last_bar",
       "passed": true
     },
@@ -4466,7 +4466,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.ether-fi.last_bar",
       "passed": true
     },
@@ -4586,7 +4586,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.ethereum.last_bar",
       "passed": true
     },
@@ -4706,7 +4706,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.ethereum-classic.last_bar",
       "passed": true
     },
@@ -4826,7 +4826,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.ethereum-name-service.last_bar",
       "passed": true
     },
@@ -4946,7 +4946,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.falcon-finance-ff.last_bar",
       "passed": true
     },
@@ -5066,7 +5066,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.fantom.last_bar",
       "passed": true
     },
@@ -5186,7 +5186,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.filecoin.last_bar",
       "passed": true
     },
@@ -5306,7 +5306,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.gala.last_bar",
       "passed": true
     },
@@ -5426,7 +5426,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.havven.last_bar",
       "passed": true
     },
@@ -5546,7 +5546,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.hedera-hashgraph.last_bar",
       "passed": true
     },
@@ -5666,7 +5666,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.hyperliquid.last_bar",
       "passed": true
     },
@@ -5786,7 +5786,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.immutable-x.last_bar",
       "passed": true
     },
@@ -5906,7 +5906,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.injective-protocol.last_bar",
       "passed": true
     },
@@ -6026,7 +6026,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.internet-computer.last_bar",
       "passed": true
     },
@@ -6146,7 +6146,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.jupiter-exchange-solana.last_bar",
       "passed": true
     },
@@ -6266,7 +6266,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.just.last_bar",
       "passed": true
     },
@@ -6386,7 +6386,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.kaspa.last_bar",
       "passed": true
     },
@@ -6506,7 +6506,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.kite-2.last_bar",
       "passed": true
     },
@@ -6626,7 +6626,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.layerzero.last_bar",
       "passed": true
     },
@@ -6746,7 +6746,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.lido-dao.last_bar",
       "passed": true
     },
@@ -6866,7 +6866,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.lighter.last_bar",
       "passed": true
     },
@@ -6986,7 +6986,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.litecoin.last_bar",
       "passed": true
     },
@@ -7106,7 +7106,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.matic-network.last_bar",
       "passed": true
     },
@@ -7226,7 +7226,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.memecore.last_bar",
       "passed": true
     },
@@ -7346,7 +7346,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.midnight-3.last_bar",
       "passed": true
     },
@@ -7471,7 +7471,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.monero.last_bar",
       "passed": true
     },
@@ -7591,7 +7591,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.morpho.last_bar",
       "passed": true
     },
@@ -7711,7 +7711,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.near.last_bar",
       "passed": true
     },
@@ -7831,7 +7831,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.neo.last_bar",
       "passed": true
     },
@@ -7951,7 +7951,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.ondo-finance.last_bar",
       "passed": true
     },
@@ -8071,7 +8071,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.optimism.last_bar",
       "passed": true
     },
@@ -8191,7 +8191,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.pancakeswap-token.last_bar",
       "passed": true
     },
@@ -8311,7 +8311,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.pepe.last_bar",
       "passed": true
     },
@@ -8431,7 +8431,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.pi-network.last_bar",
       "passed": true
     },
@@ -8551,7 +8551,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.pieverse.last_bar",
       "passed": true
     },
@@ -8671,7 +8671,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.polkadot.last_bar",
       "passed": true
     },
@@ -8791,7 +8791,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.polygon-ecosystem-token.last_bar",
       "passed": true
     },
@@ -8911,7 +8911,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.pump-fun.last_bar",
       "passed": true
     },
@@ -9031,7 +9031,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.pyth-network.last_bar",
       "passed": true
     },
@@ -9151,7 +9151,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.quant-network.last_bar",
       "passed": true
     },
@@ -9271,7 +9271,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.raydium.last_bar",
       "passed": true
     },
@@ -9391,7 +9391,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.render-token.last_bar",
       "passed": true
     },
@@ -9516,7 +9516,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.ripple.last_bar",
       "passed": true
     },
@@ -9636,7 +9636,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.sei-network.last_bar",
       "passed": true
     },
@@ -9756,7 +9756,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.shiba-inu.last_bar",
       "passed": true
     },
@@ -9876,7 +9876,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.sky.last_bar",
       "passed": true
     },
@@ -9996,7 +9996,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.solana.last_bar",
       "passed": true
     },
@@ -10116,7 +10116,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.stable-2.last_bar",
       "passed": true
     },
@@ -10236,7 +10236,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.starknet.last_bar",
       "passed": true
     },
@@ -10356,7 +10356,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.stellar.last_bar",
       "passed": true
     },
@@ -10476,7 +10476,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.stepn.last_bar",
       "passed": true
     },
@@ -10596,7 +10596,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.sui.last_bar",
       "passed": true
     },
@@ -10716,7 +10716,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.sushi.last_bar",
       "passed": true
     },
@@ -10836,7 +10836,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.terra-luna.last_bar",
       "passed": true
     },
@@ -10956,7 +10956,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.terra-luna-2.last_bar",
       "passed": true
     },
@@ -11076,7 +11076,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.tezos.last_bar",
       "passed": true
     },
@@ -11196,7 +11196,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.the-graph.last_bar",
       "passed": true
     },
@@ -11316,7 +11316,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.the-open-network.last_bar",
       "passed": true
     },
@@ -11436,7 +11436,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.the-sandbox.last_bar",
       "passed": true
     },
@@ -11556,7 +11556,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.theta-token.last_bar",
       "passed": true
     },
@@ -11676,7 +11676,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.thorchain.last_bar",
       "passed": true
     },
@@ -11796,7 +11796,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.tron.last_bar",
       "passed": true
     },
@@ -11921,7 +11921,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.uniswap.last_bar",
       "passed": true
     },
@@ -12041,7 +12041,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.vechain.last_bar",
       "passed": true
     },
@@ -12161,7 +12161,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.venice-token.last_bar",
       "passed": true
     },
@@ -12281,7 +12281,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.world-liberty-financial.last_bar",
       "passed": true
     },
@@ -12401,7 +12401,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.worldcoin-wld.last_bar",
       "passed": true
     },
@@ -12526,7 +12526,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.zcash.last_bar",
       "passed": true
     },
@@ -12646,7 +12646,7 @@
       "passed": true
     },
     {
-      "detail": "last mark 2026-12-09 11:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
+      "detail": "last mark 2026-12-09 13:00:00+00:00 is before required 2026-12-08 23:00:00+00:00",
       "name": "marks.zilliqa.last_bar",
       "passed": true
     },
@@ -12911,7 +12911,7 @@
       "passed": true
     },
     {
-      "detail": "all 668 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 669 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.aero.settlement_coverage",
       "passed": true
     },
@@ -13336,7 +13336,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.aster-2.settlement_coverage",
       "passed": true
     },
@@ -13506,7 +13506,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.axie-infinity.settlement_coverage",
       "passed": true
     },
@@ -13931,7 +13931,7 @@
       "passed": true
     },
     {
-      "detail": "all 540 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 541 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.bitcoin-cash-sv.settlement_coverage",
       "passed": true
     },
@@ -14101,7 +14101,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.bittensor.settlement_coverage",
       "passed": true
     },
@@ -14186,7 +14186,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.bitway.settlement_coverage",
       "passed": true
     },
@@ -14356,7 +14356,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.canton-network.settlement_coverage",
       "passed": true
     },
@@ -14526,7 +14526,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.celestia.settlement_coverage",
       "passed": true
     },
@@ -15546,7 +15546,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.enjincoin.settlement_coverage",
       "passed": true
     },
@@ -15631,7 +15631,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.ethena.settlement_coverage",
       "passed": true
     },
@@ -15716,7 +15716,7 @@
       "passed": true
     },
     {
-      "detail": "all 674 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 675 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.ether-fi.settlement_coverage",
       "passed": true
     },
@@ -16056,7 +16056,7 @@
       "passed": true
     },
     {
-      "detail": "all 674 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 675 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.falcon-finance-ff.settlement_coverage",
       "passed": true
     },
@@ -16141,7 +16141,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.fantom.settlement_coverage",
       "passed": true
     },
@@ -16566,7 +16566,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.hyperliquid.settlement_coverage",
       "passed": true
     },
@@ -16651,7 +16651,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.immutable-x.settlement_coverage",
       "passed": true
     },
@@ -16906,7 +16906,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.jupiter-exchange-solana.settlement_coverage",
       "passed": true
     },
@@ -16991,7 +16991,7 @@
       "passed": true
     },
     {
-      "detail": "all 674 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 675 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.just.settlement_coverage",
       "passed": true
     },
@@ -17076,7 +17076,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.kaspa.settlement_coverage",
       "passed": true
     },
@@ -17161,7 +17161,7 @@
       "passed": true
     },
     {
-      "detail": "all 662 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 663 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.kite-2.settlement_coverage",
       "passed": true
     },
@@ -17246,7 +17246,7 @@
       "passed": true
     },
     {
-      "detail": "all 674 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 675 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.layerzero.settlement_coverage",
       "passed": true
     },
@@ -17416,7 +17416,7 @@
       "passed": true
     },
     {
-      "detail": "all 674 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 675 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.lighter.settlement_coverage",
       "passed": true
     },
@@ -17586,7 +17586,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.matic-network.settlement_coverage",
       "passed": true
     },
@@ -17671,7 +17671,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.memecore.settlement_coverage",
       "passed": true
     },
@@ -17756,7 +17756,7 @@
       "passed": true
     },
     {
-      "detail": "all 674 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 675 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.midnight-3.settlement_coverage",
       "passed": true
     },
@@ -17926,7 +17926,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.morpho.settlement_coverage",
       "passed": true
     },
@@ -18181,7 +18181,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.ondo-finance.settlement_coverage",
       "passed": true
     },
@@ -18351,7 +18351,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.pancakeswap-token.settlement_coverage",
       "passed": true
     },
@@ -18521,7 +18521,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.pi-network.settlement_coverage",
       "passed": true
     },
@@ -18606,7 +18606,7 @@
       "passed": true
     },
     {
-      "detail": "all 674 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 675 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.pieverse.settlement_coverage",
       "passed": true
     },
@@ -18776,7 +18776,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.polygon-ecosystem-token.settlement_coverage",
       "passed": true
     },
@@ -18861,7 +18861,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.pump-fun.settlement_coverage",
       "passed": true
     },
@@ -18946,7 +18946,7 @@
       "passed": true
     },
     {
-      "detail": "all 674 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 675 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.pyth-network.settlement_coverage",
       "passed": true
     },
@@ -19116,7 +19116,7 @@
       "passed": true
     },
     {
-      "detail": "all 674 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 675 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.raydium.settlement_coverage",
       "passed": true
     },
@@ -19201,7 +19201,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.render-token.settlement_coverage",
       "passed": true
     },
@@ -19541,7 +19541,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.sky.settlement_coverage",
       "passed": true
     },
@@ -19711,7 +19711,7 @@
       "passed": true
     },
     {
-      "detail": "all 674 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 675 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.stable-2.settlement_coverage",
       "passed": true
     },
@@ -19796,7 +19796,7 @@
       "passed": true
     },
     {
-      "detail": "all 566 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 567 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.starknet.settlement_coverage",
       "passed": true
     },
@@ -19966,7 +19966,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.stepn.settlement_coverage",
       "passed": true
     },
@@ -20306,7 +20306,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.terra-luna-2.settlement_coverage",
       "passed": true
     },
@@ -20391,7 +20391,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.tezos.settlement_coverage",
       "passed": true
     },
@@ -20561,7 +20561,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.the-open-network.settlement_coverage",
       "passed": true
     },
@@ -21156,7 +21156,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.venice-token.settlement_coverage",
       "passed": true
     },
@@ -21241,7 +21241,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.world-liberty-financial.settlement_coverage",
       "passed": true
     },
@@ -21496,7 +21496,7 @@
       "passed": true
     },
     {
-      "detail": "all 706 expected settlements present through 2026-12-09 08:00:00+00:00",
+      "detail": "all 707 expected settlements present through 2026-12-09 12:00:00+00:00",
       "name": "funding.zilliqa.settlement_coverage",
       "passed": true
     },
@@ -21510,111 +21510,111 @@
   "passed": true,
   "provenance": {
     "files": {
-      "candles/1INCHUSDT_mark.csv": "5e7edf477797b78779455c129b676981b791a75b034ccc8348f58766f2daa2bf",
-      "candles/AAVEUSDT_mark.csv": "52d6795fe39eb458ac6a1fd254277bf485021d3080c1d79f7fcbb3aabb600005",
-      "candles/ADAUSDT_mark.csv": "d1772bee4f19c7c6580ee1284a7167c4f17d9057f191112f0baaaca5f3f97916",
-      "candles/AEROUSDT_mark.csv": "ff997f76baa22e300b5bb5db268769aa0211ee9d61741bd5ee6bdb17f8c607f4",
-      "candles/ALGOUSDT_mark.csv": "b7677db1bd636e5739a708afe87424053afeea822afe32b353de830858208095",
-      "candles/APEUSDT_mark.csv": "68edf58267381f9c92a43e5d5f0734c49668596d8d9dc59b8e0ed6696e35f114",
-      "candles/APTUSDT_mark.csv": "c4726c0c051b90c093aca2d02ea50c6c5c79bc33a85c6d9ea323e275a7e40bd1",
-      "candles/ARBUSDT_mark.csv": "f8b76c138e7943eb9724a64efe3dc14625456343fd8f994971ef0b65a66c9dab",
-      "candles/ASTERUSDT_mark.csv": "ce2f4d8259202ce5556177cefa2c72293b0ed6063d9155bb5c0702faeaa122f5",
-      "candles/ATOMUSDT_mark.csv": "792eed8d30994f06037bd5c5d38199d896ffbf8b19670ea1d6290bd3a604e401",
-      "candles/AVAXUSDT_mark.csv": "9d498a7154430735aa8288b531292a37956b6e7b2c1e4950637e4fe4a9b19173",
-      "candles/AXSUSDT_mark.csv": "2d0afb66229e25d4262f346bec03c5752db54837a6752cf611255c3cd9a207b3",
-      "candles/BATUSDT_mark.csv": "c2cee739945f4ff7ec4fc790181a0f8ed7a6255725c24b3bbfe56c5e24b6b7a8",
-      "candles/BCHUSDT_mark.csv": "88b4905071c7004bdf38742fce5192b36c4afb7535c96e70c087d4fff39d704c",
-      "candles/BGBUSDT_mark.csv": "0129acf6e2d5c45a60b239984b271154a2f15212dae6ef54e4c42b33b6af5140",
-      "candles/BNBUSDT_mark.csv": "628ec47b6271c7e9688cba732b5e1dd5b60c8aa6e82e8f17b07ca1ad5a2511d2",
-      "candles/BSVUSDT_mark.csv": "d71270cd03538c7c74eac98589d2f766a6da9d83907115ac89e841fa836a4bd3",
-      "candles/BTCUSDT_mark.csv": "af86db32da1f75ca215dfa74e8ed566349fd4b622dc2146bb64f7f352fa22910",
-      "candles/BTWUSDT_mark.csv": "a13156cee0c143777af523adf5cb51002cf9b8fd869c1b75eefb5bc65863be6c",
-      "candles/CAKEUSDT_mark.csv": "3067c7fce354bce85be7a6425466af2b06580bd7aa2465c19c6cfea4f3f266dc",
-      "candles/CCUSDT_mark.csv": "4c6a45723d30b9a7e22574f32160311077ebde84324cb2c49451c247ff4e7d7b",
-      "candles/CHZUSDT_mark.csv": "9bc9ef5570a48b278bf70f7f15816e88e88dd51b0c1d9c61c9a239757a9644ef",
-      "candles/COMPUSDT_mark.csv": "cb6e4980503e6a9897193267e004d1619b6bf9c7b0c8fc3f8108feecb889ff91",
-      "candles/CROUSDT_mark.csv": "1268d96000148337fb4f4f8ca1e8c904cb58d0c06f572f320eef6429812d6d8c",
-      "candles/CRVUSDT_mark.csv": "c3630a949a6853f80ab169e88b63efbd0932387dfc11b1f6444a75c6b10f1ac5",
-      "candles/DASHUSDT_mark.csv": "58ac1dfd5928c060f78d0eca9da97a4dc8e8fad28c71768a46405a870eb05372",
-      "candles/DOGEUSDT_mark.csv": "27be1b6cc286e27aa84bbe40b65373eeb019c211b4f0ef48b47e9aad88a211f7",
-      "candles/DOTUSDT_mark.csv": "0b6a69444dc0d9e15f2aab02ae921e36536c5a8f1438c727ea5e2d421b15f02e",
-      "candles/DYDXUSDT_mark.csv": "f1fb92e97c978a7d811bbbf5f75837a1eed837ec586b9e881a66e9e6cdddf51c",
-      "candles/EGLDUSDT_mark.csv": "812bcb741dba5618667eeddab926b9ee19340b5d2c2769759edfb492aa5722e6",
-      "candles/ENAUSDT_mark.csv": "4a12dc9cde129724748de36cff9e7682e85616fd04262ecb071af0d69b52bb0e",
-      "candles/ENJUSDT_mark.csv": "3f4f265fa7b3452b7287200a4ca70b6858a75d7ef46045468abed0bedcb6a866",
-      "candles/ENSUSDT_mark.csv": "6c19dedabb1afaf2e632dd30473c4e0d47eb5a53a6e42e14a279ffee1d490c23",
-      "candles/ETCUSDT_mark.csv": "c266a44d0bae7082911ae3a98a015723b64046441643d1d9000cf1f420c434df",
-      "candles/ETHFIUSDT_mark.csv": "a4bb5c991304bbd29fb185545e5cdb4698b4750603b39fb1a025aaebd2e80fb0",
-      "candles/ETHUSDT_mark.csv": "9c5d71d9852889a6c2026b8d3e8172dbd7354e90c55cbf7c1369145a6a306f1f",
-      "candles/FFUSDT_mark.csv": "a011ab3f10e02d700ee3727ee8fa98f5765a424f52c85a1838f49df413471221",
-      "candles/FILUSDT_mark.csv": "c6b2eba6b8279550155f5b96413291b1d01d7f9724945c170d2bffa0cd51b9bb",
-      "candles/GALAUSDT_mark.csv": "fd132b020cfd62208650f63f319a02fc267280d7c69e143e584b30bc77e6b4c9",
-      "candles/GMTUSDT_mark.csv": "91686c63dcf8984e4f0d14c7582712963ab750abb497e7fb1de1ac2284168ea9",
-      "candles/GRAMUSDT_mark.csv": "000628c0be4e0aec50a83017fa73735adc30cdd2b31cdeba487d19eab58de0c2",
-      "candles/GRTUSDT_mark.csv": "72adbd3a53b20773c068b5a90e39520b2b909d65c22c663d9dc6b773437fc509",
-      "candles/HBARUSDT_mark.csv": "af5690a333dfd1cca53a93928236b61792e9a7005f54d4b1ff4c395ddafd4fd3",
-      "candles/HYPEUSDT_mark.csv": "09a2403a228bca5a35ebdb4f68fa0e928bc323187bc2f06efeda69a93740198e",
-      "candles/ICPUSDT_mark.csv": "7a183b8f6793b5e3b96b7d4a6a3cb52a43d0262fbbad80d9b4388f326c4b23f6",
-      "candles/IMXUSDT_mark.csv": "dcc18a4c76cf27a9533cf2847665157a9b2e8f44bc9ca7b19e119c9614d60452",
-      "candles/INJUSDT_mark.csv": "8dfe556a2986a6d52260e3824266dc86ca24cb61fbc52abfc79e1ac63a892a6d",
-      "candles/JSTUSDT_mark.csv": "f460ec4c54e966c7e2a57b45ce3c5fedf69c08d818faf342950060cec3703917",
-      "candles/JUPUSDT_mark.csv": "04dde7c00dfdd5c477dfc762d35d8abdcacf1137471a278a3a3cb1de5bf1c72e",
-      "candles/KASUSDT_mark.csv": "7a50e6a05b4dba114b19f74f9e77c30108e0e56376884b768145cb5c79a0e0af",
-      "candles/KITEUSDT_mark.csv": "fadcb79f3c3b473305ace7def681cff713b6e9c51d1703915ba900091b48a5df",
-      "candles/LDOUSDT_mark.csv": "2d2495245334522df27f28c26b996374b34f9b5a74c9a0fe69a612895b64f169",
-      "candles/LINKUSDT_mark.csv": "eb74b2e8d1a805f1d8a9e93a71f1c09b847496277030d340224c61a023bdc598",
-      "candles/LITUSDT_mark.csv": "bdc40a742ac9403f043c9bf7441aca0df387eebb9a96ef72c67247b424a43b40",
-      "candles/LTCUSDT_mark.csv": "4c2d4b716874abd95965af9c7b8af1f413980b99d44b925a322a4216c5d3bd71",
-      "candles/LUNAUSDT_mark.csv": "7fa19c6302bfbb3810d3884b31843370403f205f7c98f57d16d9000b6244e96b",
-      "candles/LUNCUSDT_mark.csv": "db3a09d6e6ef73b04c175e247e7fd094a168e31440c75ae2c6b9ca481f9c4891",
-      "candles/MANAUSDT_mark.csv": "8f902295c765261af983a129d245cca7c9cf8ba61e35bf22e1ee5fbcf1b977cd",
-      "candles/MORPHOUSDT_mark.csv": "dd54821a73220db78189ad3d84bfe28867d86cf7179b0a479a315b767ce0e0d0",
-      "candles/MUSDT_mark.csv": "3402c5ee76f846054e4144db01b976a5b7202c75cd1b8db534ec5a5f2f70bea0",
-      "candles/NEARUSDT_mark.csv": "cd26b4df33495df557e3c58a9f999d93d173cd0dda2f93313e46ec404dfc0ddd",
-      "candles/NEOUSDT_mark.csv": "ce5cb9c8eb8f21d1648fab205bd03e505d53298171f72292d8f1b73ac8376e80",
-      "candles/NIGHTUSDT_mark.csv": "d09316d4a92cdba0a24bd3f0c299634534b48a0aef6a9ea8e9f4fa36a1e25960",
-      "candles/ONDOUSDT_mark.csv": "03a1b74a98747ec7adeb281358017637a52ee163c82df5135c67ca2043cded87",
-      "candles/OPUSDT_mark.csv": "0f8550db107ec98b401a7e17f26e81f41d292e3deeb528dd3fd8c7d96c506640",
-      "candles/PEPEUSDT_mark.csv": "7ed9ecc7cf0e54d6d6587483fad26c9475542d3d093266875b2d908f3e2adbb8",
-      "candles/PIEVERSEUSDT_mark.csv": "4340833a44ff37d59e6b3c0ebad2187ef412a2d17c9702f432e3f52bea837c09",
-      "candles/PIUSDT_mark.csv": "a99fcff88df90184a0228eaa3b2da1091ecd421450e469e84d49487d1f5bbc8d",
-      "candles/POLUSDT_mark.csv": "451836bd69ddb63e54a2bcec62626da0cc683d8d012dccb9367ac1bca51d96bd",
-      "candles/PUMPUSDT_mark.csv": "2462d53c4a737dc35d3c72d3af0324f68af24e973d51440c438664bba09c0417",
-      "candles/PYTHUSDT_mark.csv": "dbeb9ec50d425d0ba23b9d0ce28f70b682f8dd6018123b500ef016c5bc93a8de",
-      "candles/QNTUSDT_mark.csv": "6d2187360bf7c2ee9a784d5023136b41eb89db9abea2203772e1bb4192cad821",
-      "candles/RAYUSDT_mark.csv": "6e4e932927d051e9592710ae270867a3d3ce904eec39bc4acf2373a4aa274fda",
-      "candles/RENDERUSDT_mark.csv": "4d1447e3391d2be0b7178304827c7ab5b87baf9aabe38d9f8f1286badd674b00",
-      "candles/RUNEUSDT_mark.csv": "37f711f789675b3c0155c0d6fcf2572411a52fe34812b0f8c53218319de7c195",
-      "candles/SANDUSDT_mark.csv": "b88dbf1f9785d835439fee055a6eb35e24c43c44bd394f6af120e9d550a159ea",
-      "candles/SEIUSDT_mark.csv": "c4ba213e27a02fb4ce765ab481a33cbe2851c4107571f7033c2a3f26bee11c88",
-      "candles/SHIBUSDT_mark.csv": "6d12599817570b6c93da92deca52e0a106e6a8d2a149b598801209251c8ac2b8",
-      "candles/SKYUSDT_mark.csv": "2ee395e2232369cf322b381bdc708b295cbc3ca970c96e34e068398812e45c11",
-      "candles/SNXUSDT_mark.csv": "820ddaf78054f662b33a9e00820a55131679e5514f820424aef8a36b88b56c98",
-      "candles/SOLUSDT_mark.csv": "463dc04f15c63cf7a1b17f9cbddd10705165a97f507f011dae67a523b9b31f0f",
-      "candles/STABLEUSDT_mark.csv": "d5fd7780f1bbb3414f1faa672c27b2f1104ae4265ecef124b3ce231aea5bec57",
-      "candles/STRKUSDT_mark.csv": "6c1a03d7c5ba1e56e1ab85430e1212c53569df0fad6116f3a235eb04111edb70",
-      "candles/STXUSDT_mark.csv": "963767726278748d90a24403cbd340d47fdc9818e73f54821e50cd16b40553e4",
-      "candles/SUIUSDT_mark.csv": "2bc274a37fbe6f1b0441d97a78587cc66635c53291ba550aa1ba1ae0381be54c",
-      "candles/SUSDT_mark.csv": "2b8c75913881b7b013c85df0965a26ff124d3d450e7e3c9b1caddd60abdadbc4",
-      "candles/SUSHIUSDT_mark.csv": "938f8f821f278a334667e42fe57747a9deae67a2930e594a3459b0180213e966",
-      "candles/TAOUSDT_mark.csv": "c20199373b4de31f0343bf4589d14680c379cee4f4be355c1b1da60bfd59a7f4",
-      "candles/THETAUSDT_mark.csv": "24e909469a5f19004f8d6fdee8e0d17c7079a07f6d301d7a6b347faf54773514",
-      "candles/TIAUSDT_mark.csv": "ecd83a357ce39b7b7f622c18858eff6d07dca0ce87b9be323552e6740fb6d5e0",
-      "candles/TRXUSDT_mark.csv": "2618077b43135ae3640872d5a0da3777dc28214c45b120f63231033c5a374ccc",
-      "candles/UNIUSDT_mark.csv": "632966da59b4e6ced7e13223f45d2a84c7162874c8e001a83e225569976cd8da",
-      "candles/VETUSDT_mark.csv": "6fef31434ff93443c760d17d4c5161f10e92e5c76c4df2e0107c951b933a5c4d",
-      "candles/VVVUSDT_mark.csv": "240cb03be0ac454d4cad9389ba8c54e1e5a4bad2e17c44821786e10c92f61bb1",
-      "candles/WLDUSDT_mark.csv": "6a2dd058b75be3ff492bd4de2901a53cfc9fbd55b9686c91a5bc00eb94dd8b05",
-      "candles/WLFIUSDT_mark.csv": "bc674eeb171c21d3744a13c4f436a32f1b86441ee950dd12c00ac9dd2ff00b76",
-      "candles/XLMUSDT_mark.csv": "9b7e53a43c894f1e38820febc5e044abd658dd4ed177b735c82ad5abcb127353",
-      "candles/XMRUSDT_mark.csv": "04cb726923f430050c356fdcd9599e146edef92ef3da47b4f370ea5e3c6bc384",
-      "candles/XRPUSDT_mark.csv": "981c22dd5bf6aa6699e2f917353bf075e6c64beda984eb83f35678e7cbfbc014",
-      "candles/XTZUSDT_mark.csv": "912b89988c5156bd6e88a0616b1b73f1142e1c8b46c523566474e095c1403b15",
-      "candles/ZECUSDT_mark.csv": "69f2e09e8f2326c62f62930a4ed06a8382de9b10e0d3a7ab5c8ce11727e55da3",
-      "candles/ZILUSDT_mark.csv": "f642ea73fafc6bd8379d2487317f7140aef878a6c268bca7d6c3e600aedc8339",
-      "candles/ZROUSDT_mark.csv": "d438ef3ea7517aa398eceb935e7eb070c6e20f08fe4d097ee14cf59184acaaaa",
+      "candles/1INCHUSDT_mark.csv": "bac23b442290f9c12f56a091609fab37af6befce5145121a06791e11b3347f44",
+      "candles/AAVEUSDT_mark.csv": "8d86655fcfaaa68bec5ecf23e7696265a862f98e81824097175879aa306db6b9",
+      "candles/ADAUSDT_mark.csv": "2d9a4f6c09765c06ab41ba83c3cc4624a2ef5833daf652dcac9c30e5dbed3d55",
+      "candles/AEROUSDT_mark.csv": "7103d49c95b28461809260e40945064b4c7b03044bf0e122569abb00136bd8a4",
+      "candles/ALGOUSDT_mark.csv": "05dafe189bbc60cc06a640d762dbdc27cf9b3dd2963c96daab64092cb6d29c59",
+      "candles/APEUSDT_mark.csv": "e85f08887cf4eec467b8a0817e962e0162122a3d41183db5a7aad5176d09763f",
+      "candles/APTUSDT_mark.csv": "20445c3b172e897b69a96729131afb6dcf4bdd9b4b05154ef620cee77aef30a5",
+      "candles/ARBUSDT_mark.csv": "8b725ede8b19a9ac71fa79e78008f5edcde53d90759a4f92b62847b3953e63e5",
+      "candles/ASTERUSDT_mark.csv": "d5c0bf0ec0226c70bd62a3f7a0ace2374dd5086a080552773310c2b742d3457d",
+      "candles/ATOMUSDT_mark.csv": "6c2fbd0204ad5d24029d5658e34da2e539a51b64f2776c39a4562fab5ebd77ff",
+      "candles/AVAXUSDT_mark.csv": "4c32bffd24619d63d5fdaa50555367a8ff081d04659f478cdb887f97dc8efdd3",
+      "candles/AXSUSDT_mark.csv": "50fe59122d8cf0b6ac3b48802df53130a48ece1ecc38f009723875390729c38d",
+      "candles/BATUSDT_mark.csv": "97d973a54eec48f4f9483b90d4af8153c259ff58af6bbc45908444e418381092",
+      "candles/BCHUSDT_mark.csv": "7c56f9ceec42ab99e9eefcd0ae530b3e7f70c088071f3ca6a0a068effdce7037",
+      "candles/BGBUSDT_mark.csv": "31b333f3ccd51ba0bf90f0462117f77847ba03a274f4097e39c406e2885a4fc6",
+      "candles/BNBUSDT_mark.csv": "c5888b38760253d5ed1175777eb32d483e5472c3cd89480f090b2d6d6544af1d",
+      "candles/BSVUSDT_mark.csv": "6e6451d029857205f6f16d9a4adaceb6bfc945bc1a9f4a53ac8525123cd72d5d",
+      "candles/BTCUSDT_mark.csv": "9c0105ba4ead6f279c242504713bd4e92fab173b6fadd7f7b737767b3f757cb0",
+      "candles/BTWUSDT_mark.csv": "00dcc15b9573b6732ce816746fdab7069859804001be18ba4de38e4fb542fe35",
+      "candles/CAKEUSDT_mark.csv": "e9ad8764ec3432cfefbfa1279b00ce1c8fd12adf34eb14c3a70c6bd701b77a1b",
+      "candles/CCUSDT_mark.csv": "ccf8bdfcb191b3b69f075f7eb1cf9e76a2720141458a839ad08f3ddeac81cc5c",
+      "candles/CHZUSDT_mark.csv": "61aee3159fa63d092ae559c042e6b6db1533a99823f8185ecd77e3c2004aaf8f",
+      "candles/COMPUSDT_mark.csv": "599bf89813a41282a585c5a519d33fb1810ee34988cb8fafdba2f63f30bc4e44",
+      "candles/CROUSDT_mark.csv": "7461e35b8eb8e2fb64777d60ff5710ed7c0cb5d185260fce124ce59648a40f3c",
+      "candles/CRVUSDT_mark.csv": "e1a9a9b702fa77a1e0c056b9c42e3cb8720541cc40a7cc343d9b02e289a85303",
+      "candles/DASHUSDT_mark.csv": "268df44000121701cdc20a2a6cb3c3f39c78d9af30ee11be82d5a3bc587e3d9c",
+      "candles/DOGEUSDT_mark.csv": "f0a55f341fdc51bd45a69dd4d0b76543bcaa5c11110826bfc990fab5025ff5bb",
+      "candles/DOTUSDT_mark.csv": "f2fd932805ffe024ea9f62813613a72f6d3e8d0954121e183e570325d94b4044",
+      "candles/DYDXUSDT_mark.csv": "f5f2e3a3c7354479695c21fd018135b0a30a1506f51d43ec9278387607f57802",
+      "candles/EGLDUSDT_mark.csv": "d2e2becbd8f2e6bc9b4e1fb014a3abeba84c87b34d3de59ca7e3212c8479ea55",
+      "candles/ENAUSDT_mark.csv": "4e70616c901ae3fe52456181e6fd2c6beb91cc2bbad470b8cc7aca8a1534edef",
+      "candles/ENJUSDT_mark.csv": "8e17344168be0c9d11601607b2ae9248dae1b4d1ad4eac40faadadecfb6d19b4",
+      "candles/ENSUSDT_mark.csv": "c6df8fbecc6e1980ce487133b6023efd8f55e2d48367e6ddb80af388b7ddcdb6",
+      "candles/ETCUSDT_mark.csv": "943444dd29dbd37872e064cb297c3c2615d3f618d7cf13a83fe74f05fc37e62a",
+      "candles/ETHFIUSDT_mark.csv": "136ae5dc025180d8ee0bbeac15165ccb00bad414750a7fdf586004a6ae810fed",
+      "candles/ETHUSDT_mark.csv": "e9b03f615522339265739add4a7790884f45834d33c860a4f0b9daaffcc762a6",
+      "candles/FFUSDT_mark.csv": "caa10509f0016360cc0def6a1a23c9e8d69dab617d62ae17e91033378f998aaf",
+      "candles/FILUSDT_mark.csv": "77fc98edbf8279f70858cb485cb1ab2655247cc945bfccb5640d8c1fabaf7ac3",
+      "candles/GALAUSDT_mark.csv": "3a7167a470897e3c2839d8db782eef7376395d5ee233ec050b3cfabcda74826d",
+      "candles/GMTUSDT_mark.csv": "35f598d8747f036492e5d0bd6a2a4ec05532adba00553ebcfbc9a3740274b6df",
+      "candles/GRAMUSDT_mark.csv": "58f81111d4adaeeabe20a38bcd24356f353fbb003c83b678cc98ae7db2151566",
+      "candles/GRTUSDT_mark.csv": "ca8369e335794dc35ae8a54b4127efabf27f40c63bf63952a1de12445e0de755",
+      "candles/HBARUSDT_mark.csv": "687dbd79661f47f6421c8b2af0bb963c735884fa468d3f55ec7c03c5e68c8651",
+      "candles/HYPEUSDT_mark.csv": "3d2e40ea2992ab8bba3a51f0898524e3557c17d14f7a6bf3221b1d154cfc7d33",
+      "candles/ICPUSDT_mark.csv": "053ea4a543ebb5e471bc453cb85d0f89347599040412db0d8b9e8c9cd5800fd3",
+      "candles/IMXUSDT_mark.csv": "d59ffc539dd40ee038c5ad4f7df9c68b1f182379941951ea5870fb8ffc0a6d96",
+      "candles/INJUSDT_mark.csv": "c88cd9d9273333323de28c30ddae713950942ccc4ee3a557b2865395873ada47",
+      "candles/JSTUSDT_mark.csv": "5945358860fd4db2791ee136c6867ffc7c33123920074a40f5b3731c1b01a1b8",
+      "candles/JUPUSDT_mark.csv": "1558d57246b5e80db324373b358ec1c65ef9182b166c649d0adf45ad6e1fd1ac",
+      "candles/KASUSDT_mark.csv": "5cbebc3e02607753ce2da8da6f1556af274f7d4c9002c024e141304091196a6f",
+      "candles/KITEUSDT_mark.csv": "21a0e4b5b20e05d80e133b7c61f843b15b6dd09088a9105e43dd3220ad1e56e5",
+      "candles/LDOUSDT_mark.csv": "1b7a4d1124a4cafde7a409c50bc9e8098506e626e60d664b7b8d3646640bd711",
+      "candles/LINKUSDT_mark.csv": "b74ce83b58bfef3c62a069dcfe02092a466097ec5ba62291d9db5e71cfefb35c",
+      "candles/LITUSDT_mark.csv": "b4e38dd521fc86b23935aadd0a1f652f3b83b8921cad698f1e017405dbfb688a",
+      "candles/LTCUSDT_mark.csv": "c43d5f11631f63eb2082108e1b7a0133150c3e8bbb4f2abfbc0f4eae669f5592",
+      "candles/LUNAUSDT_mark.csv": "86c170a329bdf3c64932743b7d2fd4c0843cc43d731a30a0d61f56ddaa3e7b8d",
+      "candles/LUNCUSDT_mark.csv": "dcffb5001bb50ad7b72cf8ce0b8e45a0712b0895539e78d32a6a8cdd57622e37",
+      "candles/MANAUSDT_mark.csv": "02c66bc9df90fd9f61f9f4049a4262d01c40a7732b844e7ae3cd1c43235285b4",
+      "candles/MORPHOUSDT_mark.csv": "1fdf0804c77ed1ea927fd06a95b9f650e1c2e0b3b63430499251580dc939886c",
+      "candles/MUSDT_mark.csv": "8ec39a9f79c2a4f0a952057196f8428a10e3a417afad4d1f8f893945d5348491",
+      "candles/NEARUSDT_mark.csv": "f64bdc5abe9fac2795f22e3795e5314eb9cf12e9a9628f0b7bef0aa5ebdcabdf",
+      "candles/NEOUSDT_mark.csv": "0d3ee86e0426dde538723dcb21363790f7227bf3c6f045b9a272ec3bc5571694",
+      "candles/NIGHTUSDT_mark.csv": "58d61c1b344b268e69484282e2aa120e32e8fbe43187291e773ea1b923112178",
+      "candles/ONDOUSDT_mark.csv": "83a5cf5a545c53e6a733c814522e6c3d904066d222fcf4178e5c4cb11c94c18b",
+      "candles/OPUSDT_mark.csv": "756efe12bc4e205acf1cd636a2a67f1234e88225b7f5844e5a67a7ca04d392ed",
+      "candles/PEPEUSDT_mark.csv": "d4bb9f51fcfe327496758a2d65e92ccd21ba2e26356e868b77541138f7c5b987",
+      "candles/PIEVERSEUSDT_mark.csv": "6bb16471e737571a546296108c553522b9a2359207e1cac8ca0a79c2f484a2cd",
+      "candles/PIUSDT_mark.csv": "ffae7685a1ab3ced17dfae627954ef2bded0f082ebad0bd261ed5dae64f87e5c",
+      "candles/POLUSDT_mark.csv": "cdbc3c9ca06dce877507dcc22fd49701ceb2c55a6b1c3642ab42c0a51cfbbe43",
+      "candles/PUMPUSDT_mark.csv": "0d3461bb670b3ccf73e4e6449c86a49a5e23aa267fddb378974bf1665f34d9c6",
+      "candles/PYTHUSDT_mark.csv": "06b85a1520cf22a128c3e48e5a6836cab1ed7cea70d626d82c6f97cfd607d80e",
+      "candles/QNTUSDT_mark.csv": "4c9136156661d424c16eba5c08c9c34367c097e4d1b851ec7788d5d8c1f84cab",
+      "candles/RAYUSDT_mark.csv": "b2128f648b760d9de724db7dfc233793dbe66ef0c4b463f57146bfb11162cb89",
+      "candles/RENDERUSDT_mark.csv": "d3a91bc751b8cecc5f12eb0a5a4b1273d4d9f745d79fb6cb6fa8ae23536a6e1c",
+      "candles/RUNEUSDT_mark.csv": "a6450e4a202df41789c16d6ee8e1b351290c250a4464ce581a7c6b78e7d06d61",
+      "candles/SANDUSDT_mark.csv": "7c54062b8d15946f0fb018ff189ad5f43dd0cd042d8e5b28027113d584316989",
+      "candles/SEIUSDT_mark.csv": "587aa145d56317640bca30ea8e98e45346377c8f797d2801a8f27f2657475e80",
+      "candles/SHIBUSDT_mark.csv": "b7d75ffa39e7e9551d6ddf4dddefc85eb6d81af49b70e892ffd087dca0c9e7a0",
+      "candles/SKYUSDT_mark.csv": "819c5d0c3dfd99044c10c578532b7911ae15099d820dda09410d0e905f2f2325",
+      "candles/SNXUSDT_mark.csv": "b6bf0dc9b0976bf8569620da75257871d3f407f56452149a652cd1dd2f979f9d",
+      "candles/SOLUSDT_mark.csv": "c3956ca1c9819fc042d2a3af790497fe6fa5bb6540b241aa5e708a6c9463be75",
+      "candles/STABLEUSDT_mark.csv": "66c12745d9965e1dacc455b124cfa51f39a53a9461219ec6c0114f49bd20a95c",
+      "candles/STRKUSDT_mark.csv": "cc7ea6d45e9d793534a0efbdbb481943f0790e998220195f7860ef001a241e40",
+      "candles/STXUSDT_mark.csv": "cc0d5a4a73821653f025d9af0e0dbb183b49437ee5d52cfe0957a58ae3290da6",
+      "candles/SUIUSDT_mark.csv": "894ea54c55e8c1fc28692cd59cf659037f537c03e190a87051e4251ae5c16060",
+      "candles/SUSDT_mark.csv": "d3fb5ac6c9cff965531e7964500268b70ca12a2054a3b9dcdc9dac65e8e1cdf5",
+      "candles/SUSHIUSDT_mark.csv": "a2d760b03326b7e53f81a5a969799e87401af0910fd0a2672f42ac1f8847942f",
+      "candles/TAOUSDT_mark.csv": "706b2cac3a4fed436ade4a3fe1e49ce4f1aa3e4a9f938b70b45af853ee491c17",
+      "candles/THETAUSDT_mark.csv": "6c9567dc5e049f27ecbbe7c5fb7bec641903331d89527171140f5fcd4f540fc6",
+      "candles/TIAUSDT_mark.csv": "69155e46a7d63726551054030313c63ba6e1070d3ae6840f921f93a735d62805",
+      "candles/TRXUSDT_mark.csv": "e09546b424c15c3e3129b259d675f700f6fd9042124e8769200d78fd928ee8c8",
+      "candles/UNIUSDT_mark.csv": "1bdd89fa8266482b8cef6168f4ec2a53e01f9b99c2a6d3090177a2cd6949c847",
+      "candles/VETUSDT_mark.csv": "44b961fcd85e2772c3ed23a291ab97d4c3a6e4f6f7ec8f8cbb04cd937dac9a95",
+      "candles/VVVUSDT_mark.csv": "c39d5ec765a8d90871b5f7c399a038c6c6d1b1c744837810fefc4d2de5d7e6b7",
+      "candles/WLDUSDT_mark.csv": "eb105eb77d06c9f0b384a8bf3663cdcf27135200b1134afbfc8e8361d45ac00d",
+      "candles/WLFIUSDT_mark.csv": "9bca92bfb06009670a16fb7fc40aca42496b8e4539cfe96554b65aa4330a3c4b",
+      "candles/XLMUSDT_mark.csv": "3eb8cb8a6bb3b8fa1590fa49cf89c6da6aea25765eae8cfe7f22ef08f6813751",
+      "candles/XMRUSDT_mark.csv": "680a8475d4ceefb70e42ab28d81e61119e2f522b91f24fbaae32fabd3e04c41f",
+      "candles/XRPUSDT_mark.csv": "110f6d6085770b960c6dc3d2b0aa55d8e2981b74fededa6a88241b46a69bf633",
+      "candles/XTZUSDT_mark.csv": "552f452ebebf9d7de2a8a437950c6b1d9df71bc49bb699f2736acc275ba07eab",
+      "candles/ZECUSDT_mark.csv": "fde260483c24a180b481bcb7acd3c725049d793cdbe74c0f46a6b79e4530452f",
+      "candles/ZILUSDT_mark.csv": "1ef43ba39bb5d6e3576d60a865311b0279e696cee25bcc5c46710a81fab3117c",
+      "candles/ZROUSDT_mark.csv": "18ad448fab0d4b7dc3ff330be59b781c2f33282f022c029773862e7b6f605e83",
       "contracts.json": "0672faa356129a64b22f2ea834135697ef3da8b3df964e0a5ce44c66e4425209",
-      "coverage.json": "8cdfe0a68b3690146f4b1bd7b6599e36921226b64e54e11bf2f796251b554794",
+      "coverage.json": "34dbba82242663ef885c82259e12b39efda28fb8eede6592e335e2ed4f82de75",
       "data/processed/panel_daily.csv": "1b0f165b725da2ffb412001353688bd579a3adfdb3534f8733e430a7da7c8785",
       "funding/1inch.csv": "3eb1c9c3c70a35063ff0a86a93995ad990ce359ee02afae738eaf8bd521964d7",
       "funding/aave.csv": "bd0ed36dc5d47317911e1013accad3381b9b89c8829162a4ff3f8a2334d2e444",
@@ -21720,12 +21720,12 @@
       "funding/worldcoin-wld.csv": "9b0fe37e6bcd2b031c5a5d515173065411e881f5241effa0fd3f2e4d43b5546f",
       "funding/zcash.csv": "97ecfcda65d838f072daf727b63f790089a81d6cb0b6b05c1b9495ba8830d58c",
       "funding/zilliqa.csv": "32a709c28a3bd15c3918ea48499cee7f9e55f936d9d06d97439743d5aa904b50",
-      "funding_manifest.json": "d44ee1f8e66f8c4bc6ec0153ede94211a369ac1da7e06f24aa0bbfb3ca2ff14e",
-      "funding_publication.json": "7d2d8902a5e9cea983256f6d63997dfb0de6f515bf6c1d1add9625190674e4df",
+      "funding_manifest.json": "d3361e2f88c65bb5509afd9b8eb4bce0e1f03c37c7301dc2151a6aa3487c6126",
+      "funding_publication.json": "4788695675e9a451a8c684e7a3f66f763f2db630b0e4c67b227594d8ea25c2cb",
       "symbol_map.csv": "ad3fb371ba0d9689db83b32d746f044ed7a7b4e880888d9490e178c7c7977ae1"
     },
-    "fingerprint": "sha256:d2957f24280fe4cd26d8fd04fe01e7f882ca4905803a599a2456e74244637216",
-    "manifest_sha256": "03a1db8cf020e7e60d81393411134c8e51c00e81eb90655276d8e902a395e7ce",
+    "fingerprint": "sha256:7f65b574b9eed6a913025b9735c5b54d4096c6a3fbaf4512799905bd5661fa6a",
+    "manifest_sha256": "a6b0f58d9ff1b9a0ea695914808074a9f385048258c8257e7093b6f8fdef1d16",
     "panel_path": "data/processed/panel_daily.csv",
     "raw_dir": "data/raw/bitget_derivatives/merged_oos_20261112",
     "symbol_map_path": "data/raw/bitget_derivatives/merged_oos_20261112/symbol_map.csv"
@@ -23193,14 +23193,14 @@
     "funding_assets": 104,
     "hard_failures": 0,
     "historical_assets_without_mark_coverage": [],
-    "last_mark": "2026-12-09 11:00:00+00:00",
+    "last_mark": "2026-12-09 13:00:00+00:00",
     "mark_assets": 104,
-    "now": "2026-12-09T12:25:04.713289+00:00",
+    "now": "2026-12-09T14:14:58.788056+00:00",
     "panel_audited_day": "2026-12-08",
     "panel_audited_day_assets": 122,
     "panel_latest": "2026-12-08",
     "panel_latest_assets": 122,
-    "publication_now": "2026-12-09T12:25:04.717108+00:00",
+    "publication_now": "2026-12-09T14:14:58.792872+00:00",
     "required_leverage": 4.0,
     "required_leverage_assets": [
       "avalanche-2",
@@ -23211,7 +23211,7 @@
       "uniswap",
       "zcash"
     ],
-    "required_through": "2026-12-09T12:25:04.713289+00:00",
+    "required_through": "2026-12-09T14:14:58.788056+00:00",
     "warnings": 0
   },
   "warnings": []
