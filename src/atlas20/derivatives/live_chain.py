@@ -517,16 +517,16 @@ def within_run_window(
     scheduled_utc: time = DEFAULT_SCHEDULED_UTC,
     catchup_hours: float = DEFAULT_CATCHUP_HOURS,
 ) -> tuple[bool, str]:
-    """Whether ``now`` is inside today's trading window, with a reason."""
+    """Reject a future fill only; elapsed hours do not make current data stale.
+
+    ``catchup_hours`` remains for call compatibility, but is deliberately not
+    a trading deadline. Idempotency and current-input checks decide late runs.
+    """
 
     moment = as_utc(now)
     opens = datetime.combine(moment.date(), scheduled_utc, tzinfo=timezone.utc)
     if moment < opens:
         return False, f"before the {scheduled_utc:%H:%M} UTC fill window"
-    closes = opens + timedelta(hours=float(catchup_hours))
-    if moment > closes:
-        return False, (
-            f"past the {float(catchup_hours):g}h execution grace window "
-            f"(it closed {closes:%Y-%m-%d %H:%M} UTC); no automatic catch-up"
-        )
-    return True, "inside the run window"
+    if moment == opens:
+        return True, "at the scheduled run time"
+    return True, "after the scheduled run time"

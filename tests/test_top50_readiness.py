@@ -438,6 +438,7 @@ def test_bind_executable_top20_history_fails_closed_on_missing_covered_day(
         )
 
 
+
 def test_executable_top20_can_change_the_same_cycle_phase_signal_target() -> None:
     from atlas20.derivatives.top50_readiness import (
         ReadyTop20,

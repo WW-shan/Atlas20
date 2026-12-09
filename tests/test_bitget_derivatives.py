@@ -1868,3 +1868,22 @@ def test_funding_request_time_is_not_reused_when_a_response_omits_it() -> None:
     frame = client.fetch_funding_history("BTCUSDT", page_size=1, max_pages=2)
 
     assert frame.attrs["request_times_ms"] == [1791504005000]
+
+def test_funding_publication_is_archived_before_replacement(tmp_path) -> None:
+    from scripts.download_bitget_derivatives_data import _archive_funding_publication
+
+    first = {"version": 1, "generated_at": "2026-12-07T01:05:00+00:00", "assets": {"bitcoin": {"funding_rate": 0.001}}}
+    second = {"version": 1, "generated_at": "2026-12-08T01:05:00+00:00", "assets": {"bitcoin": {"funding_rate": 0.002}}}
+
+    assert _archive_funding_publication(tmp_path, first) is not None
+    assert _archive_funding_publication(tmp_path, first) is None
+    assert _archive_funding_publication(tmp_path, second) is not None
+
+    import json
+    index = json.loads((tmp_path / "funding_publication_history/index.json").read_text())
+    assert len(index["snapshots"]) == 2
+    for entry in index["snapshots"]:
+        archived = tmp_path / entry["path"]
+        assert archived.is_file()
+        import hashlib
+        assert hashlib.sha256(archived.read_bytes()).hexdigest() == entry["sha256"]

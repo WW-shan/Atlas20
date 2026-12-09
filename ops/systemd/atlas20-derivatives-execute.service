@@ -11,6 +11,6 @@ EnvironmentFile=-/etc/atlas20/telegram.env
 EnvironmentFile=-/etc/atlas20/bitget.env
 Environment=ATLAS20_PROJECT_ROOT=/opt/atlas20
 Environment=ATLAS20_CONFIG_DIR=/etc/atlas20
-# Execution only: data and signal are produced by the separate prepare timer.
+# One sequential production chain: data -> signal -> audits -> execution.
 ExecStart=/bin/sh /opt/atlas20/ops/run_derivatives_daily.sh
-TimeoutStartSec=600
+TimeoutStartSec=7200

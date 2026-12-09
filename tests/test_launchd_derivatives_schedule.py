@@ -56,59 +56,35 @@ def test_monitor_fires_after_the_daily_rebalance():
     assert monitor > execute, "the read-only check must see a finished rebalance"
 
 
-def test_derivatives_job_runs_after_the_daily_refresh():
-    # The data and signal nodes fire at 00:30 and 00:35 UTC; the single
-    # execution attempt follows at 01:05.
-    assert min(_scheduled_utc_times(EXECUTE_PLIST)) > (0, 35)
-
-
 def test_derivatives_job_has_one_execution_attempt_per_day() -> None:
     assert _scheduled_utc_times(EXECUTE_PLIST) == [(1, 5)]
 
 
-def test_data_node_builds_the_top50_and_top20_pool_before_signal() -> None:
-    """The Top50 data pull is required; only the duplicate retry job is gone."""
-
-    data = (PROJECT_ROOT / "ops" / "run_derivatives_data.sh").read_text(encoding="utf-8")
-    inner = (PROJECT_ROOT / "ops" / "run_derivatives_data_inner.sh").read_text(encoding="utf-8")
-    signal = (PROJECT_ROOT / "ops" / "run_derivatives_signal.sh").read_text(encoding="utf-8")
-    data_at = inner.index("/usr/bin/make top50-readiness-unlocked")
-    check_at = inner.index("/usr/bin/make top50-readiness-check")
-    assert data_at < check_at
-    assert "scripts/run_node_deadline.py" in data
-    assert "00:50:00+00:00" in data
-    assert "scripts/refresh_daily_data.py" in inner
-    assert " --force " not in inner
-    assert "--wait-seconds 300" in inner
-    assert "/usr/bin/make derivatives-live-data" in inner
-    assert inner.index("/usr/bin/make derivatives-live-data") < inner.index(
-        "/usr/bin/make top50-readiness-unlocked"
-    )
-    assert '/usr/bin/make "$SIGNAL_TARGET"' in signal
-    assert "top50-readiness" not in signal
-    # The repository may retain the legacy plist for rollback documentation,
-    # but it must not be installed or referenced by the four-node schedule.
-    assert "com.atlas20.top50-readiness" not in data
-    assert "com.atlas20.top50-readiness" not in signal
-
-
-def test_data_node_runs_once_before_the_signal_node() -> None:
-    data_plist = PROJECT_ROOT / "ops" / "com.atlas20.daily-refresh.plist"
-    signal_plist = PROJECT_ROOT / "ops" / "com.atlas20.derivatives-refresh.plist"
-    assert _scheduled_utc_times(data_plist) == [(0, 30)]
-    assert _scheduled_utc_times(signal_plist) == [(0, 35)]
-
-    data = (PROJECT_ROOT / "ops" / "run_derivatives_data.sh").read_text(encoding="utf-8")
-    inner = (PROJECT_ROOT / "ops" / "run_derivatives_data_inner.sh").read_text(encoding="utf-8")
-    signal = (PROJECT_ROOT / "ops" / "run_derivatives_signal.sh").read_text(encoding="utf-8")
-    assert "scripts/run_node_deadline.py" in data
-    assert "scripts/refresh_daily_data.py" in inner
-    assert "/usr/bin/make derivatives-live-data" in inner
-    assert "scripts/execute_live_plan.py" not in inner
-    assert '/usr/bin/make "$SIGNAL_TARGET"' in signal
-    assert "scripts/execute_live_plan.py" not in signal
-    assert "finalize" not in inner
-    assert "finalize" not in signal
+def test_one_wrapper_delegates_the_ordered_production_chain_to_make() -> None:
+    script = (PROJECT_ROOT / "ops" / "run_derivatives_daily.sh").read_text()
+    makefile = (PROJECT_ROOT / "Makefile").read_text()
+    chain = makefile.split("\nderivatives-live-ls104:", 1)[1].split("\n\n", 1)[0]
+    commands = [
+        "scripts/refresh_daily_data.py",
+        "$(MAKE) derivatives-live-data",
+        "$(MAKE) top50-readiness",
+        "$(MAKE) derivatives-ls104-signal",
+        "$(MAKE) audit-data-chain",
+        "$(MAKE) audit-data-ls104",
+        "$(MAKE) audit-symbols-ls104",
+        "$(MAKE) audit-contract-specs-ls104",
+        "$(MAKE) audit-signal-ls104",
+        "$(MAKE) execute-live-plan-ls104",
+    ]
+    positions = [chain.index(command) for command in commands]
+    assert positions == sorted(positions)
+    assert '/usr/bin/make "$LIVE_TARGET"' in script
+    assert "data_ready_receipt" not in script
+    assert "run_node_deadline" not in script
+    assert "top50-readiness-check" not in chain
+    assert "--allow-stale" not in chain
+    assert "--allow-late-execution" not in chain
+    assert "execute_live_plan.py" not in script
 
 
 def test_monitor_is_the_only_post_execution_node() -> None:
@@ -285,15 +261,3 @@ def test_wrappers_fail_closed_without_a_track_profile(tmp_path: Path) -> None:
                 f"stdout={result.stdout!r} stderr={result.stderr!r}"
             )
             assert "missing ATLAS20_TRACK_PROFILE" in result.stderr
-
-
-def test_data_node_does_not_fail_or_rebuild_when_an_execution_already_holds_the_lock() -> None:
-    """Signal can safely run on the completed artifacts after execution exists."""
-
-    inner = (PROJECT_ROOT / "ops" / "run_derivatives_data_inner.sh").read_text(
-        encoding="utf-8"
-    )
-
-    assert "another Atlas20 execution holds" in inner
-    assert "signal already completed" in inner
-    assert 'echo "another Atlas20 process holds $LOCK_FILE; refusing data refresh" >&2' not in inner

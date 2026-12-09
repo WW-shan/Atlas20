@@ -2066,17 +2066,14 @@ def test_execution_window_refuses_to_trade_before_the_signal_hint() -> None:
     assert "not due" in error
 
 
-def test_execution_window_has_no_automatic_late_catchup() -> None:
+def test_execution_window_does_not_reject_a_current_plan_merely_for_being_late() -> None:
+    """Elapsed clock time is not stale data; identity and freshness gates decide that."""
+
     hint = datetime(2026, 11, 4, 1, 5, tzinfo=timezone.utc)
-    now = datetime(2026, 11, 4, 1, 21, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 4, 17, 21, tzinfo=timezone.utc)
 
     assert execute_live_plan._execution_window_error(
         execution_hint=hint, now=now, catchup_hours=0.25, allow_late=False
-    ) is not None
-    # An explicit operator override remains available for emergency repair,
-    # but no scheduled timer supplies it.
-    assert execute_live_plan._execution_window_error(
-        execution_hint=hint, now=now, catchup_hours=0.25, allow_late=True
     ) is None
 
 
@@ -4224,13 +4221,8 @@ def test_same_day_retry_replaces_funding_with_the_full_day_recomputation() -> No
     assert merged.funding_total == pytest.approx(-0.03)
 
 
-def test_delayed_target_event_is_still_gated_by_the_execution_window() -> None:
-    """Plan mode allows the event; the timing gate still requires an override.
-
-    This keeps "never auto-run late" intact: the plan is buildable, but
-    ``_execution_window_error`` refuses it unless an operator passes
-    ``--allow-late-execution`` after reviewing the venue state.
-    """
+def test_delayed_target_event_is_not_rejected_only_because_it_is_late() -> None:
+    """The owned event and current inputs matter, not an arbitrary elapsed-hours limit."""
     hint = pd.Timestamp("2026-11-21T01:05:00Z")
     now = pd.Timestamp("2026-11-23T02:00:00Z")
 
@@ -4246,15 +4238,6 @@ def test_delayed_target_event_is_still_gated_by_the_execution_window() -> None:
             now=now,
             catchup_hours=0.25,
             allow_late=False,
-        )
-        is not None
-    )
-    assert (
-        execute_live_plan._execution_window_error(
-            execution_hint=hint,
-            now=now,
-            catchup_hours=0.25,
-            allow_late=True,
         )
         is None
     )

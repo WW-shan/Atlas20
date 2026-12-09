@@ -1,3 +1,13 @@
+## Current production schedule
+
+| UTC | Operation | Implementation |
+|---|---|---|
+| 01:05 | one sequential data → Top50 → signal → audit → execution chain | `ops/com.atlas20.derivatives-execute.plist`, `ops/run_derivatives_daily.sh`, `make derivatives-live-ls104` |
+| 11:00 | independent read-only monitor | `ops/com.atlas20.live-monitor.plist`, `ops/run_live_monitor.sh` |
+
+The former 00:30/00:35 jobs, data-ready receipt and 00:50 deadline are retired.
+Elapsed time is not an execution ban; stale data and stale live quotes still fail.
+
 # Atlas20 Execution Latency Operations
 
 > **Historical note (2026-11-16):** this document records the 2026-11-14 latency
@@ -45,19 +55,13 @@ for many days while the executor still reconciles and journals every day.
 | UTC | What happens | Where |
 | --- | --- | --- |
 | 00:00 | Day D-1 closes; CMC starts writing D-1 rows asset by asset | provider |
-| 00:30 | single data acquisition and Top50/Top20 readiness build | `ops/com.atlas20.daily-refresh.plist`, `ops/run_derivatives_data.sh` |
-| 00:35 | single signal construction, gated by the data-ready receipt | `ops/com.atlas20.derivatives-refresh.plist`, `ops/run_derivatives_signal.sh` |
-| 01:05 | single live execution attempt | `ops/com.atlas20.derivatives-execute.plist`, `ops/run_derivatives_daily.sh` |
-| 11:00 | read-only monitor | `ops/com.atlas20.live-monitor.plist`, `ops/run_live_monitor.sh` |
 
-There is no prepare catch-up, finalize, or later execution retry. The complete
-08:30 data node has one process-group deadline at 08:50 Beijing (00:50 UTC);
-if it crosses that boundary it is terminated and fails closed. A missed node is
-surfaced by the monitor and requires an operator decision.
+The single 09:05 chain has no prepare/finalize handoff or later retry timer.
+A missed run is surfaced by the monitor and requires an operator decision;
+there is no arbitrary late-execution cutoff for an explicitly reviewed rerun.
 
-Before every order the wrapper now checks both the panel date and the
-finished-last-day volume/market-cap coverage. If either is stale or partial it
-forces a rebuild and checks again; a second failure stops before trading. At
+Before every order the chain checks both the panel date and finished-last-day
+volume/market-cap coverage. Stale or partial inputs fail before trading. At
 order time, Bitget tickers supply fresh last/mark/best-bid/best-ask/size
 snapshots. Stale or missing required quotes fail closed; wide spreads, large
 last/mark gaps and orders larger than the visible top-of-book are surfaced in
@@ -138,20 +142,22 @@ remain mandatory.
 
 ## Step 1 - Move the refresh (implemented)
 
-- The workstation `ops/com.atlas20.daily-refresh.plist` fires once at 08:30
-  Beijing (00:30 UTC). The wrapper enforces 08:50 Beijing (00:50 UTC) as a hard
-  process-group deadline for the complete data node; there are no later data
-  or execution fires.
-- `scripts/refresh_daily_data.py` owns the lock and skip-if-current behavior;
-  the executor wrapper owns the stronger finished-last-day check.
+- The workstation `ops/com.atlas20.derivatives-execute.plist` fires once at
+  09:05 Beijing (01:05 UTC) and owns the entire sequential production chain.
+  The separate 08:30/08:35 jobs and their receipt/deadline handoff are retired.
+- `scripts/refresh_daily_data.py` owns the panel lock, skip-if-current behavior,
+  and latest-complete-day check. No preparation-wall-clock alarm can terminate
+  a valid provider refresh; a genuine missing/partial provider day still fails.
 - The API scheduler's `ATLAS20_DAILY_REFRESH_*` environment remains a separate
   deployment path and is not silently changed by this workstation plist.
 
 ## Step 2 - Move the fill (implemented)
 
-- **Live 2026-11-14:** LS45-G125 now starts at 01:05 UTC and retries at
-  01:35/03:05/03:35/04:35/06:35 UTC. Research reporting keeps the conservative
-  +3h timestamp.
+- **Current live chain:** execution starts at 01:05 UTC after the frozen
+  signal's completed day. A later manual run is not rejected merely for being
+  late: current data, fresh venue quotes, active-event ownership and
+  idempotency govern it. Research reporting keeps the conservative +3h
+  timestamp where explicitly labelled.
 - The live executor fetches one server-timestamped Bitget ticker snapshot for
   the required symbols. Missing/stale quotes fail closed; wide spreads,
   last/mark divergence and orders larger than the visible top-of-book level are

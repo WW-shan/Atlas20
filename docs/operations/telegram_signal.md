@@ -2,7 +2,7 @@
 
 > **状态**：现货 Telegram 定时任务已退役；实盘只跑衍生品轨。
 > 本文档只保留通知格式、凭据和手工回放说明，不再包含现货生产定时器。
-> 实盘四节点入口见 `docs/operations/derivatives_live_runbook.md`。
+> 实盘单链与只读巡检入口见 `docs/operations/derivatives_live_runbook.md`。
 
 The daily Telegram push sends one message per day from the frozen H5 signal
 snapshot. It reports:
@@ -116,9 +116,9 @@ same successful execution report was already delivered; `--force` is the
 explicit override for a deliberate resend. If the executor notification fails,
 the marker is not written, so the later fallback attempt remains active.
 
-On Ubuntu, install the same four production nodes documented in the live
-runbook: data (00:30 UTC), signal (00:35 UTC), execution (01:05 UTC) and the
-read-only monitor. Do not install a separate notification or retry timer; the
+On Ubuntu, install the single 01:05 UTC sequential production chain documented
+in the live runbook, plus the independent read-only monitor. Do not install
+separate data/signal production timers, a notification timer, or a retry timer; the
 executor sends the execution report, and a failed node is surfaced by the
 monitor for an operator decision.
 

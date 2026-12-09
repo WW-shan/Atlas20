@@ -436,25 +436,27 @@ CMC finalises day D's close somewhere after 00:00 UTC on D+1 and is sometimes
 still publishing when the job fires, so a second conditional attempt runs
 `ATLAS20_DAILY_REFRESH_CATCHUP_OFFSET_HOURS` later (default 4).
 
-That scheduler lives **inside the API process**, so nothing refreshes while the
-API is stopped - which is the normal state on this workstation. For a machine
-that is not running the API around the clock, `ops/com.atlas20.daily-refresh.plist`
-is the equivalent launchd job. It runs one 08:30 Beijing (00:30 UTC) data node,
-which incrementally refreshes CMC/venue caches, Bitget marks and the Top50/Top20
-pool, then publishes the data-ready receipt. The entire node and the signal
-node are hard-bounded before the 09:05 execution clock (data by 08:50, signal
-waits until that same boundary on this workstation). Verify it with:
+That scheduler lives **inside the API process**, so nothing refreshes while
+the API is stopped - which is the normal state on this workstation. The
+workstation's single `ops/com.atlas20.derivatives-execute.plist` job starts the
+full data → Top50 → signal → audit → execution chain at 09:05 Beijing (01:05
+UTC); it does not depend on an API process, a separate 08:30 data timer, or a
+data-ready receipt. Verify it with:
 
 ```bash
-launchctl print gui/$(id -u)/com.atlas20.daily-refresh | head
+launchctl print gui/$(id -u)/com.atlas20.derivatives-execute | head
 launchctl list | grep atlas20        # confirms it is registered
 ```
 
-For another machine, install the checked-in plist with `cp` plus
-`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.atlas20.daily-refresh.plist`.
-launchd reads the plist's `StartCalendarInterval` in the machine's **local**
-time zone, not UTC. The checked-in data job is the single 08:30 Beijing (00:30 UTC) fire for this
-workstation's Asia/Shanghai zone; convert it for any other zone. The old
+For another machine, install the checked-in execute plist with `cp` plus
+`launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.atlas20.derivatives-execute.plist`.
+launchd reads `StartCalendarInterval` in the machine's local timezone. The
+checked-in job targets Asia/Shanghai; convert it for another zone. The separate
+data/signal jobs and hard preparation deadlines are retired. The remaining
+operations are one 09:05 sequential production chain and the independent 19:00
+read-only monitor; see `docs/operations/derivatives_live_runbook.md`.
+
+The old
 intraday CMC publication probe has completed its purpose and is no longer
 installed. The live chain now has exactly four production nodes: data, signal,
 execution and read-only monitor; see

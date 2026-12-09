@@ -7368,6 +7368,66 @@ PASS，0 hard / 0 warning）。在 08:00 UTC 之后手动复跑会得到 42 项 
 和交易所可用性仍是外部运行依赖；失败时系统继续 fail closed，而不是用旧数据
 或零收益补齐。
 
+### 00.169 2026-12-09 单日生产链、迟到误拒与历史 READY 恢复
+
+#### 根因与边界
+
+12 月 8 日和 9 日的 09:05 生产链没有到达下单阶段，直接原因是面板尚未取得最新
+完整 UTC 日的 CMC 数据；本次实际缺口为 Arbitrum 的 12 月 8 日 CMC 行尚未发布。
+这不是可以用代理开关、stale-data bypass 或零收益填充解决的问题。随后真实重抓取得
+CMC 原始行，面板推进至 **2026-12-08（219,041 行、127 个资产）**，相邻抓取窗口的
+重叠行没有修订。前两日另有独立的纯时间拒绝和跨任务调度/回执设计，会使迟到但
+数据完整的恢复执行失败；这些时间与交接门槛不是数据质量或账户安全证据。
+
+#### 已实施的简化
+
+- 09:05 的 launchd/systemd 与人工入口共用同一 `make derivatives-live-ls104`：面板
+  refresh → Bitget → Top50 → 冻结信号 → 必要数据/规格/信号审计 → executor。
+  删除独立生产数据/信号 wrapper、跨任务 receipt 和 preparation deadline，卸载并禁用
+  `com.atlas20.daily-refresh`、`com.atlas20.derivatives-refresh`。19:00 monitor 保持只读。
+- 只拒绝尚未到达的执行时刻，不再以“超过 01:20 UTC/若干小时”为理由拒绝当前计划；
+  没有使用 `--allow-stale` 或 `--allow-incomplete-marks`。完整 UTC 日、报价新鲜度、
+  manifest/targets/data 指纹、事件所有权/幂等、isolated 4x、45% 最低缓冲、51.5% 目标
+  缓冲、90% 组合上限、20% mark/market 止损和实际成交/费用对账均保留。
+- 新币使用合约实际开盘/首根 K 线与 OOS 起点中较晚者，只要求真实存在后的历史；这不是
+  取消上市前数据要求，也不是永久排除新币。正常 Top50 继续以真实 CMC/Bitget 输入审计。
+- 会计审计不再把只有表头、summary 明确为 0 的 `oos_mark_carries.csv` 当成失败；
+  真实 carry 的源 K 线、价格、年龄、上限和独立重放校验不放宽。
+
+#### 历史 READY 的真实恢复
+
+12 月 8 日重建发现缺 `ready/2026-12-07.json`。没有拿 12 月 8 日名单冒充前一日，
+而是把 CMC/Bitget 输入裁到 **2026-12-08 01:05 UTC**，对选中 50 个合约逐笔重新请求
+Bitget 公共资金费历史（兼容 4h/8h）并核验仍可得的重叠结算，恢复审计
+**2129 checks、50/50 READY、0 blocked**。恢复快照明确记录
+`contemporaneous_ready_published=false`；它表示今日基于不可变历史输入补验，不声称
+昨天当时已经发布 READY。恢复指纹为
+`sha256:9368b5e03dc36e10ce00abf9b2862a7df7e7668baf4c3fb46b6704b10f5a412b`。
+资金费 publication 后续改为内容寻址归档，恢复工具从已发布 JSON 读取指纹并保留较新的
+当前 READY 指针。
+
+#### 实战与独立验证
+
+- 保护模式不会补足普通逐仓保证金；发现 XMR 缓冲约 43.484% 后，使用同一冻结计划执行了
+  正常账户维护。**没有开平仓成交、没有改变币数量**，只调整必要保证金并补记 12 月 9 日
+  journal。真实账户审计随后 **44/44 通过**：XRP/XMR/BNB/BTC 四条 isolated 4x 空头，
+  每腿一张 20% mark/market 止损且早于强平价，0 未成交普通单，无计划外仓位；10 笔历史
+  成交、费用、账户权益与 journal 一致。
+- 冻结目标哈希始终为
+  `f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b`；最新事件仍是
+  2026-12-04。没有新信号日目标行表示继续持有，不是全平，也不按旧权重反复再平衡。
+- 独立回测会计修复前为空 carry 文件误报；修复后 **45 PASS / 0 FAIL**：78 个日度权益点、
+  1874 个小时 gross 点、78 笔成交、600 笔资金费和 68 笔保证金事件重放一致，0 条 mark carry。
+- 与明早相同的 `ops/run_derivatives_daily.sh` 完整生产链实际运行：面板已最新时跳过
+  CMC 重抓；Bitget 104 个映射、Top50 50/50 READY，数据链 **53 PASS / 0 WARN / 0 FAIL**，
+  LS104 数据审计 0 硬失败/0 warning，104 个合约支持 4x 和双向交易且报价齐全，33 份规格
+  快照无实质变化。完整链退出码和最后执行回读保存在
+  `reports/ls45_live_g175_live/verification_20261209/`，最终结论以该证据为准。
+- Python **2898 passed / 1 skipped**；前端 **249 passed（20 files）**；前端 ESLint、
+  TypeScript、Python Ruff、strict mypy API（76 files）、shell/plist 与 `git diff --check`
+  均通过。上述结果证明执行、数据和对账链，不代表收益研究目标已完成，也不保证外部
+  CMC/Bitget 服务永远可用。
+
 ### 00.167 2026-12-04 真钱 venue drill：逐环节验证 LS104 执行原语
 
 为确认 §00.166 的加固在真实交易所上成立，用**最小金额（5.00 USDT 名义）**在

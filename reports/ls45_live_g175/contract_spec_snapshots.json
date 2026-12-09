@@ -17,6 +17,19 @@
       "field": "maxLever",
       "material": false,
       "reason": "all observed values support required 4x leverage",
+      "symbol": "QNTUSDT",
+      "values": {
+        "bitget_derivatives": "75",
+        "contract_snapshots": "50",
+        "merged_oos_20261009": "75",
+        "merged_oos_20261112": "50",
+        "oos_refresh_20261112": "75"
+      }
+    },
+    {
+      "field": "maxLever",
+      "material": false,
+      "reason": "all observed values support required 4x leverage",
       "symbol": "SANDUSDT",
       "values": {
         "bitget_derivatives": "10",
@@ -80,8 +93,8 @@
       "label": "merged_oos_20261112",
       "path": "data/raw/bitget_derivatives/merged_oos_20261112/contracts.json",
       "schema": "list",
-      "sha256": "9cefd66da3a4b9140d9b4b01cda19c5a569c04ebca3e9eef6ee01893390c9bbc",
-      "symbols": 914
+      "sha256": "0672faa356129a64b22f2ea834135697ef3da8b3df964e0a5ce44c66e4425209",
+      "symbols": 922
     },
     {
       "label": "contract_snapshots",
@@ -278,7 +291,14 @@
       "schema": "capture_wrapper",
       "sha256": "c46392dd61bb3110d4daa77e4c7c73dcc9960f0f4b5be5151f8c6e32cbb38271",
       "symbols": 914
+    },
+    {
+      "label": "contract_snapshots",
+      "path": "data/raw/bitget_derivatives/merged_oos_20261112/contract_snapshots/contracts_20261209T101016Z_4742a16802af.json",
+      "schema": "capture_wrapper",
+      "sha256": "14fd36b931bd1e8470ba0b53002667058766cf134d4bb7894d1b231d5ec26e1f",
+      "symbols": 922
     }
   ],
-  "track_symbols": 102
+  "track_symbols": 103
 }

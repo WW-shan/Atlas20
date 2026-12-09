@@ -95,14 +95,14 @@ def test_window_check_blocks_before_the_fill_point(tmp_path: Path) -> None:
     assert code == BLOCKED
 
 
-def test_window_check_allows_only_the_short_operational_grace(tmp_path: Path) -> None:
+def test_window_check_allows_a_late_run_without_treating_it_as_a_data_override(tmp_path: Path) -> None:
     state = _write_state(tmp_path / "state.json", "spec|2026-10-14|2026-10-15", "ok")
 
     code = main(["--check", "window", "--state-file", str(state), "--now", "2026-10-16T01:19:00+00:00"])
 
     assert code == 0
     late = main(["--check", "window", "--state-file", str(state), "--now", "2026-10-16T01:21:00+00:00"])
-    assert late == BLOCKED
+    assert late == 0
 
 
 def test_window_check_blocks_when_today_already_traded(tmp_path: Path) -> None:
@@ -113,12 +113,12 @@ def test_window_check_blocks_when_today_already_traded(tmp_path: Path) -> None:
     assert code == DONE
 
 
-def test_window_check_does_not_automatically_retry_a_failed_day(tmp_path: Path) -> None:
+def test_window_check_does_not_treat_a_failed_day_as_completed(tmp_path: Path) -> None:
     state = _write_state(tmp_path / "state.json", "spec|2026-10-15|2026-10-16", "failed")
 
     code = main(["--check", "window", "--state-file", str(state), "--now", "2026-10-16T04:00:00+00:00"])
 
-    assert code == BLOCKED
+    assert code == 0
 
 
 def test_window_check_retries_when_the_target_book_changed(tmp_path: Path) -> None:
@@ -318,12 +318,12 @@ def test_window_check_rebuilds_when_the_target_file_disagrees_with_the_manifest(
     assert code == 0
 
 
-def test_window_check_blocks_outside_the_catchup_budget(tmp_path: Path) -> None:
+def test_window_check_allows_a_late_run_when_today_is_not_done(tmp_path: Path) -> None:
     state = _write_state(tmp_path / "state.json", "spec|2026-10-14|2026-10-15", "ok")
 
     code = main(["--check", "window", "--state-file", str(state), "--now", "2026-10-16T12:00:00+00:00"])
 
-    assert code == BLOCKED
+    assert code == 0
 
 
 def test_force_overrides_window_but_not_data_completeness(tmp_path: Path) -> None:

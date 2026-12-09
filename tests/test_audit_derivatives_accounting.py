@@ -433,3 +433,25 @@ def test_tampered_open_snapshot_is_rejected(tmp_path: Path) -> None:
     result = _audit(output, raw, symbol_map)
     assert result["passed"] is False
     assert "position notional = snapshot quantity x fill price" in _failed_names(result)
+
+
+def test_empty_mark_carry_ledger_is_valid_when_no_carry_was_used(tmp_path: Path) -> None:
+    output, raw, symbol_map = _write_fixture(tmp_path)
+    summary = json.loads((output / "summary.json").read_text())
+    summary.update(
+        {
+            "missing_mark_policy": "carry",
+            "missing_mark_max_carry_hours": 3,
+            "mark_carry_count": 0,
+            "mark_carry_hours_total": 0.0,
+        }
+    )
+    (output / "summary.json").write_text(json.dumps(summary))
+    pd.DataFrame(
+        columns=["timestamp", "asset", "last_mark_time", "hours", "price"]
+    ).to_csv(output / "oos_mark_carries.csv", index=False)
+
+    result = _audit(output, raw, symbol_map)
+
+    assert result["passed"] is True
+    assert not result["hard_failures"]

@@ -1,0 +1,85 @@
+{
+  "verification_date": "2026-12-09",
+  "production_chain": "ops/run_derivatives_daily.sh",
+  "production_chain_exit": 0,
+  "proxy_configuration_changed": false,
+  "stale_or_incomplete_bypass_used": false,
+  "orders_in_final_idempotent_run": 0,
+  "final_mode": "reconcile_only",
+  "final_status": "ok",
+  "live_audit": {
+    "passed": true,
+    "checks": 45,
+    "hard_failures": 0,
+    "equity": 510.74501847,
+    "position_value": 304.60155000000003
+  },
+  "accounting_audit": {
+    "passed": true,
+    "checks": 45,
+    "hard_failures": []
+  },
+  "signal_equivalence": {
+    "passed": true,
+    "frozen_rows": 91,
+    "replay_rows": 91,
+    "overlapping_signal_days": 35,
+    "differing_rows": 0
+  },
+  "data_audit": {
+    "hard_failures": 0,
+    "warnings": 0,
+    "checks": 4301
+  },
+  "data_chain": {
+    "pass": 53,
+    "warn": 0,
+    "fail": 0
+  },
+  "manifest": {
+    "signal_end_date": "2026-12-08",
+    "index_end_date": "2026-12-08",
+    "last_mark": "2026-12-09 10:00:00+00:00",
+    "data_fingerprint": "sha256:73241e5b38044745b078dbb75be4168fc7432bfc4520e171bbc7cfb15741a5e4",
+    "targets_sha256": "f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b"
+  },
+  "targets_file_sha256": "f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b",
+  "recovered_ready": {
+    "as_of": "2026-12-07",
+    "fingerprint": "sha256:9368b5e03dc36e10ce00abf9b2862a7df7e7668baf4c3fb46b6704b10f5a412b",
+    "checks": 2129,
+    "hard_failures": 0,
+    "warnings": 0,
+    "recovery": {
+      "cmc_raw_overlap_revisions": 0,
+      "contemporaneous_ready_published": false,
+      "frozen_input_directory": "/tmp/atlas20-recovered-ready-20261207-v4",
+      "funding_observation": "bitget_history_reverified_at_recovery",
+      "information_cutoff": "2026-12-08T01:05:00+00:00",
+      "kind": "historical_snapshot_reconstruction",
+      "panel_same_day_row_differences": {
+        "market_cap": 0,
+        "price": 0,
+        "volume_usd": 0
+      },
+      "recovered_at": "2026-12-09T11:08:50.930493+00:00",
+      "signal_as_of": "2026-12-07"
+    }
+  },
+  "scheduler": {
+    "execute": "com.atlas20.derivatives-execute at 09:05 Asia/Shanghai",
+    "monitor": "com.atlas20.live-monitor at 19:00 read-only",
+    "retired": [
+      "com.atlas20.daily-refresh",
+      "com.atlas20.derivatives-refresh"
+    ]
+  },
+  "test_evidence": {
+    "python": "2898 passed, 1 skipped",
+    "frontend": "249 passed, 20 files",
+    "ruff": "passed",
+    "mypy_strict_api": "76 source files passed",
+    "frontend_lint": "passed",
+    "frontend_typecheck": "passed"
+  }
+}

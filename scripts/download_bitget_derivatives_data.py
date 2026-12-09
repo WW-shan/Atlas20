@@ -52,6 +52,47 @@ from atlas20.logging_utils import (  # noqa: E402
 )
 
 LOGGER = get_logger(__name__)
+
+
+def _archive_funding_publication(
+    output_dir: Path, payload: dict[str, Any]
+) -> Path | None:
+    """Keep each distinct funding publication before its mutable file moves on."""
+
+    body = json.dumps(payload, indent=2, sort_keys=True) + "\n"
+    digest = hashlib.sha256(body.encode("utf-8")).hexdigest()
+    history = output_dir / "funding_publication_history"
+    relative = Path("snapshots") / f"{digest}.json"
+    archive = history / relative
+    index_path = history / "index.json"
+    try:
+        index = json.loads(index_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        index = {"version": 1, "snapshots": []}
+    snapshots = index.get("snapshots") if isinstance(index, dict) else None
+    if not isinstance(snapshots, list):
+        raise ValueError(f"invalid funding publication archive index: {index_path}")
+    if any(
+        isinstance(item, dict) and item.get("sha256") == digest
+        for item in snapshots
+    ):
+        return None
+    if archive.exists() and hashlib.sha256(archive.read_bytes()).hexdigest() != digest:
+        raise ValueError(f"funding publication archive hash mismatch: {archive}")
+    atomic_write_text(archive, body)
+    snapshots.append({
+        "sha256": digest,
+        "path": (Path("funding_publication_history") / relative).as_posix(),
+        "generated_at": payload.get("generated_at"),
+    })
+    snapshots.sort(key=lambda item: str(item.get("generated_at") or ""))
+    atomic_write_text(
+        index_path,
+        json.dumps({"version": 1, "snapshots": snapshots}, indent=2, sort_keys=True) + "\n",
+    )
+    return archive
+
+
 DEFAULT_TYPES = ("mark", "index", "market")
 _WINDOW_DAYS = 89
 DEFAULT_FUNDING_REFRESH_HOURS = 12.0
@@ -1050,6 +1091,7 @@ def _download_funding(
             **publication_entries,
         },
     }
+    _archive_funding_publication(output_dir, publication_payload)
     atomic_write_text(
         publication_path,
         json.dumps(publication_payload, indent=2, sort_keys=True),

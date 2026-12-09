@@ -1,18 +1,12 @@
 #!/bin/sh
-# Atlas20 daily 09:05 production entry point.
-#
-# The daily production chain has exactly four business nodes:
-#
-#   1. data refresh        (prepared before the fill clock)
-#   2. signal construction (prepared before the fill clock)
-#   3. execution           (T+1 01:05 UTC / 09:05 Beijing)
-#   4. read-only monitor   (19:00 Beijing)
-#
-# The 09:05 clock is the same clock used by the live-parity backtest.  It is
-# not a data-rebuild clock and there is no automatic catch-up: a missed or
-# failed execution is surfaced by the monitor and handled by an operator.
-#
-# Credentials are loaded here because launchd does not read shell rc files.
+# Atlas20 09:05 Beijing single production chain.
+
+# The same Make target used by the operator refreshes verified inputs, builds
+# Top50 and the frozen signal, runs the required audits once, then invokes the
+# executor.  There is no cross-job receipt, wall-clock preparation deadline, or
+# arbitrary late-execution refusal.  Data identity/freshness and account safety
+# remain enforced by the producing steps and executor.  The 19:00 monitor is a
+# separate read-only job.
 
 set -eu
 
@@ -59,62 +53,11 @@ fi
 
 cd "$PROJECT_ROOT"
 
-# One wrapper serves both frozen tracks without rewriting either profile's
-# target, state, journal, audit or kill-switch files.
-TRACK_PROFILE="${ATLAS20_TRACK_PROFILE:-}"
-if [ -z "$TRACK_PROFILE" ]; then
-  echo "missing ATLAS20_TRACK_PROFILE; refusing to trade" >&2
-  exit 1
-fi
-case "$TRACK_PROFILE" in
-  ls45-g125)
-    SPEC="PR2026-11-LS45-H5-LS23-PROFITLOCK-STRONGER21"
-    TARGETS_FILE="reports/ls45_live_g125/oos_targets.csv"
-    MANIFEST_FILE="reports/ls45_live_g125/manifest.json"
-    STATE_FILE="data/ls45_g125_execution_state.json"
-    JOURNAL_FILE="reports/ls45_live_g125_live/journal.csv"
-    JSON_OUT="reports/ls45_live_g125_live/latest.json"
-    KILL_FILE="data/ls45_g125_execution.KILL"
-    LEVERAGE="2.0"
-    MAX_GROSS="1.25"
-    MARGIN_CAP="0.85"
-    ;;
-  ls104-g175-m090)
-    SPEC="PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090"
-    TARGETS_FILE="reports/ls45_live_g175/oos_targets.csv"
-    MANIFEST_FILE="reports/ls45_live_g175/manifest.json"
-    STATE_FILE="data/ls45_g175_execution_state.json"
-    JOURNAL_FILE="reports/ls45_live_g175_live/journal.csv"
-    JSON_OUT="reports/ls45_live_g175_live/latest.json"
-    KILL_FILE="data/ls45_g175_execution.KILL"
-    LEVERAGE="4.0"
-    MAX_GROSS="1.75"
-    MARGIN_CAP="0.90"
-    ;;
-  *)
-    echo "unknown ATLAS20_TRACK_PROFILE: $TRACK_PROFILE" >&2
-    exit 1
-    ;;
+case "${ATLAS20_TRACK_PROFILE:-}" in
+  ls45-g125) LIVE_TARGET="derivatives-live" ;;
+  ls104-g175-m090) LIVE_TARGET="derivatives-live-ls104" ;;
+  *) echo "unknown or missing ATLAS20_TRACK_PROFILE; refusing to trade" >&2; exit 1 ;;
 esac
-export ATLAS20_TRACK_PROFILE="$TRACK_PROFILE"
-echo "Atlas20 track profile: $TRACK_PROFILE"
-
-LOCK_FILE="data/derivatives_execution.lock"
-
-# Data and signal are separate scheduled nodes.  This entry point only checks
-# that their outputs exist and then performs the one live execution attempt.
-# It deliberately does not acquire the data/signal lock, rebuild anything, or
-# retry a failed order run.
-.venv/bin/python scripts/execute_live_plan.py \
-  --live --notify --require-isolated \
-  --spec "$SPEC" \
-  --targets-file "$TARGETS_FILE" \
-  --manifest-file "$MANIFEST_FILE" \
-  --state-file "$STATE_FILE" \
-  --journal-file "$JOURNAL_FILE" \
-  --json-out "$JSON_OUT" \
-  --kill-switch "$KILL_FILE" \
-  --lock-file "$LOCK_FILE" \
-  --leverage "$LEVERAGE" \
-  --max-gross-multiple "$MAX_GROSS" \
-  --max-margin-utilization "$MARGIN_CAP"
+export ATLAS20_TRACK_PROFILE
+echo "Atlas20 single live chain: $LIVE_TARGET"
+exec /usr/bin/make "$LIVE_TARGET"

@@ -709,8 +709,6 @@ def audit_artifacts(
         required_carry_fields = {
             "timestamp", "asset", "last_mark_time", "hours", "price"
         }
-        if carries.empty:
-            issues.append("carry ledger is empty but present")
         missing_fields = required_carry_fields.difference(carries.columns)
         if missing_fields:
             issues.append(f"missing carry fields {sorted(missing_fields)}")

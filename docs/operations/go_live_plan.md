@@ -145,7 +145,7 @@ Deflated Sharpe Ratio, **or an equivalent documented method**」，
 
 1. **测出 CMC 的 T90**：`scripts/probe_cmc_publication.py`（launchd 每 15 分钟一次，
    00:05–03:50 UTC）已在跑；需要 **7–10 天**的数据算出「≥90% 样本拿到 D-1 的最早时刻」。
-2. 若 T90 ≤ 01:00 UTC：把 `ops/com.atlas20.daily-refresh.plist` 的刷新时点提前到 T90 之后，
+2. 若 T90 ≤ 01:00 UTC：把 `ops/com.atlas20.derivatives-execute.plist` 的刷新时点提前到 T90 之后，
    并把实盘成交定在刷新完成后约 1 小时。
 3. **重新验证**：用 `scripts/run_phase_momentum_execution_lag.py` 以 +1h 口径重跑，
    确认 Sharpe / MDD 与文献表一致，并确认 `observed_weight_share`（有小时 K 线的成交权重）够高。
@@ -159,7 +159,7 @@ Deflated Sharpe Ratio, **or an equivalent documented method**」，
 
 | 项 | 现状 | 上线前必须 |
 | --- | --- | --- |
-| 数据日更（CMC + Gate + Binance） | ✅ `ops/com.atlas20.daily-refresh.plist` 每日 02:30/06:30 UTC | 时点按 §4 调整 |
+| 数据日更（CMC + Gate + Binance） | ✅ `ops/com.atlas20.derivatives-execute.plist` 每日 01:05 UTC 顺序生产链 | 时点按 §4 调整 |
 | 数据链审计 | ✅ `scripts/audit_data_chain.py`（FAIL=0） | 加入**每日自动运行** |
 | 探针污染生产缓存 | ✅ 已修（`cf00f16`） | 保留回归测试 |
 | 实盘信号生成 | ✅ `scripts/run_phase_momentum_live_signal.py` | 每日自动跑 + 落盘 |

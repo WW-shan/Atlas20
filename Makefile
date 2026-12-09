@@ -3,7 +3,7 @@ PYTHON := $(VENV)/bin/python
 PIP := $(PYTHON) -m pip
 VENV_STAMP := $(VENV)/.installed
 
-.PHONY: setup dev test test-fast lint typecheck build docker-build backup storage openapi load-test protect-logs clean record-capital-flow derivatives-live derivatives-live-data derivatives-ls45-signal derivatives-ls104-signal top50-readiness top50-readiness-unlocked top50-readiness-check derivatives-refresh-ls104 derivatives-notify-ls104 derivatives-live-ls104 execution-plan-live-ls104 execute-plan-ls104 protect-live-ls104 reconcile-live-ls104 audit-data audit-data-chain audit-data-ls104 audit-market-cap-gaps audit-signal audit-signal-ls104 audit-symbols audit-symbols-ls104 audit-live audit-live-ls104 audit-accounting-ls104 audit-contract-specs-ls104 audit-funding-semantics-ls104 audit-funding-publication-boundary-ls104
+.PHONY: setup dev test test-fast lint typecheck build docker-build backup storage openapi load-test protect-logs clean record-capital-flow derivatives-live derivatives-live-data derivatives-ls45-signal derivatives-ls104-signal top50-readiness top50-readiness-unlocked top50-readiness-check derivatives-notify-ls104 derivatives-live-ls104 execution-plan-live-ls104 execute-plan-ls104 execute-live-plan-ls104 protect-live-ls104 reconcile-live-ls104 audit-data audit-data-chain audit-data-ls104 audit-market-cap-gaps audit-signal audit-signal-ls104 audit-symbols audit-symbols-ls104 audit-live audit-live-ls104 audit-accounting-ls104 audit-contract-specs-ls104 audit-funding-semantics-ls104 audit-funding-publication-boundary-ls104
 
 $(PYTHON):
 	python -m venv $(VENV)
@@ -59,10 +59,9 @@ refresh-data: $(VENV_STAMP)
 	$(PYTHON) scripts/download_data.py --config config/base.yaml
 	$(PYTHON) scripts/build_datasets.py --config config/base.yaml
 
-# Executable Top50 data readiness.  The primary prepare target calls the
-# unlocked variant while refresh_derivatives_data.py already holds the shared
-# execution lock.  A manual invocation uses the same lock and therefore cannot
-# race a live executor or a Bitget refresh.
+# Executable Top50 data readiness. The single chain uses the locking target;
+# the unlocked and check-only forms remain manual diagnostics, not extra daily
+# jobs or duplicate readiness gates.
 TOP50_READINESS_STATE ?= data/top50_readiness_state.json
 TOP50_READINESS_REPORTS ?= reports/top50_data_readiness
 TOP50_READINESS_LOCK ?= data/derivatives_execution.lock
@@ -108,9 +107,13 @@ derivatives-live-data: $(VENV_STAMP)
 derivatives-ls45-signal: $(VENV_STAMP)
 	$(PYTHON) scripts/run_ls45_live_signal.py
 
-derivatives-live: derivatives-live-data derivatives-ls45-signal
-	$(MAKE) audit-data
+derivatives-live: $(VENV_STAMP)
+	$(PYTHON) scripts/refresh_daily_data.py --config config/base.yaml --wait-seconds 300
+	$(MAKE) derivatives-live-data
+	$(MAKE) top50-readiness
+	$(MAKE) derivatives-ls45-signal
 	$(MAKE) audit-data-chain
+	$(MAKE) audit-data
 	$(MAKE) audit-symbols
 	$(MAKE) audit-signal
 	$(PYTHON) scripts/execute_live_plan.py --live --notify --require-isolated $(ARGS)
@@ -141,13 +144,6 @@ LS104_SIGNAL_END_DATE ?= $(shell $(PYTHON) scripts/resolve_signal_end_date.py --
 
 derivatives-ls104-signal: $(VENV_STAMP)
 	$(PYTHON) scripts/run_ls45_live_signal.py --track ls104-g175-m090 --allow-final-provisional-fill $(if $(LS104_SIGNAL_END_DATE),--end-date $(LS104_SIGNAL_END_DATE))
-
-
-# Intraday, non-trading refresh.  The daily executor is intentionally limited
-# to its T+1 window; this target keeps marks/funding and the frozen LS104
-# manifest fresh between executions without ever calling the executor.
-derivatives-refresh-ls104: $(VENV_STAMP)
-	$(PYTHON) scripts/refresh_derivatives_data.py
 
 
 derivatives-notify-ls104: $(VENV_STAMP)
@@ -230,13 +226,7 @@ audit-live-ls104: $(VENV_STAMP)
 		--json-out $(LS104_AUDIT)
 
 
-derivatives-live-ls104: derivatives-live-data derivatives-ls104-signal
-	$(MAKE) audit-data-chain
-	$(MAKE) audit-symbols AUDIT_REQUIRED_LEVERAGE=4.0 \
-		AUDIT_SYMBOL_OUT=reports/ls45_live_g175_live/venue_symbol_audit.json
-	$(MAKE) audit-data-ls104
-	$(MAKE) audit-contract-specs-ls104
-	$(MAKE) audit-signal-ls104
+execute-live-plan-ls104: $(VENV_STAMP)
 	$(PYTHON) scripts/execute_live_plan.py \
 		--live --notify --require-isolated \
 		--spec $(LS104_SPEC) \
@@ -250,6 +240,22 @@ derivatives-live-ls104: derivatives-live-data derivatives-ls104-signal
 		--leverage 4.0 \
 		--max-gross-multiple 1.75 \
 		--max-margin-utilization 0.90 $(LS104_BOOTSTRAP_ARG) $(ARGS)
+
+# The scheduled wrapper and the operator deliberately share this exact chain.
+# A successful preceding step is the completion boundary; no cross-job receipt
+# or second readiness check is needed.  Real data and execution gates still
+# fail closed inside each step.
+derivatives-live-ls104: $(VENV_STAMP)
+	$(PYTHON) scripts/refresh_daily_data.py --config config/base.yaml --wait-seconds 300
+	$(MAKE) derivatives-live-data
+	$(MAKE) top50-readiness
+	$(MAKE) derivatives-ls104-signal
+	$(MAKE) audit-data-chain
+	$(MAKE) audit-data-ls104
+	$(MAKE) audit-symbols-ls104
+	$(MAKE) audit-contract-specs-ls104
+	$(MAKE) audit-signal-ls104
+	$(MAKE) execute-live-plan-ls104
 
 # Legacy L125 research refresher. The live chain above no longer calls these
 # targets; they remain only for reproducing the previous research track.

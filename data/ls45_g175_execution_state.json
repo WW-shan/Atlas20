@@ -48,45 +48,15 @@
     "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-11-27|87e9b758f0ca7608373d42f0e96974e85f08bc85d612b14f4c4754cd5176a9e4|2026-12-03": 1,
     "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-11-27|87e9b758f0ca7608373d42f0e96974e85f08bc85d612b14f4c4754cd5176a9e4|2026-12-04": 1,
     "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-11-27|ea13cf9259083d8e3d3fb31ea0a91dce2472b348af318f38d555d6f4447da33e|2026-11-28": 1,
-    "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-04|f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b|2026-12-06": 3
+    "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-04|f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b|2026-12-06": 3,
+    "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-04|f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b|2026-12-07": 2,
+    "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-04|f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b|2026-12-09": 1
   },
-  "last_key": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-04|f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b|2026-12-06",
-  "last_run_at": "2026-12-06T03:39:00.755925+00:00",
-  "last_run_mode": "execution",
+  "last_key": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-04|f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b|2026-12-09",
+  "last_run_at": "2026-12-09T11:47:29.825998+00:00",
+  "last_run_mode": "reconcile_only",
   "last_status": "ok",
   "runs": [
-    {
-      "failures": [],
-      "fills": [],
-      "key": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-11-13|2ef4e701d29376ec0073bd589424dbcf30525914f7eb587459de88a263863930|2026-11-17",
-      "mode": "protect_only",
-      "ran_at": "2026-11-17T06:35:20.092878+00:00",
-      "status": "ok"
-    },
-    {
-      "failures": [],
-      "fills": [],
-      "key": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-11-13|2ef4e701d29376ec0073bd589424dbcf30525914f7eb587459de88a263863930|2026-11-18",
-      "mode": "execution",
-      "ran_at": "2026-11-18T01:15:30.057083+00:00",
-      "status": "ok"
-    },
-    {
-      "failures": [],
-      "fills": [],
-      "key": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-11-13|2ef4e701d29376ec0073bd589424dbcf30525914f7eb587459de88a263863930|2026-11-18",
-      "mode": "protect_only",
-      "ran_at": "2026-11-18T01:35:18.105445+00:00",
-      "status": "ok"
-    },
-    {
-      "failures": [],
-      "fills": [],
-      "key": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-11-13|2ef4e701d29376ec0073bd589424dbcf30525914f7eb587459de88a263863930|2026-11-18",
-      "mode": "protect_only",
-      "ran_at": "2026-11-18T03:05:18.318571+00:00",
-      "status": "ok"
-    },
     {
       "failures": [],
       "fills": [],
@@ -1103,9 +1073,65 @@
         "XMRUSDT": 0.26,
         "XRPUSDT": 92.00000000000001
       }
+    },
+    {
+      "failures": [],
+      "fills": [],
+      "key": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-04|f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b|2026-12-07",
+      "mode": "execution",
+      "ran_at": "2026-12-07T01:05:13.576613+00:00",
+      "status": "ok",
+      "target_quantities": {
+        "BNBUSDT": 0.15,
+        "BTCUSDT": 0.0015,
+        "XMRUSDT": 0.26,
+        "XRPUSDT": 92.00000000000001
+      }
+    },
+    {
+      "failures": [],
+      "fills": [],
+      "key": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-04|f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b|2026-12-07",
+      "mode": "protect_only",
+      "ran_at": "2026-12-09T11:24:44.591970+00:00",
+      "status": "ok",
+      "target_quantities": {
+        "BNBUSDT": 0.15,
+        "BTCUSDT": 0.0015,
+        "XMRUSDT": 0.26,
+        "XRPUSDT": 92.00000000000001
+      }
+    },
+    {
+      "failures": [],
+      "fills": [],
+      "key": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-04|f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b|2026-12-09",
+      "mode": "execution",
+      "ran_at": "2026-12-09T11:31:03.474351+00:00",
+      "status": "ok",
+      "target_quantities": {
+        "BNBUSDT": 0.15,
+        "BTCUSDT": 0.0015,
+        "XMRUSDT": 0.26,
+        "XRPUSDT": 92.00000000000001
+      }
+    },
+    {
+      "failures": [],
+      "fills": [],
+      "key": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-04|f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b|2026-12-09",
+      "mode": "reconcile_only",
+      "ran_at": "2026-12-09T11:47:29.825998+00:00",
+      "status": "ok",
+      "target_quantities": {
+        "BNBUSDT": 0.15,
+        "BTCUSDT": 0.0015,
+        "XMRUSDT": 0.26,
+        "XRPUSDT": 92.00000000000001
+      }
     }
   ],
-  "stop_reconciliation_through": "2026-12-06T03:38:54.519805+00:00",
-  "telegram_sent_at": "2026-12-06T03:39:00.755925+00:00",
-  "telegram_sent_key": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-04|f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b|2026-12-06"
+  "stop_reconciliation_through": "2026-12-09T11:47:29.041079+00:00",
+  "telegram_sent_at": "2026-12-09T11:31:03.474351+00:00",
+  "telegram_sent_key": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-04|f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b|2026-12-09"
 }

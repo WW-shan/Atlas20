@@ -1,21 +1,9 @@
-"""Answer the two questions the live chain must settle before it trades.
+"""Read-only diagnostics for execution timing and panel completeness.
 
-Used by ``ops/run_derivatives_daily.sh``:
-
-* ``--check window`` - may the chain run right now?  Exits 0 inside the
-  bounded catch-up window when today's run day has not already completed,
-  and 3 otherwise.  The job is loaded at boot (``RunAtLoad``) so a reboot
-  after the fill point catches the day up, and this gate is what keeps that
-  from becoming a second trade or an out-of-hours one.
-* ``--check panel`` - does ``data/processed/panel_daily.csv`` carry the last
-  completed UTC day?  Exits 0 when it does and 3 when it lags, which is the
-  signal for the wrapper to refresh before spending money.
-
-Exit code 3 (not 1) is deliberate: it means "a documented reason says do not
-trade", as opposed to a crash, so the wrapper can skip quietly and still let
-a real error abort the job.  Exit code 4 is the narrower "today's trade is
-already complete" state; the wrapper still runs the read-only monitor there so
-an exchange-side stop can be reported promptly.
+``--check window`` rejects a future fill and identifies an already-completed
+run. It has no arbitrary late-execution deadline; the executor owns identity,
+freshness, margin, stop and order-idempotency checks. ``--check panel`` still
+requires the latest complete provider day.
 """
 
 # ruff: noqa: E402

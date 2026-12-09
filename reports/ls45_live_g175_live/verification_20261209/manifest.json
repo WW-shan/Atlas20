@@ -1,0 +1,5177 @@
+{
+  "allow_data_audit_failures": false,
+  "allow_incomplete_marks": false,
+  "contract_spec_coverage": "point_in_time_snapshots_not_daily_history",
+  "contract_spec_source": "bitget_contract_snapshot_symbol_map",
+  "cost_bps": 20.0,
+  "data_audit_hard_failures": [],
+  "data_audit_passed": true,
+  "data_audit_required": true,
+  "data_audit_warnings": [],
+  "data_fingerprint": "sha256:73241e5b38044745b078dbb75be4168fc7432bfc4520e171bbc7cfb15741a5e4",
+  "end_date": "2026-12-08 00:00:00+00:00",
+  "engine_capital": 500.0,
+  "engine_end": "2026-12-09 01:05:01+00:00",
+  "executable_universe": {
+    "as_of": "2026-12-08",
+    "fingerprint": "sha256:7c8cdccb6392f0f7e43f5bca63ed959f04dcc1713f671e622d4c2499b45217e4",
+    "input_files": {
+      "metadata": "sha256:8871ad39f2f64cd0fc8d49dc337e0a02e23b14b77718c2db242f51c4274450ff",
+      "panel": "sha256:1b0f165b725da2ffb412001353688bd579a3adfdb3534f8733e430a7da7c8785",
+      "symbol_map": "sha256:ad3fb371ba0d9689db83b32d746f044ed7a7b4e880888d9490e178c7c7977ae1"
+    },
+    "members": [
+      {
+        "bitget_symbol": "BTCUSDT",
+        "coin_id": "bitcoin",
+        "final_rank": 1,
+        "original_rank": 1,
+        "panel_symbol": "BTC",
+        "symbol": "BTC"
+      },
+      {
+        "bitget_symbol": "ETHUSDT",
+        "coin_id": "ethereum",
+        "final_rank": 2,
+        "original_rank": 2,
+        "panel_symbol": "ETH",
+        "symbol": "ETH"
+      },
+      {
+        "bitget_symbol": "BNBUSDT",
+        "coin_id": "binancecoin",
+        "final_rank": 3,
+        "original_rank": 3,
+        "panel_symbol": "BNB",
+        "symbol": "BNB"
+      },
+      {
+        "bitget_symbol": "XRPUSDT",
+        "coin_id": "ripple",
+        "final_rank": 4,
+        "original_rank": 4,
+        "panel_symbol": "XRP",
+        "symbol": "XRP"
+      },
+      {
+        "bitget_symbol": "SOLUSDT",
+        "coin_id": "solana",
+        "final_rank": 5,
+        "original_rank": 5,
+        "panel_symbol": "SOL",
+        "symbol": "SOL"
+      },
+      {
+        "bitget_symbol": "TRXUSDT",
+        "coin_id": "tron",
+        "final_rank": 6,
+        "original_rank": 6,
+        "panel_symbol": "TRX",
+        "symbol": "TRX"
+      },
+      {
+        "bitget_symbol": "HYPEUSDT",
+        "coin_id": "hyperliquid",
+        "final_rank": 7,
+        "original_rank": 7,
+        "panel_symbol": "HYPE",
+        "symbol": "HYPE"
+      },
+      {
+        "bitget_symbol": "ZECUSDT",
+        "coin_id": "zcash",
+        "final_rank": 8,
+        "original_rank": 8,
+        "panel_symbol": "ZEC",
+        "symbol": "ZEC"
+      },
+      {
+        "bitget_symbol": "DOGEUSDT",
+        "coin_id": "dogecoin",
+        "final_rank": 9,
+        "original_rank": 9,
+        "panel_symbol": "DOGE",
+        "symbol": "DOGE"
+      },
+      {
+        "bitget_symbol": "LINKUSDT",
+        "coin_id": "chainlink",
+        "final_rank": 10,
+        "original_rank": 10,
+        "panel_symbol": "LINK",
+        "symbol": "LINK"
+      },
+      {
+        "bitget_symbol": "ADAUSDT",
+        "coin_id": "cardano",
+        "final_rank": 11,
+        "original_rank": 11,
+        "panel_symbol": "ADA",
+        "symbol": "ADA"
+      },
+      {
+        "bitget_symbol": "XLMUSDT",
+        "coin_id": "stellar",
+        "final_rank": 12,
+        "original_rank": 12,
+        "panel_symbol": "XLM",
+        "symbol": "XLM"
+      },
+      {
+        "bitget_symbol": "NEARUSDT",
+        "coin_id": "near",
+        "final_rank": 13,
+        "original_rank": 13,
+        "panel_symbol": "NEAR",
+        "symbol": "NEAR"
+      },
+      {
+        "bitget_symbol": "BCHUSDT",
+        "coin_id": "bitcoin-cash",
+        "final_rank": 14,
+        "original_rank": 14,
+        "panel_symbol": "BCH",
+        "symbol": "BCH"
+      },
+      {
+        "bitget_symbol": "LTCUSDT",
+        "coin_id": "litecoin",
+        "final_rank": 15,
+        "original_rank": 15,
+        "panel_symbol": "LTC",
+        "symbol": "LTC"
+      },
+      {
+        "bitget_symbol": "AVAXUSDT",
+        "coin_id": "avalanche-2",
+        "final_rank": 16,
+        "original_rank": 16,
+        "panel_symbol": "AVAX",
+        "symbol": "AVAX"
+      },
+      {
+        "bitget_symbol": "SUIUSDT",
+        "coin_id": "sui",
+        "final_rank": 17,
+        "original_rank": 17,
+        "panel_symbol": "SUI",
+        "symbol": "SUI"
+      },
+      {
+        "bitget_symbol": "UNIUSDT",
+        "coin_id": "uniswap",
+        "final_rank": 18,
+        "original_rank": 18,
+        "panel_symbol": "UNI",
+        "symbol": "UNI"
+      },
+      {
+        "bitget_symbol": "GRAMUSDT",
+        "coin_id": "the-open-network",
+        "final_rank": 19,
+        "original_rank": 19,
+        "panel_symbol": "GRAM",
+        "symbol": "GRAM"
+      },
+      {
+        "bitget_symbol": "HBARUSDT",
+        "coin_id": "hedera-hashgraph",
+        "final_rank": 20,
+        "original_rank": 20,
+        "panel_symbol": "HBAR",
+        "symbol": "HBAR"
+      }
+    ],
+    "skipped": [
+      {
+        "coin_id": "htx-dao",
+        "original_rank": 29,
+        "reason": "VENUE_UNAVAILABLE",
+        "symbol": "HTX"
+      }
+    ],
+    "source": "reports/top50_data_readiness/latest_ready.json",
+    "source_fingerprint": "sha256:40b6395a6788b6de4dfd8465f78711ccbdaf280011bd9a81c424d669e4f4ba90",
+    "source_sha256": "sha256:2f743082b718162740dcfd5e9278be46929bc45e9b8dc9e19f56389f90818cce"
+  },
+  "executable_universe_history": {
+    "coverage_end": "2026-12-08",
+    "coverage_start": "2026-11-15",
+    "snapshots": [
+      {
+        "as_of": "2026-11-15",
+        "fingerprint": "sha256:f36d22f966f97a9be8e112e4c4e87e4b0568c9442ca8712eba4354f05f816ecd",
+        "input_files": {
+          "metadata": "sha256:cb2eaa4b6f85145dffb5a87f7afc1ca521a3a5e2eaa2b55fa2376f30f0980f01",
+          "panel": "sha256:d64d287ba2a867320c337f77c7921175b661902b15374ba4975919593fcd13cc",
+          "symbol_map": "sha256:7a538b5157036fea03c349968e31ae7c8e10ce16c7c7926497268082a241db53"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "XMRUSDT",
+            "coin_id": "monero",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "XMR",
+            "symbol": "XMR"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "GRAMUSDT",
+            "coin_id": "the-open-network",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "GRAM",
+            "symbol": "GRAM"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 32,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          },
+          {
+            "coin_id": "mantle",
+            "original_rank": 35,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "MNT"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-11-15.json",
+        "source_fingerprint": "sha256:699212a3e7c5c3b9c74607162daeb2b09b357d992e977c64089d1dcc397ef8c2",
+        "source_sha256": "sha256:078fb8f8523c7837df825489f335c4c8d8e11dc453149d0b31cee506d7bc6426"
+      },
+      {
+        "as_of": "2026-11-16",
+        "fingerprint": "sha256:c0abc67735202b4be2d8780471d46c42fc7f745534a3432f395224734d900954",
+        "input_files": {
+          "metadata": "sha256:5b84728ca28f3698328824ddb9479804f5c1de87aa8979c67f1a18149283d9cd",
+          "panel": "sha256:9a4d621594664e629d1844731029bbec5aa337de1d8ec685984c72feaa460d04",
+          "symbol_map": "sha256:305d520122b6c553e29408c979b361df4491b715a936459585f1624e24d7217c"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "XMRUSDT",
+            "coin_id": "monero",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "XMR",
+            "symbol": "XMR"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "GRAMUSDT",
+            "coin_id": "the-open-network",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "GRAM",
+            "symbol": "GRAM"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 32,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          },
+          {
+            "coin_id": "mantle",
+            "original_rank": 35,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "MNT"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-11-16.json",
+        "source_fingerprint": "sha256:c7106e147120d177b1e361432f5c62704dea0bc0f5619d1b84ada432eadae702",
+        "source_sha256": "sha256:e3848c9289a9cf1f5aab6e7a63c144cdd2a20211633a57aa9865673b0ba866bc"
+      },
+      {
+        "as_of": "2026-11-17",
+        "fingerprint": "sha256:fcb3ffd0a11518420374fab5bd0907e826ff30f3f59e9a8b5564285a29b7f204",
+        "input_files": {
+          "metadata": "sha256:dcf9301f487f71116a0d3911b49399ed370fdd3be037c74e5f06efe465ea6993",
+          "panel": "sha256:252ae413bdb8ec4ddfe9ed8f34e228c6768f74706020d3a89cd3e50fe5ce6792",
+          "symbol_map": "sha256:67d90cfdf0c985f52ed11e3e2611a056891bbdeac706b358b2f0a348896633ea"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "XMRUSDT",
+            "coin_id": "monero",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "XMR",
+            "symbol": "XMR"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "GRAMUSDT",
+            "coin_id": "the-open-network",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "GRAM",
+            "symbol": "GRAM"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 31,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          },
+          {
+            "coin_id": "mantle",
+            "original_rank": 36,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "MNT"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-11-17.json",
+        "source_fingerprint": "sha256:c30e9dd5485c6fa6e09d1692816ca677e8fd3d699c71152b396e611510597adc",
+        "source_sha256": "sha256:c3d78b2ec2bc1075c89ddeaf4a3c9807c99b9f5a848429d75cc4990bcc5b369e"
+      },
+      {
+        "as_of": "2026-11-18",
+        "fingerprint": "sha256:23f47772aad92e40ada26dcda01546ddabbe7d293f1b85a251d280b0def1cd0f",
+        "input_files": {
+          "metadata": "sha256:b44bc41aa599d1cc4e3241d8dd5e6b1e2f32f9fedc4cb6d3b35a16a44858a8bb",
+          "panel": "sha256:0b6c93b0feed51f228397e36853fc73a33e92bc0fbcc6d58be2b7100c7f1562a",
+          "symbol_map": "sha256:4c47a675b457b3a5dce073171909f2129a9dc04f1a93938087edc79f1e76072d"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "XMRUSDT",
+            "coin_id": "monero",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "XMR",
+            "symbol": "XMR"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          },
+          {
+            "bitget_symbol": "GRAMUSDT",
+            "coin_id": "the-open-network",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "GRAM",
+            "symbol": "GRAM"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 31,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          },
+          {
+            "coin_id": "mantle",
+            "original_rank": 32,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "MNT"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-11-18.json",
+        "source_fingerprint": "sha256:f4713d5896cd6a24442613c13a97a7be7e20be25170689c3563bbc2a25ea0bd7",
+        "source_sha256": "sha256:79fa65078fac52311ee56efbef45c4171052a2dda38bcc1790bcf7b8f154c471"
+      },
+      {
+        "as_of": "2026-11-19",
+        "fingerprint": "sha256:1cd3929032d3fcdaa4e0bfbbd63dd31009334645bbdfa479d0afd90220666008",
+        "input_files": {
+          "metadata": "sha256:de56e01d66cc55f040c1f8432c33be7c6e3f6deb4a864a2d06faded97379682d",
+          "panel": "sha256:a0a033bfe40d6973dda0743e4c92fe466792cc03b93936d621639feecdea1fd8",
+          "symbol_map": "sha256:4c47a675b457b3a5dce073171909f2129a9dc04f1a93938087edc79f1e76072d"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "XMRUSDT",
+            "coin_id": "monero",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "XMR",
+            "symbol": "XMR"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          },
+          {
+            "bitget_symbol": "GRAMUSDT",
+            "coin_id": "the-open-network",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "GRAM",
+            "symbol": "GRAM"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 31,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          },
+          {
+            "coin_id": "mantle",
+            "original_rank": 32,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "MNT"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-11-19.json",
+        "source_fingerprint": "sha256:eb7bef4385dcd7b46d91fa750d8620819ffebda181c5fcc1e095b77e91da89ea",
+        "source_sha256": "sha256:8d6568d3192d28a316ea7a99f553495bff1c262b074b172db411ad2ea14829bf"
+      },
+      {
+        "as_of": "2026-11-20",
+        "fingerprint": "sha256:b694253d5bc6b037e898f608ee55ccc8fe57c80b4cd098c1a4ee31521ffadc1b",
+        "input_files": {
+          "metadata": "sha256:fe292d6ac53d9060896da49b3b96da5345ef39499343d617c223b82c8ed38e1a",
+          "panel": "sha256:45e5f67de305eda8cbde0be93e3e0ce12cba09073130f5046c2ffab9d63d9a9f",
+          "symbol_map": "sha256:ff6db5118bebc8f9bf838bf9c0a0051ffdce11fc8e4e1a619007cf5b25990f44"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "XMRUSDT",
+            "coin_id": "monero",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "XMR",
+            "symbol": "XMR"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "GRAMUSDT",
+            "coin_id": "the-open-network",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "GRAM",
+            "symbol": "GRAM"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "okb",
+            "original_rank": 25,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "OKB"
+          },
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 32,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          },
+          {
+            "coin_id": "mantle",
+            "original_rank": 33,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "MNT"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-11-20.json",
+        "source_fingerprint": "sha256:9b640c5153ebc211176b9493c5ab34f65e388e2387a8dfa540063b80b1e51aa4",
+        "source_sha256": "sha256:b0f25262a01ceefaae74d44bbc692478199d74ab6427cdc6fcc3cac98b29f70a"
+      },
+      {
+        "as_of": "2026-11-21",
+        "fingerprint": "sha256:543532ae0ee9cf2d0ae78c951c4633e928778f91876673bc81d3f8d6b280bf55",
+        "input_files": {
+          "metadata": "sha256:5436141b121b5372c67dd84e74a9cb352948dfd430c848c5eab40e7db289255e",
+          "panel": "sha256:d9709a2dba7a000f319da2dcade912b647a39a6c387e9e579298d57e282c1cc0",
+          "symbol_map": "sha256:92dc77a1624f92365173a3329ce17c8728a348fb325cf262c42d08118ec3604a"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "XMRUSDT",
+            "coin_id": "monero",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "XMR",
+            "symbol": "XMR"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "GRAMUSDT",
+            "coin_id": "the-open-network",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "GRAM",
+            "symbol": "GRAM"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "okb",
+            "original_rank": 25,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "OKB"
+          },
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 32,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          },
+          {
+            "coin_id": "mantle",
+            "original_rank": 34,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "MNT"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-11-21.json",
+        "source_fingerprint": "sha256:9e30993502332d2b833b38809af1a474b4858ad4f4c7414d26e5fe21d3d1937a",
+        "source_sha256": "sha256:50792658112c3922c2bfff85d3cd661293f6c0c6ad4d0633118f99b8afb3b465"
+      },
+      {
+        "as_of": "2026-11-22",
+        "fingerprint": "sha256:b925096e18135c721e0e25b4d137b02743d6b61be5f5e8573637db92065d5a18",
+        "input_files": {
+          "metadata": "sha256:ebec8d757eae92c31f7e1e21ef9f7ef479a4e714dbdb7b27e485c6bf9a94b1f5",
+          "panel": "sha256:925f7eab8e09c74d2b7be68b653f2e4b1c32c2332c77f78481fdf36e6fa1b181",
+          "symbol_map": "sha256:92dc77a1624f92365173a3329ce17c8728a348fb325cf262c42d08118ec3604a"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "GRAMUSDT",
+            "coin_id": "the-open-network",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "GRAM",
+            "symbol": "GRAM"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          },
+          {
+            "bitget_symbol": "HBARUSDT",
+            "coin_id": "hedera-hashgraph",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "HBAR",
+            "symbol": "HBAR"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 31,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          },
+          {
+            "coin_id": "mantle",
+            "original_rank": 32,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "MNT"
+          },
+          {
+            "coin_id": "derive",
+            "original_rank": 51,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "DRV"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-11-22.json",
+        "source_fingerprint": "sha256:6551e38bc6474e5429dbbb2473c9f0b5320ba4c592475ab9a0bc202fdc984498",
+        "source_sha256": "sha256:a623bdcbc0e9414b1f5ec65d22127df615e14a8a5be94082966660dc13ebb61a"
+      },
+      {
+        "as_of": "2026-11-23",
+        "fingerprint": "sha256:21492e35fe36f7eca84c2d21c2e40c38889a61fbaf52488f17e5fc9867c88a54",
+        "input_files": {
+          "metadata": "sha256:629eda3f8ed58b9a4b451d33b782e7517884e82d1d09c2f5af95ea26fbb806e7",
+          "panel": "sha256:fa0037e50dd3308e827daacebcc6a1111b158239cfc638adcf3e109dcc52a99b",
+          "symbol_map": "sha256:92dc77a1624f92365173a3329ce17c8728a348fb325cf262c42d08118ec3604a"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "XMRUSDT",
+            "coin_id": "monero",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "XMR",
+            "symbol": "XMR"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "GRAMUSDT",
+            "coin_id": "the-open-network",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "GRAM",
+            "symbol": "GRAM"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "okb",
+            "original_rank": 25,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "OKB"
+          },
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 32,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          },
+          {
+            "coin_id": "mantle",
+            "original_rank": 33,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "MNT"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-11-23.json",
+        "source_fingerprint": "sha256:c39730b27d8a7b3e97ef4fef306c37b4fb05c134b75a72fb52b3f2357c9b8824",
+        "source_sha256": "sha256:aa2521bf54eb1f082c5fe533ee0a80cb2a5d3e7645daed3b1f52f530477153a3"
+      },
+      {
+        "as_of": "2026-11-24",
+        "fingerprint": "sha256:7ba6e833bce22941275e23a770c81d1ec491e15dd12e5fce632a45501d47fa33",
+        "input_files": {
+          "metadata": "sha256:5692ffb312122d83f1e426562178ebaee5fc4aab81e2c155d44e7e1c5de698db",
+          "panel": "sha256:b40cc39f74bb484553dd35a888f45b28793b0fea43817fcdbde7bcad6fe9e85c",
+          "symbol_map": "sha256:92dc77a1624f92365173a3329ce17c8728a348fb325cf262c42d08118ec3604a"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "XMRUSDT",
+            "coin_id": "monero",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "XMR",
+            "symbol": "XMR"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "GRAMUSDT",
+            "coin_id": "the-open-network",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "GRAM",
+            "symbol": "GRAM"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 30,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          },
+          {
+            "coin_id": "mantle",
+            "original_rank": 33,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "MNT"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-11-24.json",
+        "source_fingerprint": "sha256:3da1114a7b38be39e5c93924a7e5cbff52986fb4d7d8251b44dd5f7e67f9a991",
+        "source_sha256": "sha256:08c614b6a3de2e29b59168f771e161990b921a7c4d2f4b05f5987e42a54cbf9a"
+      },
+      {
+        "as_of": "2026-11-25",
+        "fingerprint": "sha256:0a808deaf33ccf0d99483260ce78981663c7b149c13e34ba78048a5947bb599c",
+        "input_files": {
+          "metadata": "sha256:30f1abe76a6c7e63716b8579427914ce4584309f2ea38fa73f5a81a400d458c9",
+          "panel": "sha256:9dc6181a3ee166fc6fb57d48f84bd47b03b158c61bca3e07c39d760136e69564",
+          "symbol_map": "sha256:92dc77a1624f92365173a3329ce17c8728a348fb325cf262c42d08118ec3604a"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "XMRUSDT",
+            "coin_id": "monero",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "XMR",
+            "symbol": "XMR"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "GRAMUSDT",
+            "coin_id": "the-open-network",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "GRAM",
+            "symbol": "GRAM"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 32,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          },
+          {
+            "coin_id": "mantle",
+            "original_rank": 33,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "MNT"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-11-25.json",
+        "source_fingerprint": "sha256:c2172be7855613cf193ba8c0d316310da1805b609787756f86c708c8178a864b",
+        "source_sha256": "sha256:97a9f03f0789a9de0470c5f13133cafa1f43e156cbf8ca6bc74280702a230027"
+      },
+      {
+        "as_of": "2026-11-26",
+        "fingerprint": "sha256:43732ba6cae281d66938d8613693488cf9fdee0ec624d2adc86b799478598fcc",
+        "input_files": {
+          "metadata": "sha256:e4003ff180edc85ba3dc1b5c73483dbc6641586efd992784324817bcaa95af0f",
+          "panel": "sha256:d5e0b0932bdf13dc64475ba7cf5eaa32b4351d2a5a81610a900f2d2a0a6349b1",
+          "symbol_map": "sha256:92dc77a1624f92365173a3329ce17c8728a348fb325cf262c42d08118ec3604a"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "XMRUSDT",
+            "coin_id": "monero",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "XMR",
+            "symbol": "XMR"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "GRAMUSDT",
+            "coin_id": "the-open-network",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "GRAM",
+            "symbol": "GRAM"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 30,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          },
+          {
+            "coin_id": "mantle",
+            "original_rank": 32,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "MNT"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-11-26.json",
+        "source_fingerprint": "sha256:e9aeb0b6ed7f975d5dfb60a8c4558a24fdd3ead8de23d92e3df91bbcdffa4acb",
+        "source_sha256": "sha256:c40eefd443a14e0c2872398df8bad0ab6608af09d7e99803e7b17194a1c2b693"
+      },
+      {
+        "as_of": "2026-11-27",
+        "fingerprint": "sha256:674d0cd0f0d1f258f0d6456d9d9e84fd5f3210aebad8f7f93faa74a1e4a05564",
+        "input_files": {
+          "metadata": "sha256:c5067e08d1face925d1de6ef51a705d7786d0d093ef3dc9ee626cf615e5d61c3",
+          "panel": "sha256:2ff946655dda70ee406b43b9c0946ec03f7850befa2414e5abdeb34843160377",
+          "symbol_map": "sha256:92dc77a1624f92365173a3329ce17c8728a348fb325cf262c42d08118ec3604a"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "XMRUSDT",
+            "coin_id": "monero",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "XMR",
+            "symbol": "XMR"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "GRAMUSDT",
+            "coin_id": "the-open-network",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "GRAM",
+            "symbol": "GRAM"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 30,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          },
+          {
+            "coin_id": "mantle",
+            "original_rank": 32,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "MNT"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-11-27.json",
+        "source_fingerprint": "sha256:57ca0f3441590d5cf83567d6ecd9013505aeae80b665599eaa0ac41720610d63",
+        "source_sha256": "sha256:25b8244da2f221e0f0a558aad5e5ca658a67a470ace43c95cd5083a62f88f3b6"
+      },
+      {
+        "as_of": "2026-11-28",
+        "fingerprint": "sha256:7ffe388da203cba6a969e9b2c56ccf9f14cc39453386268e610b0b7635280d8a",
+        "input_files": {
+          "metadata": "sha256:537c0c2341c29000a530c80fe36503c11aca5e6984b24437807b1a1e99116e50",
+          "panel": "sha256:bca51e30e1bad9ee06a86279726cff8299c483a4b7f145c154e2b3200635bc85",
+          "symbol_map": "sha256:92dc77a1624f92365173a3329ce17c8728a348fb325cf262c42d08118ec3604a"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "XMRUSDT",
+            "coin_id": "monero",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "XMR",
+            "symbol": "XMR"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "BTWUSDT",
+            "coin_id": "bitway",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "BTW",
+            "symbol": "BTW"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "GRAMUSDT",
+            "coin_id": "the-open-network",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "GRAM",
+            "symbol": "GRAM"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "mantle",
+            "original_rank": 31,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "MNT"
+          },
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 33,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-11-28.json",
+        "source_fingerprint": "sha256:b0ea1c95addbf4881211a3a0019e92aeb086dd42f1dca5b7b596d54917778422",
+        "source_sha256": "sha256:b41371cb225108c9e3dc290c3330cda70ad00769e53e67d9253678985e5c092d"
+      },
+      {
+        "as_of": "2026-11-29",
+        "fingerprint": "sha256:93027f2954efd0b2c0c7bf5eb4cadd7a8d60050e1f0ea8ca8dbb62f35cd0cf03",
+        "input_files": {
+          "metadata": "sha256:4d850efd4103c3d219ab7c4b99f4a8eccc80114e8ac914160be27ff160a5a46b",
+          "panel": "sha256:646ef962e8581063712930ce864a0b99a147c74c9b13a2c0a543064f287e492a",
+          "symbol_map": "sha256:92dc77a1624f92365173a3329ce17c8728a348fb325cf262c42d08118ec3604a"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "XMRUSDT",
+            "coin_id": "monero",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "XMR",
+            "symbol": "XMR"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "GRAMUSDT",
+            "coin_id": "the-open-network",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "GRAM",
+            "symbol": "GRAM"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 30,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-11-29.json",
+        "source_fingerprint": "sha256:3e0444613acb2c94b954a07d0b9a09da6dbaa344e1bf7626576c427265861aac",
+        "source_sha256": "sha256:ff44de2b9caab00b6594b9a83c2e9f3afeaa274b3d5998d810e6a93bf538cee8"
+      },
+      {
+        "as_of": "2026-11-30",
+        "fingerprint": "sha256:ffe26149f97cf90aa763e13b56fdf01d68a216c3621c633b2a280e118af97bbf",
+        "input_files": {
+          "metadata": "sha256:ca7265448e7da33380cb6e6ae15db947d588a253e2759bb2b48bab9a9bd68fa9",
+          "panel": "sha256:5834867df0c13718f85d8818f304df3646f4dc71bcdbcde8c405642544bf4122",
+          "symbol_map": "sha256:92dc77a1624f92365173a3329ce17c8728a348fb325cf262c42d08118ec3604a"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "GRAMUSDT",
+            "coin_id": "the-open-network",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "GRAM",
+            "symbol": "GRAM"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          },
+          {
+            "bitget_symbol": "HBARUSDT",
+            "coin_id": "hedera-hashgraph",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "HBAR",
+            "symbol": "HBAR"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "mantle",
+            "original_rank": 30,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "MNT"
+          },
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 32,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-11-30.json",
+        "source_fingerprint": "sha256:cd2b779b7c0ecacfb3d38bf1c7921cbcfc3d4ab1cbc6315b0a0603d83d795a76",
+        "source_sha256": "sha256:ecca11485799bc6621ef9c8a5dd06bd1783277e96e109503829959763a37a6a5"
+      },
+      {
+        "as_of": "2026-12-01",
+        "fingerprint": "sha256:ee65244dbc91214e424f8e8817a94f3e6c29cdf125ec510c66d19450ad6a0ae6",
+        "input_files": {
+          "metadata": "sha256:f19b56a0cf4b77ff3644cc971242955838e9c44cad6ea91b73545b5cf2b2d26e",
+          "panel": "sha256:3debf6ff5921a73fc0ce92f0a3f3e8e6368c3fa4a1af63af3bcbb226d64404df",
+          "symbol_map": "sha256:92dc77a1624f92365173a3329ce17c8728a348fb325cf262c42d08118ec3604a"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "GRAMUSDT",
+            "coin_id": "the-open-network",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "GRAM",
+            "symbol": "GRAM"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          },
+          {
+            "bitget_symbol": "HBARUSDT",
+            "coin_id": "hedera-hashgraph",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "HBAR",
+            "symbol": "HBAR"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 30,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-12-01.json",
+        "source_fingerprint": "sha256:8d1669814d14099133709dff4b4e29ea97fd03b4a44a48b18468c1357b2a9f2b",
+        "source_sha256": "sha256:2b723123354c40fa2a89fd7c8fb7d8af3b855ccb6da573c12a34b3ee337d8669"
+      },
+      {
+        "as_of": "2026-12-02",
+        "fingerprint": "sha256:ce117ea4eb1c84a3c970d493f1708edd57c26c48f3b9085854076854b71f0b24",
+        "input_files": {
+          "metadata": "sha256:67e6dc0e77777e3a84e79ec9190e4a51c518f951891d852c20466cb207c7e2f7",
+          "panel": "sha256:5f185d2709c75eaa58c506ad0aa3b14f244c210fbcd8565070b701f8c02ef1bf",
+          "symbol_map": "sha256:92dc77a1624f92365173a3329ce17c8728a348fb325cf262c42d08118ec3604a"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          },
+          {
+            "bitget_symbol": "GRAMUSDT",
+            "coin_id": "the-open-network",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "GRAM",
+            "symbol": "GRAM"
+          },
+          {
+            "bitget_symbol": "HBARUSDT",
+            "coin_id": "hedera-hashgraph",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "HBAR",
+            "symbol": "HBAR"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 30,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          },
+          {
+            "coin_id": "kucoin-shares",
+            "original_rank": 39,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "KCS"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-12-02.json",
+        "source_fingerprint": "sha256:2b6d8b38108ffe6f4a03cbc80c975d07996db1320f7c156d5fff08a741e32ed6",
+        "source_sha256": "sha256:227ddc030ee94a0c1c9f4a69e0793976bc2acb347151d3370b5dcc9943ccf127"
+      },
+      {
+        "as_of": "2026-12-03",
+        "fingerprint": "sha256:ecb9de3fb4a4d9726e569538ed9d84aa476316c6485423bab6e1717a18c066fd",
+        "input_files": {
+          "metadata": "sha256:6b5508063e5c7eaaa298ec679e0d44edf0f3db9f875a5c9965caf2b21c7bed22",
+          "panel": "sha256:af1b263332e6f7faf847abcb195e227a11cf70413342d03201088f73cba0f7fa",
+          "symbol_map": "sha256:92dc77a1624f92365173a3329ce17c8728a348fb325cf262c42d08118ec3604a"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "XMRUSDT",
+            "coin_id": "monero",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "XMR",
+            "symbol": "XMR"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "CCUSDT",
+            "coin_id": "canton-network",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "CC",
+            "symbol": "CC"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "okb",
+            "original_rank": 25,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "OKB"
+          },
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 31,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          },
+          {
+            "coin_id": "mantle",
+            "original_rank": 33,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "MNT"
+          },
+          {
+            "coin_id": "kucoin-shares",
+            "original_rank": 48,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "KCS"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-12-03.json",
+        "source_fingerprint": "sha256:027966ff733ec7d3f944fe225614a072eea5433415f6aba94ef7d1ba149a709b",
+        "source_sha256": "sha256:716a9c92d8d56ab279c652e1745133cde399b5a08c954e4ab179099c163004da"
+      },
+      {
+        "as_of": "2026-12-04",
+        "fingerprint": "sha256:15c64a0071d62bb6f88eb589cf2f68829c2b4dd764b73e087d70082305cdb5c3",
+        "input_files": {
+          "metadata": "sha256:bec97d033c9a779ddaed02084b5cdfc4261060ef7907380e6415808b748dfd2c",
+          "panel": "sha256:5bc7f79e86aa8eafed0e1669b529c34c0e2b4352ccd613102d260502533ec250",
+          "symbol_map": "sha256:8463985091bc1fa9804d808bfd85bb42c6c4a91657475e8629abe54e65b2afd8"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "XMRUSDT",
+            "coin_id": "monero",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "XMR",
+            "symbol": "XMR"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "CCUSDT",
+            "coin_id": "canton-network",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "CC",
+            "symbol": "CC"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "okb",
+            "original_rank": 25,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "OKB"
+          },
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 28,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          },
+          {
+            "coin_id": "mantle",
+            "original_rank": 39,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "MNT"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-12-04.json",
+        "source_fingerprint": "sha256:7deb47cee21d330bca491807771522fadee1ec134cc5849669106d6cacebe6ad",
+        "source_sha256": "sha256:c67815024e2d9c08d5861bd5dfa737187bb53ef25798f1ad424e2937a6900537"
+      },
+      {
+        "as_of": "2026-12-05",
+        "fingerprint": "sha256:131875b6f0545ecf80964be90757033d6a26a0badecaf87bb9d4c5a2b6be1e7f",
+        "input_files": {
+          "metadata": "sha256:97e758ec7f98227b6422323b09d370995db61f52ac4c55519fae5b305bc50f5d",
+          "panel": "sha256:a2c0bf5c2806c289fd4b53c6ee5256712ede821edd1024db22ac3f7d59f51258",
+          "symbol_map": "sha256:8463985091bc1fa9804d808bfd85bb42c6c4a91657475e8629abe54e65b2afd8"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "XMRUSDT",
+            "coin_id": "monero",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "XMR",
+            "symbol": "XMR"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "HBARUSDT",
+            "coin_id": "hedera-hashgraph",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "HBAR",
+            "symbol": "HBAR"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "okb",
+            "original_rank": 24,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "OKB"
+          },
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 31,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          },
+          {
+            "coin_id": "mantle",
+            "original_rank": 38,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "MNT"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-12-05.json",
+        "source_fingerprint": "sha256:998699844e1fd01918b5d5033ce520622b1cfe3ead6481168a5b24703822dce2",
+        "source_sha256": "sha256:3e6868af7914b6d7e0088fc6a4a18d91ce987022764a75dc0ad8e1f02d5b8a69"
+      },
+      {
+        "as_of": "2026-12-06",
+        "fingerprint": "sha256:2309d12c977d923c68b61c4d9e88fa93e586d34f7ca41ff21935ece4d23873fc",
+        "input_files": {
+          "metadata": "sha256:57a4724fb763fe1a0af3aeb699117233bbaf97a52860513aa7634996715b4a51",
+          "panel": "sha256:367ddb8d65e56fbd35352a1281c3ad17fea6d1008e60ff05e841b4bfb44e35e7",
+          "symbol_map": "sha256:a78ac4eb29566a7552bcbcba088fce8f80fcb6639e66f0630a6405397f5bd38b"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          },
+          {
+            "bitget_symbol": "GRAMUSDT",
+            "coin_id": "the-open-network",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "GRAM",
+            "symbol": "GRAM"
+          },
+          {
+            "bitget_symbol": "HBARUSDT",
+            "coin_id": "hedera-hashgraph",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "HBAR",
+            "symbol": "HBAR"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "okb",
+            "original_rank": 23,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "OKB"
+          },
+          {
+            "coin_id": "mantle",
+            "original_rank": 35,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "MNT"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-12-06.json",
+        "source_fingerprint": "sha256:4123573b1bcd54cee5bfccb4ccb7cbb7e975ced6cf50ff9880a38ede41a43bab",
+        "source_sha256": "sha256:cacc4ae9da6df111916ebce37c6cfa98c7f7b6b830c8f69ac5fcb75be1735ef5"
+      },
+      {
+        "as_of": "2026-12-07",
+        "fingerprint": "sha256:9368b5e03dc36e10ce00abf9b2862a7df7e7668baf4c3fb46b6704b10f5a412b",
+        "input_files": {
+          "metadata": "sha256:8871ad39f2f64cd0fc8d49dc337e0a02e23b14b77718c2db242f51c4274450ff",
+          "panel": "sha256:26218eb5d2019ba5704cad39271b7bb59671bcbb957e2bf5e6a433f11065ae14",
+          "symbol_map": "sha256:ad3fb371ba0d9689db83b32d746f044ed7a7b4e880888d9490e178c7c7977ae1"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "GRAMUSDT",
+            "coin_id": "the-open-network",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "GRAM",
+            "symbol": "GRAM"
+          },
+          {
+            "bitget_symbol": "HBARUSDT",
+            "coin_id": "hedera-hashgraph",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "HBAR",
+            "symbol": "HBAR"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "okb",
+            "original_rank": 23,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "OKB"
+          },
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 31,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          },
+          {
+            "coin_id": "mantle",
+            "original_rank": 38,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "MNT"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-12-07.json",
+        "source_fingerprint": "sha256:91ce84bbf2df98e93895f0edac4339f17a369694fcb37e177e8c7b9687de84c7",
+        "source_sha256": "sha256:0dc0bac131db49e4ad1843c3baa06e358c9c85b76514328e61e782a5b92ac814"
+      },
+      {
+        "as_of": "2026-12-08",
+        "fingerprint": "sha256:7c8cdccb6392f0f7e43f5bca63ed959f04dcc1713f671e622d4c2499b45217e4",
+        "input_files": {
+          "metadata": "sha256:8871ad39f2f64cd0fc8d49dc337e0a02e23b14b77718c2db242f51c4274450ff",
+          "panel": "sha256:1b0f165b725da2ffb412001353688bd579a3adfdb3534f8733e430a7da7c8785",
+          "symbol_map": "sha256:ad3fb371ba0d9689db83b32d746f044ed7a7b4e880888d9490e178c7c7977ae1"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "GRAMUSDT",
+            "coin_id": "the-open-network",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "GRAM",
+            "symbol": "GRAM"
+          },
+          {
+            "bitget_symbol": "HBARUSDT",
+            "coin_id": "hedera-hashgraph",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "HBAR",
+            "symbol": "HBAR"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 29,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-12-08.json",
+        "source_fingerprint": "sha256:40b6395a6788b6de4dfd8465f78711ccbdaf280011bd9a81c424d669e4f4ba90",
+        "source_sha256": "sha256:2f743082b718162740dcfd5e9278be46929bc45e9b8dc9e19f56389f90818cce"
+      }
+    ]
+  },
+  "execution_mark_audit": {
+    "exact_bar_count": 0,
+    "execution_price_snap": "floor",
+    "execution_utc": "01:05",
+    "floor_resolved_count": 91,
+    "missing": [],
+    "missing_pair_count": 0,
+    "provisional_resolved_count": 0,
+    "required_pair_count": 91,
+    "resolved_pair_count": 91,
+    "unavailable_pair_count": 0
+  },
+  "execution_mark_provisional_pair_count": 0,
+  "execution_price_model": "market_1h_open_floor",
+  "execution_price_resolution": "configured_snap_within_60_minutes",
+  "execution_source": "signal_ledger_daily_close_next_day",
+  "execution_utc": "01:05",
+  "fill_downgrade_count": 0,
+  "fill_price_source": "bitget_market_1h_open",
+  "final_execution_mark_lag_minutes": null,
+  "final_execution_provisional": false,
+  "frozen_config": {
+    "bear_funding_lookback_settlements": 3,
+    "bear_funding_threshold": -0.0002,
+    "bear_lookback_days": 14,
+    "bear_per_asset_weight": 0.125,
+    "bear_rebalance_days": 7,
+    "bear_short_count": 4,
+    "btc_ma_window": 200,
+    "exit_funding_lookback_days": 7,
+    "exit_funding_min_assets": 5,
+    "exit_funding_rank_min": 0.6666666666666666,
+    "exit_holding_days": 21,
+    "exit_per_asset_weight": 0.05,
+    "h5_leverage": 1.25,
+    "long_buffer": 0.5,
+    "max_total_gross": 1.75,
+    "profit_lock_redistribution": {
+      "lookback_days": 21,
+      "max_asset_weight": 0.6,
+      "recipient_confirmation_days": 21,
+      "scale": 0.5,
+      "threshold": 1.0
+    },
+    "rebalance_no_trade_band": 0.0,
+    "short_buffer": 0.5,
+    "short_stop_loss_pct": 0.2
+  },
+  "funding_last": "2026-12-09 08:00:00+00:00",
+  "funding_missing_policy": "error",
+  "funding_multiplier": 1.0,
+  "funding_source": "bitget-exact",
+  "funding_stress": "none",
+  "index_end_date": "2026-12-08",
+  "last_mark": "2026-12-09 10:00:00+00:00",
+  "live_execution": false,
+  "live_parity": true,
+  "mark_carry_count": 0,
+  "mark_coverage": {
+    "assets": 104,
+    "assets_with_gaps": 0,
+    "assets_with_observations": 104,
+    "expected_asset_hours_sum": 189280,
+    "expected_hours": 1874,
+    "gap_event_count": 0,
+    "max_gap_hours": 1.0,
+    "missing_hours": 0,
+    "two_hour_gap_count": 0,
+    "window_end": "2026-12-09 01:05:01+00:00",
+    "window_start": "2026-09-22 00:00:00+00:00"
+  },
+  "mark_missing_max_carry_hours": 3,
+  "mark_missing_policy": "carry",
+  "mark_source": "bitget_mark",
+  "market_fill_asset_count": 104,
+  "market_fill_files": {
+    "execution/candles/1INCHUSDT_market.csv": "0e6c7a91de261fc512e1746b6d118d15b236b13dad21ffc6734f1139df61b3c8",
+    "execution/candles/AAVEUSDT_market.csv": "6421a466246bc43c84ee68b454a682df53f9d2aa80c86099cd178ff89250f583",
+    "execution/candles/ADAUSDT_market.csv": "d491594fd168d387a44955e3aa987d72246e26a396fa1bf25473bfede178bb22",
+    "execution/candles/AEROUSDT_market.csv": "e67b17b2313e4dfefc7377d0657256ac6293e3f61d33b0a0ef2d953aca88154e",
+    "execution/candles/ALGOUSDT_market.csv": "d4e217f37b504a695129bc6e1f3cb659466c69b9d5718a2ada01ea96567b9936",
+    "execution/candles/APEUSDT_market.csv": "4bb7fbdc5aa5c69367486c0bff6c8030f54c823a94e9ca2dc12dd2ef29fb2085",
+    "execution/candles/APTUSDT_market.csv": "1adbb9e3f23a751d10b6989659eb4c3b073ad32000f077cde264452e822e62ed",
+    "execution/candles/ARBUSDT_market.csv": "457ab42075e47da9f4d67b2a86cfdfd9f16408f5751476439e786fe12c0772d7",
+    "execution/candles/ASTERUSDT_market.csv": "e2946d3f3cd61cc915c3726ff5e4d28881cb9da50f4439471a1826c96437641b",
+    "execution/candles/ATOMUSDT_market.csv": "1f7cea933db5c95c44b3d87de0fa9a33fcac90fb1788a5685160e85b6a3c52d7",
+    "execution/candles/AVAXUSDT_market.csv": "2a2c10ee425286a73a4b013a68fd59c3a7b30596a63d612cfe8716d88e7f8644",
+    "execution/candles/AXSUSDT_market.csv": "a84e33b26797f8094bccb8b7905231448fbc88374d154b455f9bae82f3d61d33",
+    "execution/candles/BATUSDT_market.csv": "74e1497705f740a7e5dd65f2a4a7b06cb7901bf52a38a535ca102e938bea9045",
+    "execution/candles/BCHUSDT_market.csv": "47a3e7ba542d28036ae995a53133c599e121e876e063b3a0ae68d03ad457ce0e",
+    "execution/candles/BGBUSDT_market.csv": "54e5f5c2430e7a6c9cccdb48c1c12370096a31e4ad623a84d950a3b0882edf4b",
+    "execution/candles/BNBUSDT_market.csv": "8a3dccc647b2df2960b11759de52071be89366fa4602f3f88b04a28548ac713f",
+    "execution/candles/BSVUSDT_market.csv": "2d466f39a8c23c63e04e08a9668b707e618db7dc77d86cbc6624c3a5f768e8bb",
+    "execution/candles/BTCUSDT_market.csv": "58d01d411b7d2b02d33e4aef654e042a802eb0e5d5855eb65a9a862884fc4724",
+    "execution/candles/BTWUSDT_market.csv": "40799fd14d3f6ee16bf927bfb0fd901cff399fe29dc95464e3d2f36c270d6c9e",
+    "execution/candles/CAKEUSDT_market.csv": "b705180a03bef8f108fb2768fe8668c6e20f1bbaf0c2798893dc291227b7d554",
+    "execution/candles/CCUSDT_market.csv": "787fe99e298049a4fb4172f1773f8a088b6fb8180b39767888fbd7693ea13ea0",
+    "execution/candles/CHZUSDT_market.csv": "84d824060aedf208e20d9f49cd1bcd1a8254ce38b5c7aafbfd8695bbd057aed0",
+    "execution/candles/COMPUSDT_market.csv": "a3aa678572095a3a541ecec1852f4cd9090f0a6d512d7c9e78ee89b8bf89903a",
+    "execution/candles/CROUSDT_market.csv": "c463bcd28ac998f3ce28bc844122fc1f836934cb9090621c6d34995ee9c3664f",
+    "execution/candles/CRVUSDT_market.csv": "f1ef4c8af245986799f2552b5bea9ffc70f19f1479ea5633f0b7180100cb6fe7",
+    "execution/candles/DASHUSDT_market.csv": "b8b08ffcb7da4f71ee5df42db7a2d880b63c9c0b45da460cd0750a9cd070a5f6",
+    "execution/candles/DOGEUSDT_market.csv": "00bf3226b7cc59cc940d984891576df8584c4eeda463b4ea5ed0977001f4ae76",
+    "execution/candles/DOTUSDT_market.csv": "4378bac8c0e7a0e4d045828a57f7f6a99ee10c5141e7611cdc522e20bfa1b548",
+    "execution/candles/DYDXUSDT_market.csv": "107c1d1d830320ca94fcb62fd45c688d092126c86e1822a88ea73ba9d5ef4b19",
+    "execution/candles/EGLDUSDT_market.csv": "3d2944781d8877071d2bc1670c2331b20722572540e5fac7c9ba7000f6731401",
+    "execution/candles/ENAUSDT_market.csv": "35bf1b243f399fae305fb036278badd5e29e6c3e1d4bea29241328487f2fa28c",
+    "execution/candles/ENJUSDT_market.csv": "1274336f4ce1dacb2f8122cb74563f0be68aa4062f1c601a73b2d14174c405be",
+    "execution/candles/ENSUSDT_market.csv": "51edc580cd9a6c401c82116af5c1dfba47aab30e97f9320fbe10be9f6ff7ca0b",
+    "execution/candles/ETCUSDT_market.csv": "6216548643fc3fec72a8aa5306b96d324f3d2011e9fe6843dde82d737e0cdfac",
+    "execution/candles/ETHFIUSDT_market.csv": "84aa762f1d66273a3ac77c21e3da540fe106ebb42acd90a1c69a327584aec9e4",
+    "execution/candles/ETHUSDT_market.csv": "3cb7b0a8911013bff61775e84deba0f0f7f187ee737a28fd6a1a7fc254f2672e",
+    "execution/candles/FFUSDT_market.csv": "d72064489e3eab263513483c48cb218ccf57f3867dcff91c79a96f8811a527e5",
+    "execution/candles/FILUSDT_market.csv": "098a076f18bcac0bff48ea85cd0aa8e3de44c080adcee667e9fe3883115dbb8d",
+    "execution/candles/GALAUSDT_market.csv": "b4c71f88333723f01497b5e9b594251fd6e49acdbfd16dcf5f6c54accf43b1ef",
+    "execution/candles/GMTUSDT_market.csv": "34cba9cd90150995eba18ff249e59258c378bc6b6eb2547a7e59f47796ff3f4b",
+    "execution/candles/GRAMUSDT_market.csv": "dd044774f38679c01bf8a53290900162d40e8c332cb79835ebb89a8e01378151",
+    "execution/candles/GRTUSDT_market.csv": "6cd9c3364dc7c736f3290afbbad3701f413fbd68567c3f03756b6a4b9d980f37",
+    "execution/candles/HBARUSDT_market.csv": "a4036b062dbdaa01549f2f92f8be8a03a937601e3213e4111bd5fba5b6838711",
+    "execution/candles/HYPEUSDT_market.csv": "921889a23f064510737e464c9fcf351475177a02836499b77641e1b33611012f",
+    "execution/candles/ICPUSDT_market.csv": "c600c63307bc95ba921c7149d3581dbe2cedcc6c169d87bffcec55876e2adf29",
+    "execution/candles/IMXUSDT_market.csv": "df6cf07bc70e56fd8244964ca1729f99a7a55a112532da1b9daf46bb6fd9a238",
+    "execution/candles/INJUSDT_market.csv": "5e4052555cd9c4e689bdcec469fcdc167f872ee9245cbdba9a1db4f575248514",
+    "execution/candles/JSTUSDT_market.csv": "e48c2229a115a36ddd0e40ab0d8ae06db1c9a64dd7331e07c4197b6cecb9cd30",
+    "execution/candles/JUPUSDT_market.csv": "91c33c4cbae94c81eb6bd247918830081a27b33734f4196ceab53a9c86255424",
+    "execution/candles/KASUSDT_market.csv": "686d386a37980aa81c1a700ae857b0d4be1bfab9ff76f3b738f4110df4a090d0",
+    "execution/candles/KITEUSDT_market.csv": "784e171ad5f5754ce86a100257a7ad0efe9f497fb06a6e6ed3eb1bc5bf6d6795",
+    "execution/candles/LDOUSDT_market.csv": "2691df580434a5b730d3cc028ec1508ddc64a57a036c2dd87395b3a9f8d28f29",
+    "execution/candles/LINKUSDT_market.csv": "e5cc435598c7b25577b1f576172a2c8e41f7fb71313e41c8ec1fb9aa442ff293",
+    "execution/candles/LITUSDT_market.csv": "caf6ee474d6e86aed229b1e43ff646e3d457ae7585e52c3ee52a49686c1088d0",
+    "execution/candles/LTCUSDT_market.csv": "8bef6cd444b1c43ff74e2e36386da806100f97aa3a2a4b261199633ae8160bdf",
+    "execution/candles/LUNAUSDT_market.csv": "42f981dc32d4ae83d5d424e394d5eab5d82c43b764e608d5b8bcf5eec2476590",
+    "execution/candles/LUNCUSDT_market.csv": "bd4d546ef131bfaeec059e0c8c8cbe436c26adbe3b1f3cd919e325d38376f60c",
+    "execution/candles/MANAUSDT_market.csv": "b156703740bf15efb1a3bb923bca447b89f6ea332c7292fe896808b6d38bcea3",
+    "execution/candles/MORPHOUSDT_market.csv": "a76fd711df0e459e0304a43dea879e60871dc85fa18cae5cd19a7603dd32ad41",
+    "execution/candles/MUSDT_market.csv": "896723304268b7f1a025d2a07a18439cd6b01732320e025ee4c5e7b7841143b2",
+    "execution/candles/NEARUSDT_market.csv": "b0ba821c7aa7a670cc9d1a22e51cf2b4b10f087cceb925c2b233caea0ee602ce",
+    "execution/candles/NEOUSDT_market.csv": "827e70b033f5251195070607ec8d0d2e73dd4d5d494e4942e7644bc4fbcf6195",
+    "execution/candles/NIGHTUSDT_market.csv": "c7144073b7b5a1630f77fee6c2571c80875da79e0934eea4fc95c719c0091ef8",
+    "execution/candles/ONDOUSDT_market.csv": "a8d1233b02c09a91c23c4890ce04483156be76fd6a1b93646d5923da4694182e",
+    "execution/candles/OPUSDT_market.csv": "80c475381c3d522f267dda96f3e23f7ec89b063561a1c92766694e8c3d3dd98f",
+    "execution/candles/PEPEUSDT_market.csv": "871622dc207551fb4e6b6c1699473fd676407e93a0d19b1568535f14e557a771",
+    "execution/candles/PIEVERSEUSDT_market.csv": "638f7ded489412423506cfeec10bd68f03f6d7050acfab080c7f5b40fd119658",
+    "execution/candles/PIUSDT_market.csv": "f55f64de5974914f52603825a870a4746d48b4ac5e7b68344d423bd5c468b4cb",
+    "execution/candles/POLUSDT_market.csv": "31c08e68beebf0734a1642028da350f2e1c819a911bbc1f9132b53a756151de6",
+    "execution/candles/PUMPUSDT_market.csv": "52f4d65214ba25d9c36ba675c6b9bcda418984732207eec578b2f497111a99b2",
+    "execution/candles/PYTHUSDT_market.csv": "3b21a5fbc069dd180d57c3ac649310b6ef2249baa603e4f01a25a3cdff7c5fab",
+    "execution/candles/QNTUSDT_market.csv": "11cea31ca2900521fa292718150b902f3ea5525695e89f60ef3c0544885dc6d2",
+    "execution/candles/RAYUSDT_market.csv": "f4886385e06139dcb5005016bf1fe2fce6551a03a263a2a835ec69d4d754a7ad",
+    "execution/candles/RENDERUSDT_market.csv": "a1e106b2f2dbf30f6293ede846592b2627f94620530d6e655f130d3970ced939",
+    "execution/candles/RUNEUSDT_market.csv": "a0bdc0eebc65288bc48f58b907d00bdd0d8d1075e25f68d0ac3c37ba0c81638d",
+    "execution/candles/SANDUSDT_market.csv": "a76460f60de7b405965d2e7c7f871c1f1e143e09c012e91648cacec5e780da1b",
+    "execution/candles/SEIUSDT_market.csv": "8d37454f4d9957ad7ce105092032c564c70c0aa0eec1300f2b10be0f73809790",
+    "execution/candles/SHIBUSDT_market.csv": "6b0b3f4bdac3a9eacb90ffcf0c25011019301f7e6323a3cb4f98e9c9b6ab50ef",
+    "execution/candles/SKYUSDT_market.csv": "028a93a778c92e0d34bef1d95f8c635fb1df662ba7f32f50c2286e5252815b25",
+    "execution/candles/SNXUSDT_market.csv": "f9e4400521a9f11a201f1062580d798a28750ff982432ca1f3bb62f55679d020",
+    "execution/candles/SOLUSDT_market.csv": "692eaae205b81675cfc31f40ee2c6d8ec1ebac47a9029ede6b1917a23bd64cce",
+    "execution/candles/STABLEUSDT_market.csv": "d7e2f583c540b99ea7a5c85f2a5635c0808dde277b5d94db69ff453c9771fb4c",
+    "execution/candles/STRKUSDT_market.csv": "111f6a9e601b9a1445d38eeb9045bfe81e3e86427c25b161f4a99b4d22355742",
+    "execution/candles/STXUSDT_market.csv": "cb8c1ce4a02ff9db8b29509e343def1c5fd7b1ef7fc7037a6e16e40c790771ae",
+    "execution/candles/SUIUSDT_market.csv": "9e698abf62b214ccf042afd8e9571d4272b122b3ed665943b4aacf00e506ef78",
+    "execution/candles/SUSDT_market.csv": "ad51833175a7509f4f6af5d1df3d3fd825289bc3494e00ea53a9d61988f95ee7",
+    "execution/candles/SUSHIUSDT_market.csv": "51f8735e1fc567beae88612672b3a69d3632e0f3db0d0bfdcab2019d4a2ff6fa",
+    "execution/candles/TAOUSDT_market.csv": "08345ac8cc7728138a148ded4e506cba6e2aaebf4538604d6c16b49cfbf87e8e",
+    "execution/candles/THETAUSDT_market.csv": "3b49db1199ee0a683bebbe57d63b48b9b2c67a859edd97edc99757fad54fcfc0",
+    "execution/candles/TIAUSDT_market.csv": "d1d266092e535f175d813ab1e95b40bca9f30c6cd66bf39497366a1a6405da07",
+    "execution/candles/TRXUSDT_market.csv": "b756a71d723b1204beec1c0f8725388b43204f613be503ee108f6efdac40a6c0",
+    "execution/candles/UNIUSDT_market.csv": "2f99d10505a6a7141e2a8ebbcc366f2d296318ee0008345c28a988a3d3a389ec",
+    "execution/candles/VETUSDT_market.csv": "28a97994a5c6fddb19e9c436aaf3a5008a388f180fb0182a72b258bf113e80c5",
+    "execution/candles/VVVUSDT_market.csv": "7f6142a7b51b6abd8a28a3f2381691394f8dc9473f48d24fdd109ff05b70860e",
+    "execution/candles/WLDUSDT_market.csv": "983d365f1aed5247e5f2d85daf23212bc63596681d1847c94919d39652c9a278",
+    "execution/candles/WLFIUSDT_market.csv": "d666d6fecfe3ceb6eaf6a95e550cd8701cf9de2f55886f2e137402238aa0792c",
+    "execution/candles/XLMUSDT_market.csv": "0f091a4176e28e3413a789ee496161dce22df78d327189e1fe6aa2a88df3131d",
+    "execution/candles/XMRUSDT_market.csv": "168f7c1986897b7854dc85d0b4e004c4f7bd7e732894328fcbc8067c054fde4a",
+    "execution/candles/XRPUSDT_market.csv": "cd87168b5663a60e57783fd7a1a01832889b4a9809366e37068034827f11847a",
+    "execution/candles/XTZUSDT_market.csv": "210c5e38770588125421dd1051ba8962400ca34f434d64cc6abd30981c6f020d",
+    "execution/candles/ZECUSDT_market.csv": "4b1704d94afca97e79606b78d2c7b4f0aa2fdfb13727c05f99e6711e3838ec80",
+    "execution/candles/ZILUSDT_market.csv": "9708edbe140ba3a4b2e1a939c199bf3a66004d824a65d351b70dadd5a2e7c4d8",
+    "execution/candles/ZROUSDT_market.csv": "808733d060225a7664b7cfea0a66258e20992863d8be046468d8e35ba57cc984",
+    "warmup/candles/1INCHUSDT_market.csv": "6788e16265ec81a1711baca8d1d8964fbb892acb02cd3ed187ca50e0eea82776",
+    "warmup/candles/AAVEUSDT_market.csv": "71441b413d10c2e3cf129d3c1298e7f5879140828d1097619d9dfd7782b2e36d",
+    "warmup/candles/ADAUSDT_market.csv": "e1db8986c97eb6961ded40abf9e8acbde9b25585af20bd90139229bcd79a97d4",
+    "warmup/candles/AEROUSDT_market.csv": "d01a98ed56cdf3cdf87330af9cb8b0848a1245eef6e6e433ae32976d1e0e00c8",
+    "warmup/candles/ALGOUSDT_market.csv": "f9e93d92b06497d0c7ff0bb2e49a971e5b2d9eaf5d3d94db9bc910b035ead6c6",
+    "warmup/candles/APEUSDT_market.csv": "0ba3e8e52472af7943d9caebd99c31dcbde8c5adaa0a0a397b9c194ade099473",
+    "warmup/candles/APTUSDT_market.csv": "b38f44153d3a6c8473cdf7884dce1ae4e90c7b1399da39a236bf64501629b658",
+    "warmup/candles/ARBUSDT_market.csv": "bd040841a1403e86303ede75949b7ba2559fb27980948753eb012682831b6a4f",
+    "warmup/candles/ASTERUSDT_market.csv": "08a4776e3ef8f1018d0f802fcc30d673002f2b95be3278e29fd531d10de80f77",
+    "warmup/candles/ATOMUSDT_market.csv": "33a3c83c40fdc5cd4b1541769d02f894ccb8cd4620033d26201667a3547916ea",
+    "warmup/candles/AVAXUSDT_market.csv": "3c38df33e1d5c14d77bf43cbbd8659d23ef2ee943455f7da80c50b178ad0c754",
+    "warmup/candles/AXSUSDT_market.csv": "f1fedd8ae8228693b31cdf0dfec2dda306968dcf294964f6b2badaecf623b16d",
+    "warmup/candles/BATUSDT_market.csv": "3a4bb63a417f482ca50c7ee68bd17266ac91a827b24d36c7691529ec1c78ff12",
+    "warmup/candles/BCHUSDT_market.csv": "3bb08deeb6ff6076c86864a065997e259117a473f8b3528a5e043e73af84316c",
+    "warmup/candles/BGBUSDT_market.csv": "2ffa7360b0964cdc38c4be8f1abe7444636fcbbbaf1fc0a78d3326b3a9e91d8d",
+    "warmup/candles/BNBUSDT_market.csv": "873abc5358b48c9ffb1d9c97f0d07e8776e3d30fa73488f8112ab93a813571d7",
+    "warmup/candles/BTCUSDT_market.csv": "a44025fe9eab354488fbcdfbe1e9f1b379439e94d9c138cc72393394dfa66596",
+    "warmup/candles/BTWUSDT_market.csv": "d8297bca0919bb8f4a31d98ca751ec7b5a0f81a590948ab6933ab08a8f8ff7de",
+    "warmup/candles/CAKEUSDT_market.csv": "69decf9f29cc5b006de32c3b7202abb44d14b435aa98190bb4f1664b3444ad31",
+    "warmup/candles/CCUSDT_market.csv": "9f0bd416eb05d649fd6b2a647c080cff3d3c1b219085e8a6c5570f408bc02753",
+    "warmup/candles/CHZUSDT_market.csv": "7dc6363438856db13c3c3590d39622664441f8b4dc315d3ffa0934b11b5866c8",
+    "warmup/candles/COMPUSDT_market.csv": "ca6f04dc4a537771af817c5a87e2e51fa44445b6b7ecbad5c720e50180242ff3",
+    "warmup/candles/CROUSDT_market.csv": "9452f5a5ad845e9a96f6e64cf67a187934bc9332760d3de0f89bc3315a608b33",
+    "warmup/candles/CRVUSDT_market.csv": "eee47c06fc6ac79af1d0198b9f3a397d285c4feb138b995f2d3a1be99eda3b51",
+    "warmup/candles/DASHUSDT_market.csv": "4e84f439d61238af566979672de4488e781941cc85e86676278e962ecd7f28a4",
+    "warmup/candles/DOGEUSDT_market.csv": "56a6dec5226acd8e4391cdf8586f7b09748b01e34defc956ffb3ee32d7ef254f",
+    "warmup/candles/DOTUSDT_market.csv": "148f995ac0c61938eff042e4d75a14cc419a11c00c82c592f1c7db8a3055643a",
+    "warmup/candles/DYDXUSDT_market.csv": "a05a7ac2c6449c385e1bc25787707aef67be122e33d9f1e9ecf7dea643e87183",
+    "warmup/candles/EGLDUSDT_market.csv": "16aaebe11d4d50b593775742782707863a4886b2ed8dbe6dfebc40c826928150",
+    "warmup/candles/ENAUSDT_market.csv": "1366f23eba15ff2cbafda9cf4f4efcbdad8624dadaced467163376a89d891bba",
+    "warmup/candles/ENJUSDT_market.csv": "4b68419975803b096105ead8d14f1a70843f672e7acdc3b28b85d1603a29794f",
+    "warmup/candles/ENSUSDT_market.csv": "ac7239d944b75a052c6663ff6b24f075b85d09617476c0ae0c25259a69d330be",
+    "warmup/candles/ETCUSDT_market.csv": "272b7bdb30f4ae0142ad47d9a8aa82b61e1d3299cba093695e5add08a2cc734c",
+    "warmup/candles/ETHFIUSDT_market.csv": "9cafa0d2d74a8c3eab41b9dd471730e2b249ccc242bf8ed8da1dafc76c849414",
+    "warmup/candles/ETHUSDT_market.csv": "1d4e812ae185883d7547317f5038ba2997e0f6ec25b00bae315be26284cd87ae",
+    "warmup/candles/FILUSDT_market.csv": "3442bd345e50a622dfa5e4bf3b337cf36f031b3bf95d922f456641c870f583b9",
+    "warmup/candles/GALAUSDT_market.csv": "07de71ef94e0f110c89427b95acfee729a1e8cad0bf5db26794846ebdca9584b",
+    "warmup/candles/GMTUSDT_market.csv": "246643c6c2040e8d93fe387f33977b7ed86f33be706f68cac2565cd9b2929e24",
+    "warmup/candles/GRAMUSDT_market.csv": "4578dd8bdfb738ee5c0a935aed9bc740cf5f93a0ccfa249335e7d15ef804af8a",
+    "warmup/candles/GRTUSDT_market.csv": "76c92089935094333c30abe8d1af69e553fc87a026a330245f53f2ebc21e9e5b",
+    "warmup/candles/HBARUSDT_market.csv": "b849d58b0cc25c31d4073ded9d06b5ede362255d51627f670378a4e5bbdf8d0a",
+    "warmup/candles/HYPEUSDT_market.csv": "52cf9f43dee93b01096752f3577563b3c99e2bf3fd035c76f27e0e0f4f772124",
+    "warmup/candles/ICPUSDT_market.csv": "2245757eb46c55b9b7c277152a2238becf126dc1536b35daee9efbbb862480b4",
+    "warmup/candles/IMXUSDT_market.csv": "3bd54b7ac90d32ed05974b04e9bc377c9d5f7b0a7540bd0d313fbbd6b8c54072",
+    "warmup/candles/INJUSDT_market.csv": "296c70fde6e95ed4a71d5dd6ee2cbda3ababd74984a9c82e1e1a448e2b6400f5",
+    "warmup/candles/JSTUSDT_market.csv": "e09132b801bc9402eb4c57f985df9a093583520359e884564593b48917f41d5b",
+    "warmup/candles/JUPUSDT_market.csv": "0a4a8dc6dfa1152517ccaf991d0c410b10ad8f559e960c242a5092dfc4249877",
+    "warmup/candles/KASUSDT_market.csv": "1f52c50ec2a948eb4f291dd46912288234753c0d68f2254a7b3e74b6f4784e06",
+    "warmup/candles/KITEUSDT_market.csv": "fff6c8d2d9729ef2832a8a5afa0af7bb78e15ec22fb145342e26b862699ef85a",
+    "warmup/candles/LDOUSDT_market.csv": "13a1d907dd655c55e335998fd19f43e145dbe2e683df9f45d4ce8fd25a92e78b",
+    "warmup/candles/LINKUSDT_market.csv": "421a38690d80a482a47e7f2eb9c8347b08d09af68d5c3350b78f6ee4b9ceb9c0",
+    "warmup/candles/LITUSDT_market.csv": "b3a3d85a73eed21ff55a0bede65318854491e771e4dab66245fd84c00ddc1ed4",
+    "warmup/candles/LTCUSDT_market.csv": "86642e5071d590bade53ebe738c69bc2a9318f7ce402f06324969aec9057cc6d",
+    "warmup/candles/LUNAUSDT_market.csv": "0b84f2703075cc5e4ed5ed2f9f47940812547d91a569b67c1615f80962c17d0a",
+    "warmup/candles/LUNCUSDT_market.csv": "ea5235f4ac19e6778d236f95e994f77ec6ee57436f61100d9ac7e98c539f3459",
+    "warmup/candles/MANAUSDT_market.csv": "a48f22a5e376ed79b6688b1218b393cc1618ac0f6b6532640a627b7ff86e55b0",
+    "warmup/candles/MORPHOUSDT_market.csv": "4c9861f57ce9a67767439c364a78f5c165869552c8938f07d0fd176efcea199f",
+    "warmup/candles/MUSDT_market.csv": "5a6e9af5a83285c974602a73773443a34d7bec346485591eb7fb719ccf499502",
+    "warmup/candles/NEARUSDT_market.csv": "f582db197b5d55153bccbb5b23be8dba17654fcdacd50b6c80e9595da7135da2",
+    "warmup/candles/NEOUSDT_market.csv": "66eb14bcde05f645158f381ed7aa4a75d007e1c936140a1a5aab1599f96a67ec",
+    "warmup/candles/NIGHTUSDT_market.csv": "84738f069de20d21e5ac182da6ae4738ed155c8533801a445c0399ee05f4767c",
+    "warmup/candles/ONDOUSDT_market.csv": "55a3367f593c40b6ad3049a12d39081059db9236d56751f87ce5ff4cdbc57c79",
+    "warmup/candles/OPUSDT_market.csv": "481dc5ac1b8033bfe8c5c02c7624bdb456179a9f5c1784701bda07f381b4ecf5",
+    "warmup/candles/PEPEUSDT_market.csv": "09956758d4c70cb701ea9aa3694004e975cef021a26c04f4be8f51c7e15c967f",
+    "warmup/candles/PIEVERSEUSDT_market.csv": "1114dfce190c3f19399bea5ebeabd5ceca83d4a6e29d236058da80ee2210d56a",
+    "warmup/candles/PIUSDT_market.csv": "febcfc0e216668efd8cd83245c5c4aa9295b6970f9a14ea98f70cef6e74a2626",
+    "warmup/candles/POLUSDT_market.csv": "de23cece9e521d31792465a53e203b3674bc58f5c03cd7a5b9bca0331278691d",
+    "warmup/candles/PUMPUSDT_market.csv": "21a38efdc8f2727117aa7c9dc586d9c8a816bd7fb6b61aff0bd1b932626426cb",
+    "warmup/candles/QNTUSDT_market.csv": "25ef9e71adebfd47f87b0b783535f4ba949f02713903457bd2f38932052f144d",
+    "warmup/candles/RAYUSDT_market.csv": "aed1d6ca921e96eb54333ad42e57299bd9bd63f31b23e027a9cd9be0245255b2",
+    "warmup/candles/RENDERUSDT_market.csv": "bb9e20bdc673977ef477307eaf36c5405851c2566a36821e9466b2eaa250d4cc",
+    "warmup/candles/RUNEUSDT_market.csv": "be63b1ee62c06d8c1b4ab95002778e14914a9b6ef032614bd5162fd1fa612527",
+    "warmup/candles/SANDUSDT_market.csv": "5fb5ba1b1899f405b6f4047a2ae0b9c03d16821ad3ce1c4b40b5bc65baff93cb",
+    "warmup/candles/SEIUSDT_market.csv": "8c8f3b53e6b6411e07d27cf716611d7d13a645681a269f9c244f0f4d6cbd4e8c",
+    "warmup/candles/SHIBUSDT_market.csv": "dd5638f7bf04002fc0e30500b289c5c1c04cb3d402631cc62e3f64160b3cb744",
+    "warmup/candles/SKYUSDT_market.csv": "9d307526abbb5322faae47848323d32baefc3c83b05153f55e4065713b2e9a17",
+    "warmup/candles/SNXUSDT_market.csv": "4650fda0ff077fd069cd58a60faf2bf6524958b807e2157746b8fda537cfd376",
+    "warmup/candles/SOLUSDT_market.csv": "66271b077b3395b0039891e273456852a8f4b65efd5fad1c8bac2af3c2939518",
+    "warmup/candles/STABLEUSDT_market.csv": "b1b717e368bc0de0bb415dd61ecbc46d56f20dc3c3de262d73a82f9cde27899e",
+    "warmup/candles/STRKUSDT_market.csv": "f3636a8ad04031d5d8ef50f7a928bf933a91999b2b56ad04bf3b45a99f442d5c",
+    "warmup/candles/SUIUSDT_market.csv": "79b58742931bbf885d672520cc7a6295b9594324b831ede91c8f948de9e5d102",
+    "warmup/candles/SUSDT_market.csv": "ef01e3da4ec4aa23e5c4c7037034449ee54af037e865504c0fad911904cec042",
+    "warmup/candles/SUSHIUSDT_market.csv": "ce16994b7426808beb00e80f5c61f563aa451221e63696041462852c50847a68",
+    "warmup/candles/TAOUSDT_market.csv": "e8b8162e29dfacaf48f0d44eedc6ba92189ef2ca3f5d895d0d2b6f69b639a3c0",
+    "warmup/candles/THETAUSDT_market.csv": "18b77e195b17eb61f0ad963fe088f720340527cfdac4f6f2acef0e32d7ab2f8b",
+    "warmup/candles/TIAUSDT_market.csv": "b67c95f8e3fcd0071b545078bf096fcb50521edf435a74539be524268018c56e",
+    "warmup/candles/TRXUSDT_market.csv": "6091a486f6aa061423ba1eafe9a65c5fece5d7c016b630c724b15162f1c41787",
+    "warmup/candles/UNIUSDT_market.csv": "a183c21f6d21ec6f9eda66673fb54d5199edc116a1b9cd431c535f7238678ac0",
+    "warmup/candles/VETUSDT_market.csv": "10420572797117c5f3808d103ce4c80d696984881d5b5c2d1158cb7c210e67f0",
+    "warmup/candles/VVVUSDT_market.csv": "646b43e7e42a553014450723ecbf3147f0e170aeb481d68dcc2a3a8f393d46c0",
+    "warmup/candles/WLDUSDT_market.csv": "8815b2a2b5bd37bedf6a7d248f23d6a8c53fb1c6472ef160a782de97f91957f6",
+    "warmup/candles/WLFIUSDT_market.csv": "c953809e102b10b00364c2d7c7f65cffbf1efd7ad5f30a7563714a1fc6f445b7",
+    "warmup/candles/XLMUSDT_market.csv": "7e7ae1bfed9bf539ec4bbb03950b95a8561a8194ffe5e98c4a180f644935adf2",
+    "warmup/candles/XMRUSDT_market.csv": "61f3bffc94a0d62fe242d385a021f5a36541e43df55ffc7e01abab4902135539",
+    "warmup/candles/XRPUSDT_market.csv": "67ec933843a867f6e32760482d071474fcffbd4718461b44bf00eaaefee5301e",
+    "warmup/candles/XTZUSDT_market.csv": "52ebc69bc314406fee4eb194a74861dfe0cc5cf9669d72c30404812f164f1fc7",
+    "warmup/candles/ZECUSDT_market.csv": "ba200ce1a98fb827391fa3f4dab90b1518dd74743166204a4846aacce4e5261a",
+    "warmup/candles/ZILUSDT_market.csv": "04a841e410ee85bcb24bfb500adecb39e35a752e93876e11c5ed93abc90201a4",
+    "warmup/candles/ZROUSDT_market.csv": "d1edf226279b01c77d6f6caf27606c0a3188065fe0ccc6c6e1ba2ea482fcc5ac"
+  },
+  "market_fill_fingerprint": "sha256:d683c597e2b2b1c0c7f97ecff450e3c63a22bc983a85476c41f777a697596fb9",
+  "market_fill_missing_symbols": [],
+  "max_margin_utilization": 0.9,
+  "max_total_gross": 1.75,
+  "min_rebalance_usdt": 5.0,
+  "normalize_isolated_margin": "daily",
+  "raw_dir": "data/raw/bitget_derivatives/merged_oos_20261112",
+  "research_only": true,
+  "research_track": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090",
+  "short_scale": 2.0,
+  "short_universe": "top20",
+  "signal_end_date": "2026-12-08",
+  "signal_trial_id": "PR2026-11-LS45-H5-LS23-PROFITLOCK-STRONGER21",
+  "spec": "docs/superpowers/specs/2026-11-13-h5-ls23-profitlock-stronger21-design.md",
+  "staleness_hours": 1.6386828922222223,
+  "start": "2026-09-22 00:00:00+00:00",
+  "stop_event_count": 0,
+  "stop_fill_model": null,
+  "targets_file": "oos_targets.csv",
+  "targets_sha256": "f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b",
+  "track_spec": "docs/superpowers/specs/2026-11-15-ls104-g175-m090-live-design.md",
+  "tracked_spec": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090",
+  "venue_leverage": 4.0,
+  "warmup_data_fingerprint": "sha256:8035ce8df3b1162e804d8148ec7e21aefecf140fe2413c99acd8fdbcae0d597e",
+  "warmup_mark_coverage": {
+    "assets": 100,
+    "assets_with_gaps": 0,
+    "assets_with_observations": 100,
+    "expected_asset_hours_sum": 2915593,
+    "expected_hours": 41379,
+    "gap_event_count": 0,
+    "max_gap_hours": 1.0,
+    "missing_hours": 0,
+    "two_hour_gap_count": 0,
+    "window_end": "2026-09-22 00:00:00+00:00",
+    "window_start": "2021-01-01 00:00:00+00:00"
+  },
+  "warmup_mark_file_count": 99,
+  "warmup_mark_files": {
+    "candles/1INCHUSDT_mark.csv": "529931841f2b29740885d2c1ade5482f111ac9ac44f2b446f439525747892449",
+    "candles/AAVEUSDT_mark.csv": "73ea86812a6014a076d6e2a577a8f52986e5b047ec3212230c246ba110f137ee",
+    "candles/ADAUSDT_mark.csv": "449448822480f268afa40559eba2e25bd51746b823202d5df57de4d19bbb28dc",
+    "candles/AEROUSDT_mark.csv": "7cfd58f46ac9d91b21013114d720af5566eb1331943bc5d994fabf7b53802655",
+    "candles/ALGOUSDT_mark.csv": "01ae4800df8be25132b8102002f3aae252364b736c77e727c94d3c0058bfb70c",
+    "candles/APEUSDT_mark.csv": "5fc7e108a5a68751d3505d0fc876100f3e383a551a1aa58174b2a06acfe8ad37",
+    "candles/APTUSDT_mark.csv": "0192c1bff52416c5b6a75d1f022f4a92ddade766c5348ff29249c1bf43a50075",
+    "candles/ARBUSDT_mark.csv": "fa60e8131e64f982fead87d33eaf624b77e4aca21f80bc983c935058cc673266",
+    "candles/ASTERUSDT_mark.csv": "6b31790a0f87887bdf999077486e842f5ced6e21f90a082962edbd98f1c4b591",
+    "candles/ATOMUSDT_mark.csv": "1b852e4e47f65868bb61c0844e5b9145d1085dfbdf4122eda237bedfaa2b647c",
+    "candles/AVAXUSDT_mark.csv": "7b841fe605f6d139f1c65e620b108327e8cb6521c5625c215310d7bcd3c1b152",
+    "candles/AXSUSDT_mark.csv": "bbea1b4cc02447c191b365f7a773fb1eaa49e5b8c40e44aaa2a550de668d7b6f",
+    "candles/BATUSDT_mark.csv": "e2b4bb540ca84f8f76fa5255ac813b1cc209e0803ce2eb419a5374023ee576f8",
+    "candles/BCHUSDT_mark.csv": "874a957e6fffdc393fad587ca183ebe973cb4828a3fe04ca6b76bc8bf8ef33bb",
+    "candles/BGBUSDT_mark.csv": "da5182f54b02117b530cdcebaa353e2aabb2ae1c704b6e4b87995386f4e51060",
+    "candles/BNBUSDT_mark.csv": "798a50d0549c73157d559f4e95c56e8d544abbaa38f8105d08a55468f97caacd",
+    "candles/BTCUSDT_mark.csv": "89ceb34c483fbe6a77232c359fbfe9c27ecd94088789e9a44953aa9111df3c2a",
+    "candles/BTWUSDT_mark.csv": "21536204004a0d72893225b023f73b56daeab32300fdd8b8e6b36e65fcb7c03a",
+    "candles/CAKEUSDT_mark.csv": "d5703a74191639f54e4d147494acdac4dd1583858e34ebe95f350ad2932179bd",
+    "candles/CCUSDT_mark.csv": "edaaab6fd42330c50d6e360c767187c3ba2acef1f349e905617902e56b726899",
+    "candles/CHZUSDT_mark.csv": "d2d48b8cc154281d88bcadd208041935b0f1578e3a8083f1da854e51eeae3d80",
+    "candles/COMPUSDT_mark.csv": "301842b045d5cfd310ae21d2ff8c9a2212ef2aa32d637bf69898a1681cb11bce",
+    "candles/CROUSDT_mark.csv": "f65f07ab870a4e89d44b2087868f7287a7215908cb91ceb24ef0f663949d8693",
+    "candles/CRVUSDT_mark.csv": "28d416a7c9d84db36cd840501d05b97c4c84eb06c72e5a84f53d6347924e8fe2",
+    "candles/DASHUSDT_mark.csv": "36ac8ae3f71e8e5d34db1f707b535d0e178d0296885e158f9f2b89974ebc21ff",
+    "candles/DOGEUSDT_mark.csv": "1273f82f8f011f9cc5fcafb0f2ac45451536e0466f8c1197137785bd895fabef",
+    "candles/DOTUSDT_mark.csv": "85929077b7194ab5829a2c95c85df7a4cae28c39ad105903629d35b14a54217f",
+    "candles/DYDXUSDT_mark.csv": "ea4b38fa1c56500342ad5ae6d2b2bf49de60353f79411815f625ed6dc1029944",
+    "candles/EGLDUSDT_mark.csv": "a9029cd933ae677eeae4182e87c73852a1044320ad5feaa758767b7e2bc8a1cd",
+    "candles/ENAUSDT_mark.csv": "bfc7f2039969151c594063aba8f7cdd5c3f01d49195017e1b7ac1e30ec621a65",
+    "candles/ENJUSDT_mark.csv": "3c47c78aeac684886a74d22e00267dfde7a7c85a1ab52597dfef03628148c45e",
+    "candles/ENSUSDT_mark.csv": "328ce9a61e14df24ffedcd41e3cbe41bcb555a8d175290af84c6591b28ff0020",
+    "candles/ETCUSDT_mark.csv": "d21cc3995bd516cac64d9a8b689257dca6b3101b7665ed2c18ceabc6477b88b1",
+    "candles/ETHFIUSDT_mark.csv": "339e9c4cf950db68d8f397f6c2b9e6e1a25c731e673f4e778c8abb8d0fb6d852",
+    "candles/ETHUSDT_mark.csv": "14f3d291116fec939b458cbcce5f49d8d5e787416ce494ab41c1f4d31f403ce3",
+    "candles/FILUSDT_mark.csv": "90780c536a80448547195b7493df59a88baf105f6ef240119154e88ceda4511a",
+    "candles/GALAUSDT_mark.csv": "b23b08d634991cb36123ad891bc1c7db77fb9430432fd85f1b3af6a1053e671e",
+    "candles/GMTUSDT_mark.csv": "d9acce54934587970d2abf9e5a17311d03335d36e31229325e254b617ee6050d",
+    "candles/GRAMUSDT_mark.csv": "e0566e2b87a0beb073ed0d2690984a322dd6386eb2eb83002f0cdf146df90234",
+    "candles/GRTUSDT_mark.csv": "5e4a736f4a6d82b7bdc559518eaffe227cb2e3353b5f768a4d1f1809c6ce15f0",
+    "candles/HBARUSDT_mark.csv": "ac8c307adce203fba55f6506cadc94f70e828ef1fd96c4f3d85ae86114834762",
+    "candles/HYPEUSDT_mark.csv": "4bb67f7c5e97e40064067f044cb225bf55ab47300ac4bc40b2e926aa6400386a",
+    "candles/ICPUSDT_mark.csv": "39957a53bf32d08f16b0510c7cb95ea7ed51dc7928bb4088bb2a1f49198f5c0c",
+    "candles/IMXUSDT_mark.csv": "dcebcfafe6447b441845329b8df95356ef13889dd4302d59da064d9f2cfd7adb",
+    "candles/INJUSDT_mark.csv": "821f3546d98220b654639e075eb48e4a14be20bb8c0acf494abba0c090bb8067",
+    "candles/JSTUSDT_mark.csv": "1769da574cbaa2947d92ad838c0c40d6bb6944cc772c45353a1aa9d51ba343a3",
+    "candles/JUPUSDT_mark.csv": "8814252eaf298b8aebac477e9aed29720a1862c9e35a78332723480b9cdf5f33",
+    "candles/KASUSDT_mark.csv": "b28d4618051b4e81109d0e6e2d159bacc5e7193aceb319340be89fafeb47bb6a",
+    "candles/KITEUSDT_mark.csv": "fb37fa6b5c5366c597844983371383af97a8aaa12ae72b191e099d3a39748fe7",
+    "candles/LDOUSDT_mark.csv": "b8fa32e8afce496b30b11b26bb22dddd062f20a55f8d56e5ca79d31aa0aa7606",
+    "candles/LINKUSDT_mark.csv": "9cac6c5fe9dd0b1a5c75b30beffacc1040eedd7524d9a7b90cc18f9a72562541",
+    "candles/LITUSDT_mark.csv": "be9ce72ae9c870c879ec9f2fab05771a93ac3375135303a458af33e04890da6d",
+    "candles/LTCUSDT_mark.csv": "4f3ca53d7b95765c3420d4d369350a693445df9f28e766d748a58cf4172221e0",
+    "candles/LUNAUSDT_mark.csv": "2e555c9db95b05ec55fa6f1d414e512dc331cf68041151d855f310c5a91c6f57",
+    "candles/LUNCUSDT_mark.csv": "752e795e906badd13e778b390722f23360cc32c5083fa415e81ba0a992963564",
+    "candles/MANAUSDT_mark.csv": "508bec104a9159477f4a3494b631a3f40929c965a02d0e3094a54892c41ea0ab",
+    "candles/MORPHOUSDT_mark.csv": "e7dba0834a23a8f3d0a787ffeade0a3a768716034ace07d8a326fcd6a35c7639",
+    "candles/MUSDT_mark.csv": "a250b0639dfc0fade1988b16e300ba2a5291246602c0aeeb23563df715a50dca",
+    "candles/NEARUSDT_mark.csv": "55070da6a6dbc9b964c1791e857c5ae5cf21f77a0c960aed744b25f58c5bc3f0",
+    "candles/NEOUSDT_mark.csv": "27e5d88019ad04c5b708a7c549cc37b5307e3ed85cfed1a61a3c45f5cb071332",
+    "candles/NIGHTUSDT_mark.csv": "cc4271b9ecf65c8024f98bc4f49cdbf80b84808fcf1e4bc2dc04670437693cb5",
+    "candles/ONDOUSDT_mark.csv": "9b32ad22135d32f3592f6dc69f948a69cdab6c1334d7599d0aada26a40dd0e28",
+    "candles/OPUSDT_mark.csv": "20d84d2a5da56796024ac560ff5a13a86b227bac27aca5d7194633db6c99a8cf",
+    "candles/PEPEUSDT_mark.csv": "105192af35cdc6b8c1434b5fbd382ada1182218f9a69dbf22f469a6d7c11164a",
+    "candles/PIEVERSEUSDT_mark.csv": "36136089fe35dfe394c28dd90c3ad2a81168d4c3404ee72ed9f95177a22493fe",
+    "candles/PIUSDT_mark.csv": "a787ae3c5342234532e3316b2b75adb3f8285b9b0f6cc48ae4309cf12ef7ab02",
+    "candles/POLUSDT_mark.csv": "64f553382cbae4f18865df3143c111d6a73af4afca0fcd2741634eae0d0e87a9",
+    "candles/PUMPUSDT_mark.csv": "0941eef1ffee9e27da72ceb55839529f6368816c958686bdf8a27fc5111cf2d0",
+    "candles/QNTUSDT_mark.csv": "b2b29bab21cc2f8c0135852872cb0dc15ce7523f24a026f977b61adff92db570",
+    "candles/RAYUSDT_mark.csv": "5fa32c8f64acb2afd0c5097d5cbab322f46b2a9ff10e2303ac0aa1ca7a0319f4",
+    "candles/RENDERUSDT_mark.csv": "0601c67908433d7db249a206cf78bef5d5a253b3c69190d4e71718fe0c3a31e3",
+    "candles/RUNEUSDT_mark.csv": "185555970fd075efb88bd40062c1a84eda99bd4398367e5fead689d6c633f80b",
+    "candles/SANDUSDT_mark.csv": "eb5d939a844777b76970abbeeaaf3c69291d692e9801e77a331f9dfc0189ece3",
+    "candles/SEIUSDT_mark.csv": "50074292d8c75fcfac810e11b32287ccc672ff380f043c98527beb6469898b04",
+    "candles/SHIBUSDT_mark.csv": "ae0670ff657d108c5a35857b117751acdc77415d627817f9ab466735bef5a87e",
+    "candles/SKYUSDT_mark.csv": "6babc904535dc5b1c0e9caa091a420bd80faf7654fb7c60d09f80eb58d283a97",
+    "candles/SNXUSDT_mark.csv": "21b4434b9e35c5cc1bfc88a4233fcd48817bae6ed3f74d4a5bdd3c4fb9003adc",
+    "candles/SOLUSDT_mark.csv": "b2fa065caca22a0ce5ad991f4a25f0e645695ffc67e5656d3881945f18c27158",
+    "candles/STABLEUSDT_mark.csv": "b96b34656d4f80ca4350835011bb8729aad9d20f1c76cca898e1343621728cc4",
+    "candles/STRKUSDT_mark.csv": "86f231a71e0bc62586f74abec395530514dfa174fba90591e8f5cbea47681479",
+    "candles/SUIUSDT_mark.csv": "e4090bbcb0f5c7b09b2ba3df4a3decbb8e55e0c4fc43294fc1944afc2b9e0063",
+    "candles/SUSDT_mark.csv": "bc6acbd4f54bdadb5a0afec5324aac905127166162610da23ed451db2c8ad077",
+    "candles/SUSHIUSDT_mark.csv": "32ac6893b34e64361f51cfd26e0014980519babc8f059aa6529921cb0a034036",
+    "candles/TAOUSDT_mark.csv": "300e1785999c6e2dcda3d577f7b13048c50686a88e1cd445db7fd96684834b27",
+    "candles/THETAUSDT_mark.csv": "347490480e1bdeea733d5519ebefc08b2e3931cc712621739e4bf63b9b1c4516",
+    "candles/TIAUSDT_mark.csv": "140f350ea86c4feffddd6ff1729202813ab327f7d3aeaab5c6b4ffda481c2e7d",
+    "candles/TRXUSDT_mark.csv": "3383747407dcc1ab571fa9a4432229f29436e13c0165ec0951c9f2d07ff9db0f",
+    "candles/UNIUSDT_mark.csv": "30d3dee96ad351d32d9072ab01c7333260dd96eeee2f89335f1c9ae53a2e4505",
+    "candles/VETUSDT_mark.csv": "e253fa5c37a54f3c386a4fcc809f9927f14bc858d735ab6d0890ab6d8ea85754",
+    "candles/VVVUSDT_mark.csv": "6e29d06fb95371bb9caca7744a44d0d725225c25334a7a7692d5714963243db2",
+    "candles/WLDUSDT_mark.csv": "31160e9f127ba665d3a54f32b662d02138d2ea27083e8895ba041bf672f6d8c6",
+    "candles/WLFIUSDT_mark.csv": "821a560366fd283ec55cfa401bdf8aaac249a4759de8fe97207c08156d016020",
+    "candles/XLMUSDT_mark.csv": "83490fcc239f7c7fdc960e8cb336b2f70ed6ad9c4248e5dff9fb9b71745b4b26",
+    "candles/XMRUSDT_mark.csv": "6c04954ec4e6174e835fd6ce41fbbc8ae02c25a0419a83265a9617b9a2c9c3bf",
+    "candles/XRPUSDT_mark.csv": "36de5eea4bc32379199349afdee9998ffae9e5e4e65b1ab1d9d0d10381493f27",
+    "candles/XTZUSDT_mark.csv": "abea908feab213ef8589dc53d59e73e71371c77a7db9b8f809eb2d3dde4a6a46",
+    "candles/ZECUSDT_mark.csv": "322046a5bab88fc535fbc88582c00f622cc497fe24c92cb8b7ecea5510d12214",
+    "candles/ZILUSDT_mark.csv": "637407626ee2f648662d9ac379d90b94fa0926c6638bc103580febec88ee56b6",
+    "candles/ZROUSDT_mark.csv": "3804f644db5ec42a321ff87ac12d1be5aad5abb7cb8600a180f32a9d16d82341"
+  },
+  "warmup_missing_symbols": [
+    "BSVUSDT",
+    "FFUSDT",
+    "PYTHUSDT",
+    "STXUSDT"
+  ],
+  "warmup_raw_dir": "data/raw/bitget_derivatives/merged_20261009",
+  "warmup_start": "2021-01-01 00:00:00+00:00"
+}

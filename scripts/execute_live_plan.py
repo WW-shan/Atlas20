@@ -282,13 +282,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--allow-late-execution",
         action="store_true",
-        help="allow a manual catch-up after the normal execution window",
+        help="deprecated compatibility flag; current inputs and event identity govern execution",
     )
     parser.add_argument(
         "--catchup-hours",
         type=float,
         default=DEFAULT_CATCHUP_HOURS,
-        help="hours after execution_hint during which a normal run is allowed",
+        help="deprecated compatibility value; elapsed hours are not a freshness check",
     )
     parser.add_argument("--manifest-file", type=Path, default=DEFAULT_MANIFEST_FILE)
     parser.add_argument("--raw-dir", type=Path, default=DEFAULT_RAW_DIR)
@@ -471,13 +471,6 @@ def _execution_window_error(
         return (
             f"target execution time {hint.isoformat()} is not due yet "
             f"(now {current.isoformat()})"
-        )
-    late_after = hint + pd.Timedelta(hours=float(catchup_hours))
-    if current > late_after and not allow_late:
-        return (
-            f"target execution time {hint.isoformat()} is more than "
-            f"{catchup_hours:g}h old (now {current.isoformat()}); use an explicit "
-            "manual late catch-up only after reviewing the venue state"
         )
     return None
 

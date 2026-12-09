@@ -1,15 +1,15 @@
 {
-  "as_of": "2026-12-05",
-  "completed_at": "2026-12-06T02:56:32.077609+00:00",
-  "completed_date_utc": "2026-12-06",
-  "fingerprint": "sha256:131875b6f0545ecf80964be90757033d6a26a0badecaf87bb9d4c5a2b6be1e7f",
+  "as_of": "2026-12-06",
+  "completed_at": "2026-12-07T00:43:17.117137+00:00",
+  "completed_date_utc": "2026-12-07",
+  "fingerprint": "sha256:2309d12c977d923c68b61c4d9e88fa93e586d34f7ca41ff21935ece4d23873fc",
   "input_files": {
-    "metadata": "sha256:97e758ec7f98227b6422323b09d370995db61f52ac4c55519fae5b305bc50f5d",
-    "panel": "sha256:a2c0bf5c2806c289fd4b53c6ee5256712ede821edd1024db22ac3f7d59f51258",
-    "symbol_map": "sha256:8463985091bc1fa9804d808bfd85bb42c6c4a91657475e8629abe54e65b2afd8"
+    "metadata": "sha256:57a4724fb763fe1a0af3aeb699117233bbaf97a52860513aa7634996715b4a51",
+    "panel": "sha256:367ddb8d65e56fbd35352a1281c3ad17fea6d1008e60ff05e841b4bfb44e35e7",
+    "symbol_map": "sha256:a78ac4eb29566a7552bcbcba088fce8f80fcb6639e66f0630a6405397f5bd38b"
   },
   "ready": true,
   "ready_pointer": "/Users/ww/Project/Atlas20/reports/top50_data_readiness/latest_ready.json",
-  "ready_sha256": "sha256:3e6868af7914b6d7e0088fc6a4a18d91ce987022764a75dc0ad8e1f02d5b8a69",
+  "ready_sha256": "sha256:cacc4ae9da6df111916ebce37c6cfa98c7f7b6b830c8f69ac5fcb75be1735ef5",
   "version": 1
 }

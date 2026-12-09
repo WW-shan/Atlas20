@@ -42,36 +42,27 @@ wrapper 只在环境没有显式设置 `ATLAS20_TRACK_PROFILE` 时读取该文�
 
 ## 1. 当前自动化拓扑
 
-### 1.1 四个每日节点
-
-当前生产链固定为四个业务节点，各自只做一件事：
+### 1.1 一条生产链 + 独立只读巡检
 
 | 节点 | 北京时间 | 作用 | 日志 |
 |---|---|---|---|
-| 数据 | 08:30 | CMC/Binance/Gate 面板 + Bitget mark/market/funding + Top50 readiness | `~/Library/Logs/atlas20-daily-refresh.log` |
-| 信号 | 08:35 | 构建冻结目标账本 + data/venue/signal 审计 | `~/Library/Logs/atlas20-derivatives-refresh.log` |
-| 执行 | 09:05 | 按 T+1 01:05 UTC 的真实账户执行一次 | `~/Library/Logs/atlas20-derivatives-execute.log` |
-| 巡检 | 19:00 | 只读全链路核对；异常才告警 | `~/Library/Logs/atlas20-live-monitor.log` |
+| 顺序生产链 | 09:05 | CMC/交易所面板 → Bitget 输入 → Top50 → 冻结信号 → 必要审计 → 执行 | `~/Library/Logs/atlas20-derivatives-execute.log` |
+| 只读巡检 | 19:00 | 独立核对账户、止损、保证金、执行状态与数据；不下单 | `~/Library/Logs/atlas20-live-monitor.log` |
 
-不再存在 prepare/finalize 补跑、09:35/11:05/11:35/12:35/14:35 执行重试、top50 独立重试或
-盘前自动自愈。任一节点失败即保持失败；19:00 巡检负责提示，是否人工修复由负责人决定。
-
-主任务入口：
+定时任务和人工执行使用同一条 profile-bound Make 链，不再有 08:30/08:35
+独立生产任务、跨任务回执等待或 08:50 硬截止。每一步失败会停止后续步骤；
+19:00 巡检负责报告，不能用 stale-data 参数把失败改成成功。
 
 ```text
-08:30  ops/run_derivatives_data.sh
+09:05  ops/run_derivatives_daily.sh
+         -> make derivatives-live-ls104
          -> scripts/refresh_daily_data.py
          -> make derivatives-live-data
-         -> make top50-readiness-unlocked / top50-readiness-check
-
-08:35  ops/run_derivatives_signal.sh
+         -> make top50-readiness
          -> make derivatives-ls104-signal
-         -> audit-data-chain / audit-data-ls104
-         -> audit_venue_symbols.py / audit-contract-specs-ls104
-         -> audit-signal-ls104
-
-09:05  ops/run_derivatives_daily.sh
-         -> scripts/execute_live_plan.py --live --notify --require-isolated
+         -> audit-data-chain / audit-data-ls104 / audit-symbols-ls104
+         -> audit-contract-specs-ls104 / audit-signal-ls104
+         -> make execute-live-plan-ls104
 
 19:00  ops/run_live_monitor.sh
          -> scripts/monitor_live_track.py --notify
@@ -82,30 +73,34 @@ wrapper 只在环境没有显式设置 `ATLAS20_TRACK_PROFILE` 时读取该文�
 - 回测、target ledger 和实盘统一使用 **T+1 01:05 UTC = 北京 09:05**；
 - 回测成交价使用 Bitget 01:00 UTC 的 1H market open；
 - 日线信号只依赖已完成的日线数据，不等待 01:00 的 mark bar；
-- 执行器只有一次尝试，另有 15 分钟调度/进程宽限；超过即失败，不做自动晚跑；
-- 01:00 的 fill bar 由执行器在 09:05 现场校验，而不是让信号构建等待它。
+- 执行器仍拒绝未来执行时间，但不再因“晚于 09:05 若干小时”拒绝当前计划；
+  人工补跑也必须通过同一份数据、指纹、实时报价、幂等和账户安全校验；
+- 01:00 的 fill bar 由执行器现场校验，而不是让一个独立信号任务等待它。
 
 ### 1.3 信号与数据边界
 
-- 00:30 UTC 的数据节点以增量缓存刷新上一完整 UTC 日的 CMC 面板、Bitget
-  mark/market/funding 与 Top50 readiness；整个节点在 00:50 UTC（08:50 北京）仍未完成时会
-  被总时限终止并失败，不会拖到 09:05 才由执行器发现；
-- 00:35 UTC 的信号节点先校验数据节点写出的 `data/derivatives_data_ready.json`
-  完成凭证，确认面板、metadata、Bitget symbol map 与当前 READY Top50 指针完全一致后，
-  才消费这些冻结输入生成 target ledger 和审计；08:35 起最多等待 15 分钟（即 08:50 北京），
-  超时则信号节点直接失败，09:05 执行器不会拿半成品下单；由 19:00 巡检报告，不自动重跑；
-- 最新事件的 T+1 01:00 market bar 可以尚未发布；该 bar 由 09:05 执行器负责获取和校验；
-- 历史 target 的 01:00 bar 仍必须完整；缺历史 bar 会阻止信号发布；
-- 不使用 23:00 mark bar 冒充 00:00 数据，也不在数据缺失时下单。
-
+- 09:05 的顺序链刷新上一完整 UTC 日的 CMC 面板、Bitget mark/market/funding
+  与 Top50 readiness。某资产仍缺真实行时，宁可保持面板在完整日并停止交易，
+  也不能填零、沿用陈旧价格或伪造市值；
+- 新上市/新纳入资产只从实际首个有效观测日起参与；需要指标自身有足够观测时才
+  发出该指标信号，不能要求它拥有上市前历史，也不能回填不存在的 OOS 历史；
+- 同一个进程先构建 READY Top50，再构建冻结 targets/manifest。上一步成功退出就是
+  下一步的开始边界，不再生成、等待或检查 `derivatives_data_ready.json`；
+- Top50 生成后不再紧跟一次重复的 `top50-readiness-check`；target 的
+  executable-universe 承诺、输入指纹与回测等价审计仍必须一致；
+- 执行器下单前重新读取真实数据、报价和账户，并重新计算输入指纹，防止构建完成后
+  文件被替换。它验证逐仓、杠杆、保证金缓冲、20% mark-price 止损、订单幂等、
+  实际成交数量/费用及止损归一化；
+- 任何 kill switch、真实数据不完整、manifest 不一致、报价不新鲜、账户异常或止损
+  未确认都会停止新风险。纯粹“现在太晚”不再被当作数据或账户不安全。
 ### 1.4 失败处理
 
 数据、信号或执行任一节点失败时：
 
-1. 不自动重试、不补跑、不执行 finalize；
+1. 不安装自动重试计时器，也不执行旧 prepare/finalize 回退链；
 2. 19:00 巡检读取真实账户、state、journal 和审计，报告异常；
-3. 负责人确认后，才允许手工运行对应节点；
-4. 手工补跑不是常规路径，也不能改变回测冻结的 01:05 时钟。
+3. 负责人确认后运行同一条 `ops/run_derivatives_daily.sh` / `make derivatives-live-ls104`；
+4. 补跑重新刷新并验证真实数据、当前报价和账户，不能改变回测冻结的 01:05 时钟或绕过幂等。
 
 ## 2. 信号与执行时点
 
@@ -155,22 +150,18 @@ engine_end = signal_end_date + 1 day + 1 hour 5 minutes + 1 second
 01:05 UTC = 09:05 北京  single execution attempt
 ```
 
-正常执行允许 15 分钟的调度/进程宽限（最晚 01:20 UTC）；超过即失败，不自动晚跑。交易窗口
-不再延伸到 07:05 UTC，也没有 01:35/03:05/03:35/04:35/06:35 的补跑。窗口外人工 `--force`
-只能用于负责人明确确认的异常修复，不是自动流程。
+定时任务每天只在 01:05 UTC 启动，不安装自动重试计时器。真实数据、当前报价与幂等检查通过的
+人工补跑不再被 01:20 UTC 的纯时间门槛拒绝；失败日不能被误记为已完成。人工补跑不会自动
+发生，仍须先核对账户与计划。
 
 ---
 
-## 3. 四节点幂等与失败处理
+## 3. 单链路幂等与失败处理
 
-1. **数据节点** `ops/run_derivatives_data.sh`：刷新面板、Bitget mark/market/funding、Top50
-   readiness，并在全部检查通过后原子写出 `data/derivatives_data_ready.json`。失败即停，不重试。
-2. **信号节点** `ops/run_derivatives_signal.sh`：先验证数据节点完成凭证（最多等待 15 分钟），
-   再构建冻结账本并运行 data/venue/signal 审计。失败即停，不重试。
-3. **执行节点** `ops/run_derivatives_daily.sh`：只调用 `execute_live_plan.py --live`，不刷新
-   数据、不构建信号、不 finalize、不重试。
-4. **巡检节点** `ops/run_live_monitor.sh`：只读核对账户、目标、止损、journal、审计和新鲜度；
-   异常才告警。
+1. **生产入口** `ops/run_derivatives_daily.sh`：按固定 profile 调用完整 Make 链，
+   数据、Top50、信号、必要审计和执行在同一进程顺序完成，任何一步失败即停止。
+2. **巡检入口** `ops/run_live_monitor.sh`：只读核对账户、目标、止损、journal、审计和新鲜度；
+   异常才告警，不能下单或重建目标。
 
 执行器自身保留的安全门禁：
 
@@ -399,15 +390,13 @@ LS104 维护命令必须使用上面两个带 profile 路径、spec 和风险参
 ### 7.2 手动执行
 
 ```bash
-ops/run_derivatives_data.sh      # 数据节点；失败即停
-ops/run_derivatives_signal.sh    # 信号节点；失败即停
-ops/run_derivatives_daily.sh     # 唯一执行节点；不做数据/信号重建
+ops/run_derivatives_daily.sh     # 定时/人工共用：完整顺序链；真实调仓
+make execute-plan-ls104          # 只读账户的 dry-run；不下单
 ```
 
-自动流程不提供 `--force` 补跑，也不在 09:05 之后自动重试。负责人确认需要人工修复时，才按
-顺序重跑对应节点；执行节点的窗口仍只允许 01:05–01:20 UTC，超过则需显式人工覆盖并重新核对
-真实账户。`--force` 不是“强制重复交易”，不会绕过数据审计、manifest、isolated、风险、
-对账或幂等门禁。
+自动流程不安装额外重试计时器。负责人确认需要人工修复时，重新运行同一完整链路；
+不再要求 `--allow-late-execution`。`--force` 也不是“强制重复交易”，不会绕过数据审计、
+manifest、isolated、风险、对账或幂等门禁。
 
 进程在状态落盘前崩溃时，下一次手工运行复用确定性 `clientOid`，以便从订单历史恢复已成交订单；
 若前一次失败已经写入 state，则下一次 attempt 使用新的确定性前缀，避免交易所把新补单误判为旧
@@ -443,7 +432,7 @@ make audit-live-ls104
 `scripts/audit_live_track.py` 只读。2026-11-15 真实账户输出为 **40 项硬检查 + 1 项非硬告警**；
 下面按检查族归纳：
 
-实盘执行器还会把 catch-up 窗口、报价最大年龄、权益下限、最小调仓额和 mark 最大陈旧度钉在 profile
+实盘执行器还会把执行起点、报价最大年龄、权益下限、最小调仓额和 mark 最大陈旧度钉在 profile
 默认值上；`--live` 下禁止 `--prices-file` / `--instruments-file` 离线覆盖。`--protect-only` 还必须
 验证 `active_event.targets_sha256` 与当前 manifest 完全一致。
 
@@ -510,7 +499,7 @@ make audit-live-ls104
 
 ## 8.2 手动复跑 `audit-data-ls104` 的正确顺序
 
-该审计在生产时点（00:35 UTC，紧随 00:30 数据节点）为绿。在 04:00 UTC 之后直接复跑会
+该审计在数据刷新后的生产时点为绿。在 04:00 UTC 之后直接复跑会
 得到 42 项 funding `settlement_coverage` 硬失败——这是**真实陈旧缓存**，不是缺陷：
 
 - 数据节点刷新 funding 后，最新结算为 `00:00`；Bitget 之后在 `04:00` 发布新结算；
@@ -538,7 +527,6 @@ make audit-data-ls104             # 此时才应全绿
 | 对账 | `reports/ls45_live_g175_live/audit.json` | `hard_failures = 0` |
 | 巡检 | `reports/ls45_live_g175_live/health.json` | `issues` 为空 |
 | journal | `reports/ls45_live_g175_live/journal.csv` | 每日一行；同日重跑覆盖 |
-| 数据完成凭证 | `data/derivatives_data_ready.json` | `ready=true`，`completed_date_utc` 为当天，且 `ready_sha256`/`input_files` 与当前 Top50 指针及输入一致 |
 | Top50 readiness | `reports/top50_data_readiness/latest.json` | `ready=true` 且 50 个成员全 READY；否则查 `failure_details`，不能手工改 status |
 | Top50 ready pointer | `reports/top50_data_readiness/latest_ready.json` | 只应指向最近一个 50/50 READY 的 as-of；日期落后即阻断新 executable-universe 风险 |
 | Top50 notifications | `data/top50_readiness_state.json` | `pending` 应为空；非空表示 Telegram 需重试，优先手工运行 `make top50-readiness ARGS=--notify` |
@@ -558,8 +546,8 @@ tail -100 ~/Library/Logs/atlas20-derivatives-execute.log
 make audit-live-ls104
 ```
 
-自动流程不会在 09:05 之后重试。负责人确认需要修复时，先检查 08:30 数据、08:35 信号和
-09:05 执行三个节点，再按需手工重跑对应节点；执行节点的正常窗口仍只有 01:05–01:20 UTC。
+自动流程不会在 09:05 之后另起定时重试。负责人确认需要修复时，检查同一条生产日志，
+再手工重跑完整链路；当前输入、报价、账户与幂等通过即可补跑，不再使用 01:20 UTC 的纯时间上界。
 
 ### 全链路核对失败
 
@@ -630,8 +618,8 @@ make audit-live-ls104
 - `audit-contract-specs-ls104` 5 份快照通过；`SANDUSDT.maxLever 10 -> 20`
   是 non-material observation（所有值均支持 4x）；
 - `audit-funding-semantics-ls104` 4 个真实 position cycle 通过；
-- `com.atlas20.derivatives-refresh` 与 `com.atlas20.derivatives-execute` 两个
-  LaunchAgent 均以 exit 0 收尾。
+- 当时的 `com.atlas20.derivatives-refresh` 与 `com.atlas20.derivatives-execute` 两个
+  LaunchAgent 均以 exit 0 收尾；前者已由 2026-12-09 的单链执行拓扑取代。
 
 ### 12.1 2026-11-17 可执行 Top50 真实构建与审计
 
@@ -673,8 +661,8 @@ make audit-live-ls104
   最终 50/50 READY；
 - `audit_market_cap_gaps.py`：PASS，32 行 all `provider_zero_supply`，0 unexplained。
 - `reports/ls45_live_g175_live/prepared.json` 是旧 prepare/finalize 链的历史证据，不再由
-  当前四节点数据/信号节点生成；当前执行门禁是数据完成凭证、manifest 指纹和 09:05 现场
-  数据审计，不能把旧的 `prepared.json` 当作今天的成功标志；
+  当前单链生成；执行门禁是 Top50/目标身份、manifest 指纹和现场数据审计，不能把旧的
+  `prepared.json` 或 `derivatives_data_ready.json` 当作今天的成功标志；
 - `audit-accounting-ls104`：44 PASS / 0 FAIL；55 日权益与 1322 小时 gross 独立重放一致；
 - 最终代码门禁：Python 2705 passed / 1 skipped，前端 249 passed；lint、typecheck、build
   和新模块 strict mypy 均通过。
@@ -687,9 +675,8 @@ make audit-live-ls104
 
 部署闭环已验证：运行时代码已推送 `origin/main`；旧的
 `com.atlas20.top50-readiness` 09:45 兜底 job 已卸载并删除，不再进入生产拓扑。
-数据节点仍在 08:30 完成 Top50 拉取与 Top20 数据池构建；信号节点通过
-`data/derivatives_data_ready.json` 等待并校验这次完成，而不是另起一个重复 job。
-`com.atlas20.derivatives-execute` 保持单次 09:05 触发。
+2026-12-09 起由 `com.atlas20.derivatives-execute` 在 09:05 顺序完成数据、Top50、信号、
+必要审计与执行，不再安装两个独立准备任务或跨任务数据回执。
 
 2026-11-19 的 09:15 执行报告复盘：调度仍是 09:05，09:15 只是回退链完成时间。旧缓存规则
 把 8h funding 的 freshness 宽限到 `interval + 1h`，导致 00:35/00:55 两次 prepare 在 00:00
@@ -701,8 +688,8 @@ NEAR/ZEC，四条均为 history/current rate match；Top50 全 50 成员 6 小�
 共 600 根 K 线回源 0 mismatch，11 个成员各 5 个 funding settlement 重叠区 0 mismatch。
 
 操作注意：结算后到下一次数据节点前，funding CSV 可能尚未包含新 settlement。
-当前定时拓扑只有一个数据节点（08:30 北京）；若它失败，19:00 巡检会报告 settlement coverage
-或 funding freshness 问题。负责人确认后先手工运行 `ops/run_derivatives_data.sh`，再运行
-`ops/run_derivatives_signal.sh`，最后才运行 `ops/run_derivatives_daily.sh`。
+当前定时拓扑只有一条 09:05 生产链；若它失败，19:00 巡检会报告 settlement coverage 或
+funding freshness 问题。负责人确认后直接手工运行 `ops/run_derivatives_daily.sh`，不需要
+分别调用已删除的数据/信号入口。
 若 `latest.json` 为 `status=error`，不要手工改写；按本文故障处置重新运行并让
 下一次真实成功覆盖。

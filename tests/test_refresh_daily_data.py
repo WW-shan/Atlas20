@@ -1,9 +1,8 @@
 """The refresh job must be overlap-free and free on a day that needs no work.
 
-Adding a catch-up fire close to the primary run means two refreshes can be in
-flight at once; a slow primary must not race the catch-up into the same raw
-cache.  A catch-up that finds the panel already current must also cost
-nothing, which is what keeps the extra fire cheap.
+The daily refresh is part of one sequential production chain. Its panel lock
+still prevents overlapping writers, and a current panel skips redundant work.
+There is no arbitrary wall-clock cutoff: true provider failures stop the chain.
 """
 
 from __future__ import annotations
@@ -61,80 +60,12 @@ def test_lagging_panel_refreshes(tmp_path: Path, monkeypatch) -> None:
     assert calls == ["config/base.yaml"]
 
 
-def test_deadline_arms_a_wall_clock_alarm_before_the_network_refresh(
-    tmp_path: Path, monkeypatch
-) -> None:
-    panel = _write_panel(tmp_path / "panel.csv", ["2026-10-14"])
-    calls: list[float] = []
-    monkeypatch.setattr(
-        refresh_daily_data,
-        "_arm_deadline_alarm",
-        lambda seconds: calls.append(seconds) or None,
-    )
-    monkeypatch.setattr(
-        refresh_daily_data,
-        "run_refresh",
-        lambda *args, **kwargs: _write_panel(panel, ["2026-10-15"]),
-    )
+def test_refresh_has_no_wall_clock_deadline() -> None:
+    """The sequential job stops on real failures, not because a clock arrived."""
 
-    code = refresh_daily_data.main(
-        _args(
-            tmp_path,
-            panel,
-            **{"--deadline-utc": "2026-10-16T03:10:00+00:00"},
-        )
-    )
-
-    assert code == 0
-    assert calls and calls[0] > 0
-
-
-def test_deadline_interrupt_is_not_swallowed_by_the_refresh(
-    tmp_path: Path, monkeypatch
-) -> None:
-    """The alarm must terminate the data node, not one asset in its loop."""
-
-    panel = _write_panel(tmp_path / "panel.csv", ["2026-10-14"])
-
-    def expire(*_args, **_kwargs) -> None:
-        raise refresh_daily_data.DataRefreshDeadlineExceeded("deadline crossed")
-
-    monkeypatch.setattr(refresh_daily_data, "run_refresh", expire)
-
-    code = refresh_daily_data.main(
-        _args(
-            tmp_path,
-            panel,
-            **{"--deadline-utc": "2026-10-16T03:10:00+00:00"},
-        )
-    )
-
-    assert code == 3
-
-
-def test_data_node_has_a_hard_completion_deadline() -> None:
-    """A refresh that cannot finish before 08:50 Beijing must fail closed."""
-
-    from scripts import refresh_daily_data
-
-    args = refresh_daily_data.parse_args(
-        [
-            "--deadline-utc",
-            "2026-11-24T00:50:00+00:00",
-            "--now",
-            "2026-11-24T00:49:59+00:00",
-        ]
-    )
-    assert refresh_daily_data._deadline_reached(args) is False
-    args = refresh_daily_data.parse_args(
-        [
-            "--deadline-utc",
-            "2026-11-24T00:50:00+00:00",
-            "--now",
-            "2026-11-24T00:50:00+00:00",
-        ]
-    )
-    assert refresh_daily_data._deadline_reached(args) is True
+    source = Path(refresh_daily_data.__file__).read_text()
+    assert "deadline-utc" not in source
+    assert "SIGALRM" not in source
 
 
 def test_refresh_fails_if_the_build_did_not_reach_the_completed_day(

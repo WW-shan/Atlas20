@@ -1,7 +1,7 @@
 {
   "checks": [
     {
-      "detail": "75 row(s)",
+      "detail": "78 row(s)",
       "hard": true,
       "name": "daily path has rows",
       "passed": true
@@ -13,7 +13,7 @@
       "passed": true
     },
     {
-      "detail": "2026-09-22 00:00:00+00:00 .. 2026-12-05 00:00:00+00:00",
+      "detail": "2026-09-22 00:00:00+00:00 .. 2026-12-08 00:00:00+00:00",
       "hard": true,
       "name": "daily dates are strictly increasing",
       "passed": true
@@ -85,7 +85,7 @@
       "passed": true
     },
     {
-      "detail": "564 settlement(s)",
+      "detail": "600 settlement(s)",
       "hard": true,
       "name": "funding amount = -side x rate x notional",
       "passed": true
@@ -151,49 +151,49 @@
       "passed": true
     },
     {
-      "detail": "4 carry row(s) verified",
+      "detail": "0 carry row(s) verified",
       "hard": true,
       "name": "mark carries reproduce raw marks and the declared carry limit",
       "passed": true
     },
     {
-      "detail": "replay=553.70496245, reported=553.70496245",
+      "detail": "replay=515.40915351, reported=515.40915351",
       "hard": true,
       "name": "independent event replay reconstructs final equity",
       "passed": true
     },
     {
-      "detail": "75 day(s); worst 2026-09-22 23:00:00+00:00: replay=515.34529633, reported=515.34529633",
+      "detail": "78 day(s); worst 2026-09-22 23:00:00+00:00: replay=515.34529633, reported=515.34529633",
       "hard": true,
       "name": "independent daily replay reproduces every reported equity point",
       "passed": true
     },
     {
-      "detail": "75 observations",
+      "detail": "78 observations",
       "hard": true,
       "name": "daily returns reproduce the reported equity path",
       "passed": true
     },
     {
-      "detail": "final nav 1.1074099249",
+      "detail": "final nav 1.0308183070",
       "hard": true,
       "name": "reported nav_multiple is the compounded daily return",
       "passed": true
     },
     {
-      "detail": "summary=1.1074099249, replay=1.1074099249",
+      "detail": "summary=1.03081830702, replay=1.03081830702",
       "hard": true,
       "name": "summary multiple = independent daily-return calculation",
       "passed": true
     },
     {
-      "detail": "summary=0.642987537016, replay=0.642987537016",
+      "detail": "summary=0.152618471181, replay=0.152618471181",
       "hard": true,
       "name": "summary cagr = independent daily-return calculation",
       "passed": true
     },
     {
-      "detail": "summary=1.21847884259, replay=1.21847884259",
+      "detail": "summary=0.533991308928, replay=0.533991308928",
       "hard": true,
       "name": "summary sharpe = independent daily-return calculation",
       "passed": true
@@ -211,7 +211,7 @@
       "passed": true
     },
     {
-      "detail": "-2.1334318668",
+      "detail": "-2.0293347944",
       "hard": true,
       "name": "summary funding_total = funding ledger amount sum",
       "passed": true
@@ -235,7 +235,7 @@
       "passed": true
     },
     {
-      "detail": "days=75, metric_days=75, rows=75",
+      "detail": "days=78, metric_days=78, rows=78",
       "hard": true,
       "name": "summary days/metric_days match the daily path",
       "passed": true
@@ -253,19 +253,19 @@
       "passed": true
     },
     {
-      "detail": "75 day(s)",
+      "detail": "78 day(s)",
       "hard": true,
       "name": "daily gross exposure is the last hourly gross of each day",
       "passed": true
     },
     {
-      "detail": "1801 hour(s); worst 2026-09-22 00:00:00+00:00: replay=0.0000000000, reported=0.0000000000",
+      "detail": "1874 hour(s); worst 2026-09-22 00:00:00+00:00: replay=0.0000000000, reported=0.0000000000",
       "hard": true,
       "name": "independent hourly gross replay reproduces every gross observation",
       "passed": true
     },
     {
-      "detail": "1801 hour(s)",
+      "detail": "1874 hour(s)",
       "hard": true,
       "name": "all hourly gross observations <= 1.7500x",
       "passed": true
@@ -275,5 +275,5 @@
   "output_dir": "reports/ls45_live_g175",
   "passed": true,
   "raw_dir": "data/raw/bitget_derivatives/merged_oos_20261112",
-  "reconstructed_equity": 553.70496244951
+  "reconstructed_equity": 515.40915351161
 }
