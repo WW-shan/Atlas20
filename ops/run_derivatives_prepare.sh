@@ -36,4 +36,15 @@ case "${ATLAS20_TRACK_PROFILE:-}" in
 esac
 export ATLAS20_TRACK_PROFILE
 echo "Atlas20 pre-fill preparation: $PREPARE_TARGET (no orders)"
-exec /usr/bin/make "$PREPARE_TARGET"
+set +e
+/usr/bin/make "$PREPARE_TARGET" "$@"
+status=$?
+set -e
+if [ "$status" -ne 0 ]; then
+  .venv/bin/python scripts/notify_live_failure.py \
+    --stage "08:05 盘前准备" \
+    --profile "$ATLAS20_TRACK_PROFILE" \
+    --exit-code "$status" \
+    --log-hint "~/Library/Logs/atlas20-derivatives-prepare.log" || true
+fi
+exit "$status"

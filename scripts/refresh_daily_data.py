@@ -16,6 +16,9 @@ from datetime import datetime, timezone
 from filelock import FileLock, Timeout
 from pathlib import Path
 import sys
+import time
+
+import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = PROJECT_ROOT / "src"
@@ -24,6 +27,7 @@ for path in (PROJECT_ROOT, SRC_DIR):
         sys.path.insert(0, str(path))
 
 from atlas20.config import load_config  # noqa: E402
+from atlas20.data.completeness import assess_last_day  # noqa: E402
 from atlas20.derivatives.live_chain import (  # noqa: E402
     as_utc,
     PANEL_FILENAME,
@@ -36,6 +40,7 @@ from scripts import build_datasets, download_data  # noqa: E402
 
 DEFAULT_CONFIG = "config/base.yaml"
 DEFAULT_LOCK = PROJECT_ROOT / "data" / ".daily-refresh.lock"
+_STALE_CROSSCHECK_REASONS = frozenset({"secondary_stale", "latest_primary_unverified"})
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -53,6 +58,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=float,
         default=0.0,
         help="how long to wait for a sibling refresh before skipping (default: do not wait)",
+    )
+    parser.add_argument(
+        "--max-attempts",
+        type=int,
+        default=1,
+        help="bounded refresh attempts when the provider has not yet published the completed UTC day",
+    )
+    parser.add_argument(
+        "--retry-delay-seconds",
+        type=float,
+        default=300.0,
+        help="seconds to wait between refresh attempts",
     )
     parser.add_argument(
         "--force",
@@ -74,6 +91,68 @@ def panel_path_for(config_path: str) -> Path:
     return config.resolve_path(config.paths.processed_dir) / PANEL_FILENAME
 
 
+def _panel_incomplete_reason(panel: Path) -> str | None:
+    """Detect a persisted panel whose newest day is partial or has stale live cross-checks."""
+
+    if not panel.is_file():
+        return None
+    try:
+        frame = pd.read_csv(panel)
+    except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError):
+        return None
+    if {"date", "coin_id", "volume_usd", "market_cap"}.issubset(frame.columns):
+        verdict = assess_last_day(frame)
+        if not verdict.complete:
+            return f"last panel day is incomplete ({verdict.describe()})"
+    quality_path = panel.parent / "data_quality.csv"
+    if quality_path.is_file():
+        try:
+            quality = pd.read_csv(quality_path)
+        except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError):
+            quality = pd.DataFrame()
+        if {"crosscheck_reason", "crosscheck_primary_ended"}.issubset(quality.columns):
+            ended = quality["crosscheck_primary_ended"].fillna(False).astype(bool)
+            reasons = quality["crosscheck_reason"].fillna("").astype(str)
+            stale = quality.loc[~ended & reasons.isin(_STALE_CROSSCHECK_REASONS)]
+            if not stale.empty:
+                labels = (
+                    stale["symbol"].fillna(stale["coin_id"]).astype(str).tolist()
+                    if "symbol" in stale.columns and "coin_id" in stale.columns
+                    else stale.index.astype(str).tolist()
+                )
+                return (
+                    "live asset(s) lack latest-day independent cross-check coverage: "
+                    + ", ".join(labels[:8])
+                )
+    return None
+
+
+def _panel_needs_force_for_partial_day(panel: Path, now: datetime) -> bool:
+    """True when the panel already carries the target day, but that day is partial volume."""
+
+    if panel_lags_last_completed_day(panel, now) or not panel.is_file():
+        return False
+    try:
+        frame = pd.read_csv(panel)
+    except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError):
+        return False
+    if not {"date", "coin_id", "volume_usd", "market_cap"}.issubset(frame.columns):
+        return False
+    return not assess_last_day(frame).complete
+
+
+def _panel_ready(panel: Path, now: datetime) -> tuple[bool, str | None]:
+    if panel_lags_last_completed_day(panel, now):
+        return (
+            False,
+            f"panel still lacks the last completed UTC day {last_completed_utc_day(now).isoformat()}",
+        )
+    incomplete = _panel_incomplete_reason(panel)
+    if incomplete is not None:
+        return False, incomplete
+    return True, None
+
+
 def run_refresh(config_path: str, *, force: bool = False) -> None:
     """The two steps the plist used to chain with ``&&``.
 
@@ -91,6 +170,10 @@ def run_refresh(config_path: str, *, force: bool = False) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if int(args.max_attempts) < 1:
+        raise SystemExit("--max-attempts must be at least 1")
+    if float(args.retry_delay_seconds) < 0.0:
+        raise SystemExit("--retry-delay-seconds must be non-negative")
     now = (
         as_utc(datetime.fromisoformat(args.now))
         if args.now
@@ -98,7 +181,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     panel = Path(args.panel) if args.panel is not None else panel_path_for(args.config)
 
-    if not args.force and not panel_lags_last_completed_day(panel, now):
+    ready_before, _ = _panel_ready(panel, now)
+    if not args.force and ready_before:
         print(f"panel already carries {last_completed_utc_day(now).isoformat()}; skipping refresh")
         return 0
 
@@ -110,22 +194,51 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     try:
         # A sibling may have finished while we waited for the lock.
-        if not args.force and not panel_lags_last_completed_day(panel, now):
+        ready_after_lock, _ = _panel_ready(panel, now)
+        if not args.force and ready_after_lock:
             print("panel became current while waiting for the lock; skipping refresh")
             return 0
-        print(
-            f"refreshing: panel ends {panel_end_date(panel) or 'missing'}, "
-            f"{last_completed_utc_day(now).isoformat()} is the last completed UTC day"
-        )
-        run_refresh(args.config, force=args.force)
-        # A refresh can finish without advancing the panel when one live asset
-        # is still unverified (the processor intentionally holds the last
-        # complete day).  That is not a successful data-node handoff: fail now
-        # so the signal and execution clocks never consume a stale snapshot.
-        if panel_lags_last_completed_day(panel, now):
+        max_attempts = int(args.max_attempts)
+        retry_delay = float(args.retry_delay_seconds)
+        for attempt in range(1, max_attempts + 1):
+            attempt_force = bool(args.force or _panel_needs_force_for_partial_day(panel, now))
+            suffix = f" (attempt {attempt}/{max_attempts})" if max_attempts > 1 else ""
             print(
-                "refresh completed but the panel still lacks the last completed "
-                f"UTC day {last_completed_utc_day(now).isoformat()}; failing the data node",
+                f"refreshing{suffix}: panel ends {panel_end_date(panel) or 'missing'}, "
+                f"{last_completed_utc_day(now).isoformat()} is the last completed UTC day"
+            )
+            try:
+                run_refresh(args.config, force=attempt_force)
+            except Exception as exc:  # noqa: BLE001 - retry bounded transient failures, fail closed on final attempt
+                if attempt >= max_attempts:
+                    raise
+                print(
+                    f"refresh attempt {attempt}/{max_attempts} raised {type(exc).__name__}: {exc}; "
+                    f"retrying in {retry_delay:g}s",
+                    file=sys.stderr,
+                )
+                if retry_delay > 0.0:
+                    time.sleep(retry_delay)
+                continue
+
+            # A refresh can finish without advancing the panel when one live asset
+            # is still unverified (the processor intentionally holds the last
+            # complete day) or when a partial day / lagging second source still
+            # blocks live admission.  Never hand off a stale or partial snapshot.
+            ready_now, reason = _panel_ready(panel, now)
+            if ready_now:
+                return 0
+            if attempt < max_attempts:
+                print(
+                    f"refresh attempt {attempt}/{max_attempts} incomplete: {reason}; "
+                    f"retrying in {retry_delay:g}s",
+                    file=sys.stderr,
+                )
+                if retry_delay > 0.0:
+                    time.sleep(retry_delay)
+                continue
+            print(
+                f"refresh completed but {reason}; failing the data node",
                 file=sys.stderr,
             )
             return 3

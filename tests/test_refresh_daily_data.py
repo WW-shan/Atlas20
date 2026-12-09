@@ -173,3 +173,146 @@ def test_panel_path_for_resolves_the_config_path() -> None:
 
     assert resolved.name == "panel_daily.csv"
     assert resolved.parent.name == "processed"
+
+
+def test_refresh_retries_until_panel_reaches_completed_day(
+    tmp_path: Path, monkeypatch
+) -> None:
+    panel = _write_panel(tmp_path / "panel.csv", ["2026-10-14"])
+    calls: list[bool] = []
+    sleeps: list[float] = []
+
+    def fake_refresh(_config: str, *, force: bool = False) -> None:
+        calls.append(force)
+        if len(calls) >= 2:
+            _write_panel(panel, ["2026-10-14", "2026-10-15"])
+
+    monkeypatch.setattr(refresh_daily_data, "run_refresh", fake_refresh)
+    monkeypatch.setattr(refresh_daily_data.time, "sleep", sleeps.append)
+
+    code = refresh_daily_data.main(
+        _args(
+            tmp_path,
+            panel,
+            **{"--max-attempts": "3", "--retry-delay-seconds": "5"},
+        )
+    )
+
+    assert code == 0
+    assert calls == [False, False]
+    assert sleeps == [5.0]
+
+
+def test_refresh_retries_on_transient_error_and_recovers(
+    tmp_path: Path, monkeypatch
+) -> None:
+    panel = _write_panel(tmp_path / "panel.csv", ["2026-10-14"])
+    calls = 0
+    sleeps: list[float] = []
+
+    def flaky_refresh(_config: str, *, force: bool = False) -> None:
+        nonlocal calls
+        del force
+        calls += 1
+        if calls == 1:
+            raise RuntimeError("transient provider outage")
+        _write_panel(panel, ["2026-10-14", "2026-10-15"])
+
+    monkeypatch.setattr(refresh_daily_data, "run_refresh", flaky_refresh)
+    monkeypatch.setattr(refresh_daily_data.time, "sleep", sleeps.append)
+
+    code = refresh_daily_data.main(
+        _args(
+            tmp_path,
+            panel,
+            **{"--max-attempts": "2", "--retry-delay-seconds": "3"},
+        )
+    )
+
+    assert code == 0
+    assert calls == 2
+    assert sleeps == [3.0]
+
+
+def test_refresh_retries_when_live_crosscheck_is_stale_in_data_quality(
+    tmp_path: Path, monkeypatch
+) -> None:
+    panel = _write_panel(tmp_path / "panel.csv", ["2026-10-14", "2026-10-15"])
+    quality = tmp_path / "data_quality.csv"
+    pd.DataFrame(
+        [
+            {
+                "coin_id": "monero",
+                "symbol": "XMR",
+                "crosscheck_primary_ended": False,
+                "crosscheck_reason": "secondary_stale",
+            }
+        ]
+    ).to_csv(quality, index=False)
+
+    calls = 0
+
+    def fake_refresh(_config: str, *, force: bool = False) -> None:
+        nonlocal calls
+        del force
+        calls += 1
+        if calls == 2:
+            pd.DataFrame(
+                [
+                    {
+                        "coin_id": "monero",
+                        "symbol": "XMR",
+                        "crosscheck_primary_ended": False,
+                        "crosscheck_reason": "ok",
+                    }
+                ]
+            ).to_csv(quality, index=False)
+
+    monkeypatch.setattr(refresh_daily_data, "run_refresh", fake_refresh)
+    monkeypatch.setattr(refresh_daily_data.time, "sleep", lambda _: None)
+
+    code = refresh_daily_data.main(
+        _args(
+            tmp_path,
+            panel,
+            **{"--max-attempts": "3", "--retry-delay-seconds": "1"},
+        )
+    )
+
+    assert code == 0
+    assert calls == 2
+
+
+def test_refresh_does_not_skip_partial_volume_last_day_and_forces_refetch(
+    tmp_path: Path, monkeypatch
+) -> None:
+    panel = tmp_path / "panel.csv"
+    rows = []
+    for day_index in range(1, 16):
+        day = f"2026-10-{day_index:02d}"
+        vol = 100.0 if day_index == 15 else 1_000_000.0
+        for coin_index in range(10):
+            rows.append(
+                {
+                    "date": day,
+                    "coin_id": f"coin-{coin_index}",
+                    "volume_usd": vol,
+                    "market_cap": 1e9,
+                }
+            )
+    pd.DataFrame(rows).to_csv(panel, index=False)
+
+    forces: list[bool] = []
+
+    def fake_refresh(_config: str, *, force: bool = False) -> None:
+        forces.append(force)
+        fixed = pd.DataFrame(rows)
+        fixed["volume_usd"] = 1_000_000.0
+        fixed.to_csv(panel, index=False)
+
+    monkeypatch.setattr(refresh_daily_data, "run_refresh", fake_refresh)
+
+    code = refresh_daily_data.main(_args(tmp_path, panel))
+
+    assert code == 0
+    assert forces == [True]

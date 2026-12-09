@@ -41,6 +41,7 @@ from math import isfinite
 import os
 from pathlib import Path
 import sys
+import time
 from typing import Any, Callable, Mapping, TextIO
 
 import pandas as pd
@@ -362,6 +363,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--kill-switch", type=Path, default=DEFAULT_KILL_SWITCH)
     parser.add_argument("--json-out", type=Path, default=DEFAULT_JSON_OUT)
     parser.add_argument("--lock-file", type=Path, default=DEFAULT_LOCK_FILE)
+    parser.add_argument(
+        "--lock-wait-seconds",
+        type=float,
+        default=0.0,
+        help="bounded seconds to wait for the execution lock before alerting and failing closed",
+    )
     parser.add_argument("--instruments-file", type=Path, default=None)
     parser.add_argument("--prices-file", type=Path, default=None)
     return parser.parse_args(argv)
@@ -2352,6 +2359,30 @@ def _acquire_execution_lock(path: Path) -> TextIO | None:
     return handle
 
 
+def _acquire_execution_lock_with_wait(
+    path: Path,
+    *,
+    wait_seconds: float,
+    poll_seconds: float = 2.0,
+    sleep_fn: Callable[[float], None] = time.sleep,
+    clock_fn: Callable[[], float] = time.monotonic,
+) -> TextIO | None:
+    """Acquire the execution lock, optionally retrying briefly before failing closed."""
+
+    handle = _acquire_execution_lock(path)
+    if handle is not None or wait_seconds <= 0.0:
+        return handle
+    deadline = clock_fn() + float(wait_seconds)
+    while True:
+        remaining = deadline - clock_fn()
+        if remaining <= 0.0:
+            return None
+        sleep_fn(min(float(poll_seconds), remaining))
+        handle = _acquire_execution_lock(path)
+        if handle is not None:
+            return handle
+
+
 def _release_execution_lock(handle: TextIO) -> None:
     with suppress(OSError):
         fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
@@ -3541,6 +3572,10 @@ def _compact_fatal_reason(detail: str) -> str:
     text = " ".join(str(detail or "").split())
     if "data audit failed before live execution" in text:
         return "盘前数据未到最新完整日"
+    if "scheduled preparation check failed" in text:
+        return "08:05 盘前准备回执缺失或未通过校验"
+    if "another Atlas20 process still holds" in text or "execution lock" in text:
+        return "执行锁被占用，未能启动实盘执行"
     if "target execution time" in text and (
         "not due yet" in text or "old" in text
     ):
@@ -3584,7 +3619,12 @@ def _format_fatal_execution_message(
     )
 
 
-def _handle_fatal_execution(args: argparse.Namespace, exc: BaseException) -> int:
+def _handle_fatal_execution(
+    args: argparse.Namespace,
+    exc: BaseException,
+    *,
+    persist_report: bool = True,
+) -> int:
     """Persist and notify a pre-report execution failure without marking done."""
 
     now = datetime.now(timezone.utc)
@@ -3594,7 +3634,7 @@ def _handle_fatal_execution(args: argparse.Namespace, exc: BaseException) -> int
         error=exc,
         now=now,
     )
-    if args.live:
+    if args.live and persist_report:
         payload = {
             "spec": args.spec,
             "status": "error",
@@ -3654,12 +3694,21 @@ def main(argv: list[str] | None = None) -> int:
     lock: TextIO | None = None
     if args.live:
         try:
-            lock = _acquire_execution_lock(args.lock_file)
+            lock = _acquire_execution_lock_with_wait(
+                args.lock_file,
+                wait_seconds=max(0.0, float(args.lock_wait_seconds)),
+            )
         except Exception as exc:
             return _handle_fatal_execution(args, exc)
         if lock is None:
-            print(f"another Atlas20 execution process holds {args.lock_file}; nothing to do")
-            return 0
+            return _handle_fatal_execution(
+                args,
+                SystemExit(
+                    f"another Atlas20 process still holds {args.lock_file}; "
+                    "live execution could not start"
+                ),
+                persist_report=False,
+            )
     try:
         try:
             return _main(args)

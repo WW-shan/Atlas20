@@ -90,7 +90,11 @@ top50-readiness-check: $(VENV_STAMP)
 # resumable cache and every live artifact points at the same identity.
 DERIVATIVES_LIVE_RAW_DIR ?= data/raw/bitget_derivatives/merged_oos_20261112
 DERIVATIVES_LIVE_MARK_WAIT_SECONDS ?= 180
+DERIVATIVES_LIVE_FUNDING_WAIT_SECONDS ?= 180
 DERIVATIVES_LIVE_MARK_POLL_SECONDS ?= 30
+REFRESH_MAX_ATTEMPTS ?= 6
+REFRESH_RETRY_DELAY_SECONDS ?= 300
+REFRESH_ARGS ?=
 AUDIT_REQUIRED_LEVERAGE ?= 2.0
 AUDIT_SYMBOL_OUT ?= reports/ls45_live_g125_live/venue_symbol_audit.json
 
@@ -101,6 +105,7 @@ derivatives-live-data: $(VENV_STAMP)
 		--end $(shell $(PYTHON) -c "import datetime;print((datetime.datetime.now(datetime.UTC)+datetime.timedelta(days=1)).date())") \
 		--types mark,market \
 		--wait-for-live-mark-seconds $(DERIVATIVES_LIVE_MARK_WAIT_SECONDS) \
+		--wait-for-live-funding-seconds $(DERIVATIVES_LIVE_FUNDING_WAIT_SECONDS) \
 		--wait-for-live-mark-poll-seconds $(DERIVATIVES_LIVE_MARK_POLL_SECONDS) \
 		--execution-utc 01:05
 
@@ -129,12 +134,14 @@ LS104_AUDIT ?= reports/ls45_live_g175_live/audit.json
 LS104_SIGNAL_EQUIVALENCE ?= reports/ls45_live_g175_live/signal_equivalence.json
 LS104_KILL ?= data/ls45_g175_execution.KILL
 LS104_LOCK ?= data/derivatives_execution.lock
+LS104_LOCK_WAIT_SECONDS ?= 60
 LS104_PLAN_STATE ?= data/ls45_g175_plan_state.json
 LS104_PREPARED ?= reports/ls45_live_g175_live/prepared.json
 LS104_TELEGRAM_STATE ?= data/ls45_g175_telegram_state.json
 LS104_BOOTSTRAP_ARG = $(if $(wildcard $(LS104_STATE)),,--bootstrap-track)
 LS104_PRIOR_ORDER_REGISTRY ?= reports/ls45_live_g175_live/prior_track_order_registry.json
 LS104_ACKNOWLEDGED_RESTATEMENTS ?= reports/ls45_live_g175_live/acknowledged_restatements.json
+LS104_TRACK_PROFILE = $(if $(ATLAS20_TRACK_PROFILE),$(ATLAS20_TRACK_PROFILE),$(shell [ -r config/track.env ] && sh -c '. ./config/track.env && printf "%s" "$$ATLAS20_TRACK_PROFILE"' 2>/dev/null))
 
 
 # Rebuild the frozen LS104 ledger without downloading.  When the UTC day has
@@ -162,7 +169,8 @@ audit-data-ls104: $(VENV_STAMP)
 		--json-out reports/ls45_live_g175/data_audit.json \
 		--markdown-out reports/ls45_live_g175/data_audit.md \
 		--required-leverage 4.0 \
-		--require-all-funding-fresh
+		--require-all-funding-fresh \
+		--execution-utc 01:05
 	$(MAKE) audit-market-cap-gaps
 
 
@@ -228,7 +236,7 @@ audit-live-ls104: $(VENV_STAMP)
 
 
 execute-live-plan-ls104: $(VENV_STAMP)
-	$(PYTHON) scripts/execute_live_plan.py \
+	ATLAS20_TRACK_PROFILE="$(LS104_TRACK_PROFILE)" $(PYTHON) scripts/execute_live_plan.py \
 		--live --notify --require-isolated --require-prepared \
 		--prepared-receipt $(LS104_PREPARED) \
 		--spec $(LS104_SPEC) \
@@ -239,6 +247,7 @@ execute-live-plan-ls104: $(VENV_STAMP)
 		--json-out reports/ls45_live_g175_live/latest.json \
 		--kill-switch $(LS104_KILL) \
 		--lock-file $(LS104_LOCK) \
+		--lock-wait-seconds $(LS104_LOCK_WAIT_SECONDS) \
 		--leverage 4.0 \
 		--max-gross-multiple 1.75 \
 		--max-margin-utilization 0.90 $(LS104_BOOTSTRAP_ARG) $(ARGS)
@@ -247,9 +256,9 @@ execute-live-plan-ls104: $(VENV_STAMP)
 # No order-placing command belongs to this target. Publication is the final
 # action, so a failed refresh, signal or audit cannot produce a valid receipt.
 prepare-live-ls104: $(VENV_STAMP)
-	$(PYTHON) scripts/refresh_daily_data.py --config config/base.yaml --wait-seconds 300
+	$(PYTHON) scripts/refresh_daily_data.py --config config/base.yaml --wait-seconds 300 --max-attempts $(REFRESH_MAX_ATTEMPTS) --retry-delay-seconds $(REFRESH_RETRY_DELAY_SECONDS) $(REFRESH_ARGS)
 	$(MAKE) derivatives-live-data
-	$(MAKE) top50-readiness
+	$(MAKE) top50-readiness ARGS=
 	$(MAKE) derivatives-ls104-signal
 	$(MAKE) audit-data-chain
 	$(MAKE) audit-data-ls104
@@ -259,18 +268,18 @@ prepare-live-ls104: $(VENV_STAMP)
 	$(MAKE) publish-live-preparation-ls104
 
 publish-live-preparation-ls104: $(VENV_STAMP)
-	@test -n "$(ATLAS20_TRACK_PROFILE)" || (echo "ATLAS20_TRACK_PROFILE is required" >&2; exit 1)
+	@test -n "$(LS104_TRACK_PROFILE)" || (echo "ATLAS20_TRACK_PROFILE is required" >&2; exit 1)
 	$(PYTHON) scripts/live_execution_preparation.py \
 		--receipt $(LS104_PREPARED) \
 		--targets-file $(LS104_TARGETS) \
 		--manifest-file $(LS104_MANIFEST) \
-		--track "$(ATLAS20_TRACK_PROFILE)" \
+		--track "$(LS104_TRACK_PROFILE)" \
 		--spec "$(LS104_SPEC)"
 
 # Manual catch-up deliberately runs both phases. The scheduled 09:05 wrapper
 # calls only execute-live-plan-ls104 with its preparation binding enabled.
 derivatives-live-ls104: $(VENV_STAMP)
-	$(MAKE) prepare-live-ls104
+	$(MAKE) prepare-live-ls104 ARGS=
 	$(MAKE) execute-live-plan-ls104
 
 # Legacy L125 research refresher. The live chain above no longer calls these

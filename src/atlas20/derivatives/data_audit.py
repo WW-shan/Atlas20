@@ -1331,7 +1331,7 @@ def audit_derivatives_data(
             now=required_moment,
             publication_now=publication_moment,
             frozen_boundary=historical_panel_day is not None
-            or required_through is not None,
+            or (required_through is not None and required_moment < moment),
         )
     report.summary["funding"] = funding_summary
 

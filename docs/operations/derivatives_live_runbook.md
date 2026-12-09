@@ -83,8 +83,18 @@ wrapper 只在环境没有显式设置 `ATLAS20_TRACK_PROFILE` 时读取该文�
 ### 1.3 信号与数据边界
 
 - 08:05 的准备链刷新上一完整 UTC 日的 CMC 面板、Bitget mark/market/funding
-  与 Top50 readiness。某资产仍缺真实行时，宁可保持面板在完整日并停止交易，
+  与 Top50 readiness。`refresh_daily_data.py` 在 08:05 准备阶段启用有限次重试
+  （默认 6 次、间隔 300 秒），并对 CoinGecko 晚于 CMC 发布收盘点的独立校验缓存自动绕过
+  3 小时 TTL；某资产最终仍缺真实行、或末日成交量不完整时，宁可保持面板在完整日并停止交易，
   也不能填零、沿用陈旧价格或伪造市值；
+- `derivatives-live-data` 与 `audit-data-ls104` 均对齐到当日 01:05 UTC 成交时钟的
+  funding 结算截止线（要求 00:00 UTC 结算已发布），并对短暂延迟的合约执行有限轮询，
+  避免 08:05 准备通过而 09:05 执行因缺少 00:00 UTC funding 硬失败；
+- 08:05 准备链任一步失败时，`ops/run_derivatives_prepare.sh` 会立刻通过
+  `scripts/notify_live_failure.py` 发送 Telegram 告警并保持非零退出码；
+- 09:05 执行器在启动前会对 `data/derivatives_execution.lock` 做有限等待（默认 60 秒）；
+  若等待后锁仍被占用，改为 fail closed 并发送 Telegram 告警（不覆盖 `latest.json`），
+  不再静默返回 0；
 - 新上市/新纳入资产只从实际首个有效观测日起参与；需要指标自身有足够观测时才
   发出该指标信号，不能要求它拥有上市前历史，也不能回填不存在的 OOS 历史；
 - 同一个准备进程先构建 READY Top50，再构建冻结 targets/manifest。上一步成功退出就是
@@ -226,7 +236,7 @@ kill switch 路径必须与当前 profile 一致，不能误以为 LS45 的开�
 - 平空：`buy`；
 - 方向翻转始终先 `CLOSE`，再 `OPEN`；
 - gross 使用 `Σ abs(signed_notional)`，不是净头寸；
-- 目标 gross 硬上限为账户权益 × 1.25；
+- 目标 gross 硬上限为账户权益 × 1.75（当前 `LS104-G175-M090`；保留的 `LS45-G125` 回滚 profile 为 1.25）；
 - 没有新目标事件时仍保留同方向价格漂移，但如果**实际 gross 已超过硬上限**，执行器按现有
   各腿名义比例做风险降低，只发 reduce/close，不重新开仓、不加仓；这是风险 overlays，不是 alpha 再平衡；
 - 若达到 cap 所需的最小减少量低于交易所最小下单额，则使用交易所允许的最小减仓量；只有连最小减仓
@@ -395,13 +405,16 @@ LS104 维护命令必须使用上面两个带 profile 路径、spec 和风险参
 ### 7.2 手动执行
 
 ```bash
-ops/run_derivatives_daily.sh     # 定时/人工共用：完整顺序链；真实调仓
-make execute-plan-ls104          # 只读账户的 dry-run；不下单
+ops/run_derivatives_prepare.sh                              # 08:05 准备链：只刷新/审计并写 prepared.json，不下单
+ops/run_derivatives_daily.sh                                # 09:05 执行链：校验当日准备回执后真实调仓
+ops/run_derivatives_daily.sh ARGS=--allow-late-execution    # 09:05 之后显式人工补跑（接受晚于 09:05 生成的当日 receipt）
+make derivatives-live-ls104 ARGS=--allow-late-execution     # 串行执行 prepare（自动隔离 ARGS）+ execute 补跑
+make execute-plan-ls104                                     # 只读账户的 dry-run；不下单
 ```
 
-自动流程不安装额外重试计时器。负责人确认需要人工修复时，重新运行同一完整链路；
-不再要求 `--allow-late-execution`。`--force` 也不是“强制重复交易”，不会绕过数据审计、
-manifest、isolated、风险、对账或幂等门禁。
+自动流程不安装 09:05 之后的额外重试计时器。负责人确认需要人工补跑时，若 `prepared.json`
+是在 09:05 之后重新生成的，必须显式传入 `ARGS=--allow-late-execution`。`--force` 也不是
+“强制重复交易”，不会绕过数据审计、manifest、isolated、风险、对账或幂等门禁。
 
 进程在状态落盘前崩溃时，下一次手工运行复用确定性 `clientOid`，以便从订单历史恢复已成交订单；
 若前一次失败已经写入 state，则下一次 attempt 使用新的确定性前缀，避免交易所把新补单误判为旧
@@ -534,7 +547,7 @@ make audit-data-ls104             # 此时才应全绿
 | journal | `reports/ls45_live_g175_live/journal.csv` | 每日一行；同日重跑覆盖 |
 | Top50 readiness | `reports/top50_data_readiness/latest.json` | `ready=true` 且 50 个成员全 READY；否则查 `failure_details`，不能手工改 status |
 | Top50 ready pointer | `reports/top50_data_readiness/latest_ready.json` | 只应指向最近一个 50/50 READY 的 as-of；日期落后即阻断新 executable-universe 风险 |
-| Top50 notifications | `data/top50_readiness_state.json` | `pending` 应为空；非空表示 Telegram 需重试，优先手工运行 `make top50-readiness ARGS=--notify` |
+| Top50 notifications | `data/top50_readiness_state.json` | 08:05 准备链默认不带 `--notify` 以避免每日 Top50 变动刷屏，`pending` 仅作离线记录；如需手动派发才运行 `make top50-readiness ARGS=--notify` |
 | 数据覆盖 | `reports/ls45_live_g175/manifest.json` | 当前 OOS `mark_coverage.missing_hours = 0`，mark 新鲜 ≤ 30h；历史 warmup 缺口已由 `repair_bitget_mark_gaps.py` 修到 0（87 个合约，25,555 → 0），不能和 live OOS 覆盖混为一谈 |
 | 空头止损 | `audit-live` 输出 | 所有空头必须有 `stop_loss` |
 | funding | Bitget `position-history.totalFunding` + journal | 当前持仓每日只记 `本次累计 - 上次累计`；平仓日从 position history 取最终累计并扣除上次基线；同一天多次开平分开归属；同日 retry 不得把已有 funding 覆盖成 0 |
@@ -668,9 +681,9 @@ make audit-live-ls104
   funding 回填分层后，13 个成员以 599 requests 补齐，mark repair `0 missing -> 0`，
   最终 50/50 READY；
 - `audit_market_cap_gaps.py`：PASS，32 行 all `provider_zero_supply`，0 unexplained。
-- `reports/ls45_live_g175_live/prepared.json` 是旧 prepare/finalize 链的历史证据，不再由
-  当前准备链生成；执行门禁是准备 receipt、Top50/目标身份、manifest 指纹和现场数据审计，不能把旧的
-  `prepared.json` 或 `derivatives_data_ready.json` 当作今天的成功标志；
+- 历史上 `reports/ls45_live_g175_live/prepared.json` 曾属于旧 prepare/finalize 链；
+  **2026-12-10 新双阶段拓扑已重新启用内容寻址 `version=1` 的 `prepared.json`**，作为
+  08:05 准备链成功发布、09:05 执行器 `--require-prepared` 强制核验的绑定回执（`derivatives_data_ready.json` 已永久退役）；
 - `audit-accounting-ls104`：44 PASS / 0 FAIL；55 日权益与 1322 小时 gross 独立重放一致；
 - 最终代码门禁：Python 2705 passed / 1 skipped，前端 249 passed；lint、typecheck、build
   和新模块 strict mypy 均通过。
@@ -683,8 +696,8 @@ make audit-live-ls104
 
 部署闭环已验证：运行时代码已推送 `origin/main`；旧的
 `com.atlas20.top50-readiness` 09:45 兜底 job 已卸载并删除，不再进入生产拓扑。
-2026-12-09 起由 `com.atlas20.derivatives-execute` 在 09:05 顺序完成数据、Top50、信号、
-必要审计与执行，不再安装两个独立准备任务或跨任务数据回执。
+2026-12-10 起正式由 `com.atlas20.derivatives-prepare`（08:05）完成数据、Top50、信号、
+必要审计并签发 `prepared.json`，由 `com.atlas20.derivatives-execute`（09:05）核验回执并执行。
 
 2026-11-19 的 09:15 执行报告复盘：调度仍是 09:05，09:15 只是回退链完成时间。旧缓存规则
 把 8h funding 的 freshness 宽限到 `interval + 1h`，导致 00:35/00:55 两次 prepare 在 00:00

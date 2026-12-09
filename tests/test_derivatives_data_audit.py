@@ -1415,3 +1415,63 @@ def test_live_audit_does_not_apply_the_historical_listing_boundary(tmp_path) -> 
 
     assert report.summary["historical_assets_without_mark_coverage"] == []
     assert any(item.startswith("marks.new-coin.no_future") for item in report.hard_failures)
+
+
+def test_prefill_execution_utc_requires_0000_funding_and_still_rejects_future_rows(
+    tmp_path: Path,
+) -> None:
+    """08:22 pre-fill audit aligned to 01:05 UTC must demand the 00:00 UTC settlement."""
+
+    from datetime import time
+    from scripts.audit_derivatives_data import _required_through_for_execution
+
+    paths = _fixture(tmp_path)
+    prefill_now = pd.Timestamp("2026-11-14T00:22:00Z").to_pydatetime()
+    required_through = _required_through_for_execution(prefill_now, time(1, 5))
+    assert required_through == pd.Timestamp("2026-11-14T01:05:00Z").to_pydatetime()
+
+    # Fixture funding stops at 2026-11-13 16:00Z -> must fail settlement_coverage for 00:00Z.
+    report = audit_derivatives_data(
+        paths["raw"],
+        paths["panel"],
+        paths["symbol_map"],
+        paths["manifest"],
+        now=prefill_now,
+        required_through=required_through,
+        min_panel_assets=1,
+        required_funding_assets={"bitcoin"},
+    )
+    assert report.passed is False
+    assert any(
+        item.startswith("funding.bitcoin.settlement_coverage:")
+        for item in report.hard_failures
+    )
+
+    # A bogus future funding timestamp (08:00Z) must still fail no_future when required_through >= now.
+    path = paths["raw"] / "funding" / "bitcoin.csv"
+    frame = pd.read_csv(path)
+    extra = pd.DataFrame(
+        {
+            "symbol": ["BTCUSDT", "BTCUSDT"],
+            "funding_time": [
+                "2026-11-14T00:00:00+00:00",
+                "2026-11-14T08:00:00+00:00",
+            ],
+            "funding_rate": [0.0001, 0.0002],
+        }
+    )
+    pd.concat([frame, extra], ignore_index=True).to_csv(path, index=False)
+    future_report = audit_derivatives_data(
+        paths["raw"],
+        paths["panel"],
+        paths["symbol_map"],
+        paths["manifest"],
+        now=prefill_now,
+        required_through=required_through,
+        min_panel_assets=1,
+        required_funding_assets={"bitcoin"},
+    )
+    assert any(
+        item.startswith("funding.bitcoin.no_future:")
+        for item in future_report.hard_failures
+    )

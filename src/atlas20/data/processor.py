@@ -30,9 +30,11 @@ data_quality.csv; no silent splice is allowed.
 
 from __future__ import annotations
 
+import inspect
 import json
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -306,6 +308,24 @@ def _history_window(config: ResearchConfig) -> tuple[pd.Timestamp, pd.Timestamp]
     """
     start = pd.Timestamp(config.providers.coinmarketcap.history_start)
     return start, config.end_timestamp
+
+
+def _fetch_coingecko_market_chart(
+    coingecko: Any,
+    coin_id: str,
+    days: int,
+    *,
+    force: bool,
+    min_latest_date: pd.Timestamp | None,
+) -> pd.DataFrame:
+    """Pass ``min_latest_date`` only when the client implementation accepts it."""
+
+    params = inspect.signature(coingecko.fetch_daily_market_chart).parameters
+    if "min_latest_date" in params:
+        return coingecko.fetch_daily_market_chart(
+            coin_id, days, force=force, min_latest_date=min_latest_date
+        )
+    return coingecko.fetch_daily_market_chart(coin_id, days, force=force)
 
 
 def download_and_cache_raw_data(
@@ -585,6 +605,11 @@ def download_and_cache_raw_data(
             kucoin_frame = pd.concat(gap_frames["kucoin"], ignore_index=True).drop_duplicates("date", keep="last")
             enriched_asset["kucoin_pair"] = kucoin.resolve_pair(symbol)
 
+        expected_cg_latest = (
+            None
+            if feed_ended or history.empty
+            else pd.Timestamp(history["date"].max()).normalize()
+        )
         if not gate_frame.empty:
             enriched_asset["gateio_pair"] = gateio.resolve_pair(symbol)
             secondary = gate_frame
@@ -592,8 +617,12 @@ def download_and_cache_raw_data(
             secondary_source = "gateio"
         else:
             try:
-                secondary = coingecko.fetch_daily_market_chart(
-                    coin_id, config.data_quality.cross_check_recent_days, force=force
+                secondary = _fetch_coingecko_market_chart(
+                    coingecko,
+                    coin_id,
+                    config.data_quality.cross_check_recent_days,
+                    force=force,
+                    min_latest_date=expected_cg_latest,
                 )
             except Exception as exc:  # noqa: BLE001
                 details = f"{details} | crosscheck_chart_missing: {exc}".lstrip(" |")
@@ -624,8 +653,12 @@ def download_and_cache_raw_data(
                 # adjudication, which keeps the normal refresh well below its
                 # free-tier request ceiling.
                 try:
-                    chart = coingecko.fetch_daily_market_chart(
-                        coin_id, config.data_quality.cross_check_recent_days, force=force
+                    chart = _fetch_coingecko_market_chart(
+                        coingecko,
+                        coin_id,
+                        config.data_quality.cross_check_recent_days,
+                        force=force,
+                        min_latest_date=expected_cg_latest,
                     )
                     chart_result = compare_daily_prices(
                         history.rename(columns={"close": "price"}),

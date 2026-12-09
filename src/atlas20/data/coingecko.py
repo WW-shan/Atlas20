@@ -226,12 +226,40 @@ class CoinGeckoClient:
             force=False,
         )
 
-    def fetch_daily_market_chart(self, coin_id: str, days: int, force: bool = False) -> pd.DataFrame:
+    def fetch_daily_market_chart(
+        self,
+        coin_id: str,
+        days: int,
+        force: bool = False,
+        min_latest_date: pd.Timestamp | str | None = None,
+    ) -> pd.DataFrame:
         """Fetch recent daily closes, market caps and volumes for a coin.
 
         Each row is labelled with the UTC day it closes; see
-        :func:`daily_closes_from_market_chart`.
+        :func:`daily_closes_from_market_chart`. When ``min_latest_date`` is
+        given and a recently cached payload still stops before that day (for
+        example a 00:05 UTC fetch before CoinGecko emits the 00:00 UTC close),
+        bypass the 3-hour TTL so a retry can immediately observe the published
+        close instead of reusing the incomplete file.
         """
+        cache_path = self._cache_path("market_chart", f"{coin_id}_{days}d.json")
+        effective_force = force
+        if (
+            not effective_force
+            and min_latest_date is not None
+            and self._cache_is_fresh(cache_path, MARKET_CHART_CACHE_MAX_AGE_SECONDS)
+        ):
+            try:
+                cached_payload = json.loads(cache_path.read_text(encoding="utf-8"))
+                cached_frame = daily_closes_from_market_chart(cached_payload)
+                target = pd.Timestamp(min_latest_date)
+                if target.tzinfo is not None:
+                    target = target.tz_convert("UTC").tz_localize(None)
+                target = target.normalize()
+                if cached_frame.empty or pd.Timestamp(cached_frame["date"].max()).normalize() < target:
+                    effective_force = True
+            except (json.JSONDecodeError, OSError, TypeError, ValueError):
+                effective_force = True
         payload = self._request_json(
             endpoint=f"coins/{coin_id}/market_chart",
             params={
@@ -239,8 +267,8 @@ class CoinGeckoClient:
                 "days": days,
                 "interval": "daily",
             },
-            cache_path=self._cache_path("market_chart", f"{coin_id}_{days}d.json"),
-            force=force,
+            cache_path=cache_path,
+            force=effective_force,
             max_age_seconds=MARKET_CHART_CACHE_MAX_AGE_SECONDS,
         )
         return daily_closes_from_market_chart(payload)

@@ -20,7 +20,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
-from datetime import time
+from datetime import datetime, time, timezone
 import hashlib
 import json
 import math
@@ -355,6 +355,112 @@ def _refresh_mark_tails(
         if frame.empty:
             continue
         _write_csv_atomic(_merge_candles(existing, frame), path)
+
+
+def _required_funding_cutoff(
+    now: datetime | pd.Timestamp,
+    *,
+    execution_utc: time,
+) -> pd.Timestamp:
+    """Settlement coverage cutoff matching the upcoming fill clock (or now if later)."""
+
+    moment = pd.Timestamp(now)
+    if moment.tzinfo is None:
+        moment = moment.tz_localize("UTC")
+    else:
+        moment = moment.tz_convert("UTC")
+    scheduled = pd.Timestamp(
+        datetime.combine(moment.date(), execution_utc, tzinfo=timezone.utc)
+    )
+    return max(moment, scheduled) - pd.Timedelta(hours=1)
+
+
+def _funding_settlement_gaps(
+    symbol_map: pd.DataFrame,
+    output_dir: Path,
+    *,
+    cutoff: pd.Timestamp,
+) -> list[str]:
+    """Return normal mapped coin_ids whose cached funding lags the required settlement."""
+
+    normal = symbol_map.loc[
+        symbol_map["contract_status"].astype(str).str.lower().eq("normal")
+        & symbol_map["bitget_symbol"].fillna("").astype(str).str.strip().ne("")
+    ]
+    lagging: list[str] = []
+    for record in normal.to_dict("records"):
+        coin_id = str(record["coin_id"])
+        interval_raw = pd.to_numeric(record.get("fund_interval"), errors="coerce")
+        interval = float(interval_raw) if pd.notna(interval_raw) else float("nan")
+        if not math.isfinite(interval) or interval <= 0.0:
+            continue
+        path = output_dir / "funding" / f"{coin_id}.csv"
+        if not path.is_file():
+            lagging.append(coin_id)
+            continue
+        try:
+            frame = pd.read_csv(path, usecols=["funding_time"])
+        except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError):
+            lagging.append(coin_id)
+            continue
+        if frame.empty:
+            lagging.append(coin_id)
+            continue
+        times = pd.to_datetime(frame["funding_time"], utc=True, format="mixed", errors="coerce").dropna()
+        if times.empty:
+            lagging.append(coin_id)
+            continue
+        first = pd.Timestamp(times.min())
+        last = pd.Timestamp(times.max())
+        if cutoff < first:
+            continue
+        elapsed_hours = (cutoff - first).total_seconds() / 3600.0
+        periods = int(math.floor(elapsed_hours / interval + 1e-9))
+        if periods < 0:
+            continue
+        expected_last = first + pd.Timedelta(hours=float(periods) * interval)
+        if last < expected_last:
+            lagging.append(coin_id)
+    return sorted(set(lagging))
+
+
+def _wait_for_live_funding_settlement(
+    client: BitgetClient,
+    symbol_map: pd.DataFrame,
+    output_dir: Path,
+    *,
+    cutoff: pd.Timestamp,
+    max_wait_seconds: float,
+    poll_seconds: float,
+    sleep_fn: Callable[[float], None] = time_module.sleep,
+    clock_fn: Callable[[], float] = time_module.monotonic,
+) -> list[str]:
+    """Poll only lagging contracts until the expected funding settlement is published."""
+
+    if max_wait_seconds <= 0.0:
+        raise ValueError("max_wait_seconds must be positive")
+    if poll_seconds <= 0.0:
+        raise ValueError("poll_seconds must be positive")
+    deadline = clock_fn() + float(max_wait_seconds)
+    while True:
+        lagging = _funding_settlement_gaps(symbol_map, output_dir, cutoff=cutoff)
+        if not lagging:
+            return []
+        remaining = deadline - clock_fn()
+        if remaining <= 0.0:
+            return lagging
+        wait_seconds = min(float(poll_seconds), remaining)
+        LOGGER.warning(
+            "waiting %.0fs for Bitget live funding through %s on %s asset(s)",
+            wait_seconds,
+            cutoff,
+            len(lagging),
+        )
+        sleep_fn(wait_seconds)
+        subset = symbol_map.loc[
+            symbol_map["coin_id"].astype(str).isin(set(lagging))
+        ].copy()
+        _download_funding(client, subset, output_dir, force=True)
 
 
 def _wait_for_live_mark_tail(
@@ -1235,6 +1341,15 @@ def main() -> None:
         help="poll interval used by --wait-for-live-mark-seconds",
     )
     parser.add_argument(
+        "--wait-for-live-funding-seconds",
+        type=float,
+        default=0.0,
+        help=(
+            "bounded seconds to poll Bitget funding for contracts missing the "
+            "settlement required at --execution-utc before failing"
+        ),
+    )
+    parser.add_argument(
         "--execution-utc",
         type=_parse_clock,
         default=time(1, 5),
@@ -1255,6 +1370,8 @@ def main() -> None:
         raise SystemExit("--retry-backoff-seconds must be non-negative")
     if args.wait_for_live_mark_seconds < 0:
         raise SystemExit("--wait-for-live-mark-seconds must be non-negative")
+    if args.wait_for_live_funding_seconds < 0:
+        raise SystemExit("--wait-for-live-funding-seconds must be non-negative")
     if args.wait_for_live_mark_poll_seconds <= 0:
         raise SystemExit("--wait-for-live-mark-poll-seconds must be positive")
     if args.mark_tail_only and args.funding_only:
@@ -1358,6 +1475,26 @@ def main() -> None:
 
     if not args.skip_funding:
         _download_funding(client, selected, output_dir, force=args.force)
+        if args.wait_for_live_funding_seconds > 0.0:
+            funding_cutoff = _required_funding_cutoff(
+                pd.Timestamp.now(tz="UTC"),
+                execution_utc=args.execution_utc,
+            )
+            LOGGER.info("live funding settlement cutoff: %s", funding_cutoff)
+            stale_funding = _wait_for_live_funding_settlement(
+                client,
+                selected,
+                output_dir,
+                cutoff=funding_cutoff,
+                max_wait_seconds=float(args.wait_for_live_funding_seconds),
+                poll_seconds=float(args.wait_for_live_mark_poll_seconds),
+            )
+            if stale_funding:
+                raise SystemExit(
+                    "Bitget live funding feed is still missing the required settlement through "
+                    f"{funding_cutoff} for {len(stale_funding)} asset(s): "
+                    + ", ".join(stale_funding[:10])
+                )
     if args.funding_only:
         print(f"wrote {output_dir} (funding only)")
         return

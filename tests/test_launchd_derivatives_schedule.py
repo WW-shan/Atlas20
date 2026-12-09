@@ -289,3 +289,41 @@ def test_manual_full_chain_invokes_sequential_submakes() -> None:
 def test_manual_wrapper_forwards_make_arguments() -> None:
     script = (PROJECT_ROOT / "ops" / "run_derivatives_daily.sh").read_text()
     assert 'exec /usr/bin/make "$LIVE_TARGET" "$@"' in script
+
+
+def test_prepare_wrapper_forwards_make_arguments_and_notifies_on_failure() -> None:
+    from scripts.notify_live_failure import format_stage_failure_message
+
+    script = (PROJECT_ROOT / "ops" / "run_derivatives_prepare.sh").read_text()
+    assert '/usr/bin/make "$PREPARE_TARGET" "$@"' in script
+    assert "scripts/notify_live_failure.py" in script
+    assert 'exit "$status"' in script
+
+    message = format_stage_failure_message(
+        stage="08:05 盘前准备",
+        profile="ls104-g175-m090",
+        exit_code=3,
+        now=datetime(2026, 12, 10, 0, 15, tzinfo=timezone.utc),
+        log_hint="~/Library/Logs/atlas20-derivatives-prepare.log",
+    )
+    assert "08:05 盘前准备失败" in message
+    assert "LS104-G175-M090" in message
+    assert "退出码：3" in message
+
+
+def test_manual_catchup_isolates_execute_args_from_top50_readiness() -> None:
+    output = subprocess.check_output(
+        ["make", "-n", "derivatives-live-ls104", "ARGS=--allow-late-execution"],
+        cwd=PROJECT_ROOT,
+        text=True,
+    )
+    readiness_block = output.split("scripts/run_top50_readiness.py", 1)[1].split(
+        "scripts/run_ls45_live_signal.py", 1
+    )[0]
+    execute_block = output.split("scripts/execute_live_plan.py", 1)[1]
+    assert "--allow-late-execution" not in readiness_block
+    assert "--allow-late-execution" in execute_block
+    assert "--lock-wait-seconds" in execute_block
+    assert "--wait-for-live-funding-seconds" in output
+    assert "--execution-utc 01:05" in output
+    assert "--max-attempts" in output

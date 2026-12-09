@@ -1887,3 +1887,93 @@ def test_funding_publication_is_archived_before_replacement(tmp_path) -> None:
         assert archived.is_file()
         import hashlib
         assert hashlib.sha256(archived.read_bytes()).hexdigest() == entry["sha256"]
+
+
+def test_wait_for_live_funding_settlement_polls_only_lagging_contracts(tmp_path) -> None:
+    from datetime import time
+    from scripts.download_bitget_derivatives_data import (
+        _required_funding_cutoff,
+        _wait_for_live_funding_settlement,
+    )
+
+    funding_dir = tmp_path / "funding"
+    funding_dir.mkdir(parents=True)
+    pd.DataFrame(
+        {
+            "symbol": ["BTCUSDT", "BTCUSDT"],
+            "funding_time": ["2026-12-09 16:00:00+00:00", "2026-12-10 00:00:00+00:00"],
+            "funding_rate": [0.0001, 0.0002],
+        }
+    ).to_csv(funding_dir / "bitcoin.csv", index=False)
+    pd.DataFrame(
+        {
+            "symbol": ["XMRUSDT"],
+            "funding_time": ["2026-12-09 16:00:00+00:00"],
+            "funding_rate": [0.0001],
+        }
+    ).to_csv(funding_dir / "monero.csv", index=False)
+
+    symbol_map = pd.DataFrame(
+        [
+            {"coin_id": "bitcoin", "bitget_symbol": "BTCUSDT", "contract_status": "normal", "fund_interval": 8},
+            {"coin_id": "monero", "bitget_symbol": "XMRUSDT", "contract_status": "normal", "fund_interval": 8},
+        ]
+    )
+
+    cutoff = _required_funding_cutoff(
+        pd.Timestamp("2026-12-10T00:12:00Z"),
+        execution_utc=time(1, 5),
+    )
+    assert cutoff == pd.Timestamp("2026-12-10T00:05:00Z")
+
+    polled_symbols: list[str] = []
+    sleeps: list[float] = []
+    now_clock = [0.0]
+
+    class _FakeClient:
+        def fetch_funding_history(self, symbol: str):
+            polled_symbols.append(symbol)
+            frame = pd.DataFrame(
+                {
+                    "symbol": [symbol, symbol],
+                    "funding_time": pd.to_datetime(
+                        ["2026-12-09 16:00:00+00:00", "2026-12-10 00:00:00+00:00"],
+                        utc=True,
+                    ),
+                    "funding_rate": [0.0001, 0.0003],
+                }
+            )
+            frame.attrs["request_time_ms"] = int(
+                pd.Timestamp("2026-12-10T00:13:00Z").timestamp() * 1000
+            )
+            return frame
+
+        def fetch_current_funding_rate(self, symbol: str):
+            return {
+                "symbol": symbol,
+                "fundingRate": "0.0003",
+                "lastFundingRate": "0.0003",
+                "fundingRateInterval": "8",
+                "nextUpdate": str(
+                    int(pd.Timestamp("2026-12-10T08:00:00Z").timestamp() * 1000)
+                ),
+            }
+
+    def fake_sleep(seconds: float) -> None:
+        sleeps.append(seconds)
+        now_clock[0] += seconds
+
+    remaining = _wait_for_live_funding_settlement(
+        _FakeClient(),  # type: ignore[arg-type]
+        symbol_map,
+        tmp_path,
+        cutoff=cutoff,
+        max_wait_seconds=60.0,
+        poll_seconds=15.0,
+        sleep_fn=fake_sleep,
+        clock_fn=lambda: now_clock[0],
+    )
+
+    assert remaining == []
+    assert polled_symbols == ["XMRUSDT"]
+    assert sleeps == [15.0]

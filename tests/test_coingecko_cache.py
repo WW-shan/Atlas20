@@ -192,3 +192,75 @@ def test_persistent_connection_timeout_still_fails_closed(tmp_path, monkeypatch)
         )
 
     assert len(attempts) == 2
+
+
+def test_fresh_market_chart_cache_is_bypassed_when_lagging_min_latest_date(
+    tmp_path, monkeypatch
+) -> None:
+    """A newly cached 00:08 UTC chart missing the midnight close must not pin retries for 3h."""
+
+    import pandas as pd
+
+    config = CoinGeckoConfig(
+        rate_limit_seconds=0.0,
+        max_retries=1,
+        retry_backoff_seconds=0.0,
+    )
+    client = CoinGeckoClient(config, tmp_path)
+    cache = client._cache_path("market_chart", "monero_365d.json")
+    # Fresh mtime, but closes only reach 2026-09-23 (midnight 2026-09-24).
+    cache.write_text(json.dumps(_xmr_payload()), encoding="utf-8")
+
+    midnight_25 = _MIDNIGHT_24 + 86_400_000
+    calls: list[str] = []
+
+    class _FreshResponse:
+        ok = True
+
+        @staticmethod
+        def json():
+            return {
+                "prices": [[_MIDNIGHT_24, 553.38], [midnight_25, 565.0]],
+                "market_caps": [[_MIDNIGHT_24, 1e10], [midnight_25, 1e10]],
+                "total_volumes": [[_MIDNIGHT_24, 1e8], [midnight_25, 1e8]],
+            }
+
+    def fake_get(url, params, timeout):
+        del params, timeout
+        calls.append(url)
+        return _FreshResponse()
+
+    monkeypatch.setattr(client.session, "get", fake_get)
+
+    frame = client.fetch_daily_market_chart(
+        "monero", 365, min_latest_date=pd.Timestamp("2026-09-24")
+    )
+
+    assert len(calls) == 1
+    assert pd.Timestamp(frame["date"].max()) == pd.Timestamp("2026-09-24")
+    assert frame.iloc[-1]["cg_price"] == 565.0
+
+
+def test_fresh_market_chart_cache_is_reused_when_covering_min_latest_date(
+    tmp_path, monkeypatch
+) -> None:
+    import pandas as pd
+
+    config = CoinGeckoConfig(
+        rate_limit_seconds=0.0,
+        max_retries=1,
+        retry_backoff_seconds=0.0,
+    )
+    client = CoinGeckoClient(config, tmp_path)
+    cache = client._cache_path("market_chart", "monero_365d.json")
+    cache.write_text(json.dumps(_xmr_payload()), encoding="utf-8")
+
+    def fail_get(url, params, timeout):
+        raise AssertionError("fresh cache covering min_latest_date must not trigger network")
+
+    monkeypatch.setattr(client.session, "get", fail_get)
+
+    frame = client.fetch_daily_market_chart(
+        "monero", 365, min_latest_date=pd.Timestamp("2026-09-23")
+    )
+    assert pd.Timestamp(frame["date"].max()) == pd.Timestamp("2026-09-23")

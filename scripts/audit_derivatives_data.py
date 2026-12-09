@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
+from datetime import datetime, time, timezone
 import json
 from pathlib import Path
 import sys
@@ -78,6 +78,29 @@ def _markdown(report: dict[str, object]) -> str:
     return "\n".join(lines)
 
 
+def _parse_clock(value: str) -> time:
+    try:
+        hour_str, minute_str = str(value).strip().split(":", 1)
+        return time(int(hour_str), int(minute_str))
+    except (TypeError, ValueError) as exc:
+        raise argparse.ArgumentTypeError(
+            f"invalid UTC clock {value!r}; expected HH:MM"
+        ) from exc
+
+
+def _required_through_for_execution(
+    now: datetime,
+    execution_utc: time | None,
+) -> datetime | None:
+    """Align pre-fill funding coverage forward to today's scheduled execution clock."""
+
+    if execution_utc is None:
+        return None
+    moment = now.astimezone(timezone.utc) if now.tzinfo is not None else now.replace(tzinfo=timezone.utc)
+    scheduled = datetime.combine(moment.date(), execution_utc, tzinfo=timezone.utc)
+    return max(moment, scheduled)
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--raw-dir", type=Path, default=DEFAULT_RAW_DIR)
@@ -103,15 +126,27 @@ def main(argv: list[str] | None = None) -> int:
             "not only selected/held legs"
         ),
     )
+    parser.add_argument(
+        "--execution-utc",
+        type=_parse_clock,
+        default=None,
+        help=(
+            "optional HH:MM UTC fill clock; when auditing before that clock on the "
+            "same UTC day, require funding settlements through the fill clock so "
+            "pre-fill preparation and live execution enforce the same cutoff"
+        ),
+    )
     args = parser.parse_args(argv)
 
     now = datetime.fromisoformat(args.now.replace("Z", "+00:00")) if args.now else datetime.now(timezone.utc)
+    required_through = _required_through_for_execution(now, args.execution_utc)
     report = audit_derivatives_data(
         args.raw_dir,
         args.panel,
         args.symbol_map,
         args.manifest,
         now=now,
+        required_through=required_through,
         min_panel_assets=int(args.min_panel_assets),
         required_short_assets=_required_short_assets(args.targets_file),
         required_leverage_assets=_target_assets(args.targets_file),

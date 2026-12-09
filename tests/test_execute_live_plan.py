@@ -4777,3 +4777,65 @@ def test_manual_catchup_may_use_a_receipt_refreshed_after_the_fill(
     execute_live_plan._require_prepared_inputs(
         args, manifest=manifest, execution_hint=pd.Timestamp("2026-12-10T01:05:00Z")
     )
+
+
+def test_held_execution_lock_fails_closed_and_notifies_without_overwriting_latest_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    latest = tmp_path / "latest.json"
+    latest.write_text('{"status": "ok", "signal_date": "2026-12-09"}\n', encoding="utf-8")
+    sent: list[str] = []
+
+    monkeypatch.setenv("ATLAS20_TELEGRAM_BOT_TOKEN", "bot-token")
+    monkeypatch.setenv("ATLAS20_TELEGRAM_CHAT_ID", "123456")
+    monkeypatch.setattr(execute_live_plan, "_acquire_execution_lock", lambda _: None)
+    monkeypatch.setattr(
+        execute_live_plan,
+        "send_telegram_message",
+        lambda message, **_: sent.append(message),
+    )
+
+    code = execute_live_plan.main(
+        [
+            "--live",
+            "--notify",
+            "--require-isolated",
+            "--json-out",
+            str(latest),
+            "--lock-file",
+            str(tmp_path / "execution.lock"),
+        ]
+    )
+
+    assert code == 1
+    assert len(sent) == 1
+    assert "执行锁被占用" in sent[0]
+    assert json.loads(latest.read_text(encoding="utf-8"))["status"] == "ok"
+
+
+def test_execution_lock_wait_succeeds_when_lock_releases_within_budget(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    attempts = 0
+    fake_handle = object()
+    clock = [0.0]
+
+    def flaky_acquire(_path: Path):
+        nonlocal attempts
+        attempts += 1
+        return fake_handle if attempts >= 3 else None
+
+    def fake_sleep(seconds: float) -> None:
+        clock[0] += seconds
+
+    monkeypatch.setattr(execute_live_plan, "_acquire_execution_lock", flaky_acquire)
+    handle = execute_live_plan._acquire_execution_lock_with_wait(
+        tmp_path / "execution.lock",
+        wait_seconds=10.0,
+        poll_seconds=2.0,
+        sleep_fn=fake_sleep,
+        clock_fn=lambda: clock[0],
+    )
+
+    assert handle is fake_handle
+    assert attempts == 3
