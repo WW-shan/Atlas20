@@ -18,10 +18,8 @@ PROTECT_PLIST = ROOT / "ops" / "com.atlas20.protect-live-logs.plist"
 PROTECT_SCRIPT = ROOT / "ops" / "protect_live_logs.sh"
 
 LOG_NAMES = (
-    "atlas20-daily-refresh.log",
     "atlas20-derivatives-execute.log",
     "atlas20-derivatives-prepare.log",
-    "atlas20-derivatives-refresh.log",
     "atlas20-live-monitor.log",
     "atlas20-log-protect.log",
 )
@@ -128,3 +126,12 @@ def test_protection_script_is_idempotent_and_repairs_a_missing_file(tmp_path: Pa
         assert removed.read_text(encoding="utf-8") == "recreated\n"
     finally:
         _clear_append_flags(tmp_path)
+
+
+def test_retired_refresh_logs_are_not_recreated() -> None:
+    script = PROTECT_SCRIPT.read_text()
+    assert "atlas20-daily-refresh.log" not in script
+    assert "atlas20-derivatives-refresh.log" not in script
+    assert "atlas20-derivatives-prepare.log" in script
+    assert "atlas20-derivatives-execute.log" in script
+    assert "atlas20-live-monitor.log" in script

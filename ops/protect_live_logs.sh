@@ -15,10 +15,8 @@ set -eu
 
 LOG_DIR="${ATLAS20_LOG_DIR:-$HOME/Library/Logs}"
 LOG_NAMES="
-atlas20-daily-refresh.log
 atlas20-derivatives-execute.log
 atlas20-derivatives-prepare.log
-atlas20-derivatives-refresh.log
 atlas20-live-monitor.log
 atlas20-log-protect.log
 "
