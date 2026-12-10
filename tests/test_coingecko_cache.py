@@ -264,3 +264,60 @@ def test_fresh_market_chart_cache_is_reused_when_covering_min_latest_date(
         "monero", 365, min_latest_date=pd.Timestamp("2026-09-23")
     )
     assert pd.Timestamp(frame["date"].max()) == pd.Timestamp("2026-09-23")
+
+
+def test_market_chart_refresh_preserves_older_midnight_closes_and_drops_stale_intraday(
+    tmp_path, monkeypatch
+) -> None:
+    """Rolling 365-day CoinGecko refreshes must not erase previously observed midnight closes."""
+
+    import pandas as pd
+
+    config = CoinGeckoConfig(
+        rate_limit_seconds=0.0,
+        max_retries=1,
+        retry_backoff_seconds=0.0,
+    )
+    client = CoinGeckoClient(config, tmp_path)
+    cache = client._cache_path("market_chart", "beldex_365d.json")
+    # Prior cache holds 2026-09-21..23 (midnights 22, 23, 24) plus stale intraday _NOW_24.
+    cache.write_text(json.dumps(_xmr_payload()), encoding="utf-8")
+
+    midnight_25 = _MIDNIGHT_24 + 86_400_000
+    now_25 = midnight_25 + 3600 * 1000
+
+    class _RolledResponse:
+        ok = True
+
+        @staticmethod
+        def json():
+            # Rolled window drops _MIDNIGHT_22, revises _MIDNIGHT_24, adds _MIDNIGHT_25 + now_25.
+            return {
+                "prices": [[_MIDNIGHT_23, 573.95], [_MIDNIGHT_24, 554.0], [midnight_25, 560.0], [now_25, 561.5]],
+                "market_caps": [[_MIDNIGHT_23, 1e10], [_MIDNIGHT_24, 1e10], [midnight_25, 1e10], [now_25, 1e10]],
+                "total_volumes": [[_MIDNIGHT_23, 1e8], [_MIDNIGHT_24, 1e8], [midnight_25, 1e8], [now_25, 1e8]],
+            }
+
+    monkeypatch.setattr(client.session, "get", lambda *_, **__: _RolledResponse())
+
+    frame = client.fetch_daily_market_chart(
+        "beldex", 365, min_latest_date=pd.Timestamp("2026-09-24")
+    )
+
+    assert frame["date"].tolist() == list(
+        pd.to_datetime(["2026-09-21", "2026-09-22", "2026-09-23", "2026-09-24"])
+    )
+    # Preserved oldest midnight close (2026-09-21 -> 590.79) AND newest fetch wins on overlap (554.0).
+    assert frame["cg_price"].tolist() == [590.79, 573.95, 554.0, 560.0]
+    persisted = json.loads(cache.read_text(encoding="utf-8"))
+    persisted_ts = [row[0] for row in persisted["prices"]]
+    assert _MIDNIGHT_22 in persisted_ts
+    assert _NOW_24 not in persisted_ts
+    assert now_25 in persisted_ts
+
+
+def test_kucoin_config_includes_bdx_order_book() -> None:
+    from atlas20.config import load_config
+
+    cfg = load_config("config/base.yaml")
+    assert cfg.providers.kucoin.pair_aliases.get("BDX") == "BDX-USDT"

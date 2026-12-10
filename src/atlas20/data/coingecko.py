@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import hashlib
 import json
 import time
@@ -23,6 +24,53 @@ MARKET_CHART_CACHE_MAX_AGE_SECONDS = 3 * 60 * 60
 
 _DAY_MS = 86_400_000
 MARKET_CHART_COLUMNS = ["date", "cg_price", "cg_market_cap", "cg_volume_usd"]
+_MARKET_CHART_SERIES = ("prices", "market_caps", "total_volumes")
+
+
+def merge_market_chart_payloads(
+    existing: dict[str, Any] | None,
+    fresh: dict[str, Any],
+) -> dict[str, Any]:
+    """Retain previously observed midnight closes when a rolling 365d chart advances.
+
+    CoinGecko's free ``market_chart`` endpoint returns only the trailing 365
+    days. Overwriting the single cache file in-place erases verified midnight
+    closes as soon as they turn 366 days old, while cumulative venue caches
+    (Gate.io/Binance/KuCoin) still retain those days. Preserving exact-midnight
+    rows from the prior cache while letting the newer fetch win on every
+    overlapping timestamp keeps CoinGecko history cumulative without ever
+    retaining stale intraday "now" prints.
+    """
+    if not isinstance(fresh, dict):
+        return fresh
+    merged: dict[str, Any] = dict(fresh)
+    existing_dict = existing if isinstance(existing, dict) else {}
+    for key in _MARKET_CHART_SERIES:
+        by_ts: dict[int, Any] = {}
+        raw_existing = existing_dict.get(key)
+        if isinstance(raw_existing, list):
+            for row in raw_existing:
+                if not isinstance(row, (list, tuple)) or len(row) < 2:
+                    continue
+                try:
+                    ts = int(row[0])
+                except (TypeError, ValueError):
+                    continue
+                if ts % _DAY_MS == 0:
+                    by_ts[ts] = row[1]
+        raw_fresh = fresh.get(key)
+        if isinstance(raw_fresh, list):
+            for row in raw_fresh:
+                if not isinstance(row, (list, tuple)) or len(row) < 2:
+                    continue
+                try:
+                    ts = int(row[0])
+                except (TypeError, ValueError):
+                    continue
+                by_ts[ts] = row[1]
+        if by_ts or key in fresh:
+            merged[key] = [[ts, value] for ts, value in sorted(by_ts.items())]
+    return merged
 
 
 def daily_closes_from_market_chart(payload: dict[str, Any] | None) -> pd.DataFrame:
@@ -105,9 +153,16 @@ class CoinGeckoClient:
         cache_path: Path,
         force: bool = False,
         max_age_seconds: float | None = None,
+        merge_cached: Callable[[Any, Any], Any] | None = None,
     ) -> Any:
-        if not force and self._cache_is_fresh(cache_path, max_age_seconds):
-            return json.loads(cache_path.read_text(encoding="utf-8"))
+        existing_cached: Any = None
+        if cache_path.exists():
+            try:
+                existing_cached = json.loads(cache_path.read_text(encoding="utf-8"))
+            except (json.JSONDecodeError, OSError):
+                existing_cached = None
+        if not force and existing_cached is not None and self._cache_is_fresh(cache_path, max_age_seconds):
+            return existing_cached
 
         url = f"{self.base_url}/{endpoint.lstrip('/')}"
         response: Response | None = None
@@ -137,6 +192,8 @@ class CoinGeckoClient:
                 continue
             if response.ok:
                 payload = response.json()
+                if merge_cached is not None and existing_cached is not None:
+                    payload = merge_cached(existing_cached, payload)
                 cache_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
                 time.sleep(self.config.rate_limit_seconds)
                 return payload
@@ -270,5 +327,6 @@ class CoinGeckoClient:
             cache_path=cache_path,
             force=effective_force,
             max_age_seconds=MARKET_CHART_CACHE_MAX_AGE_SECONDS,
+            merge_cached=merge_market_chart_payloads,
         )
         return daily_closes_from_market_chart(payload)

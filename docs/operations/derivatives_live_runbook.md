@@ -84,7 +84,7 @@ wrapper 只在环境没有显式设置 `ATLAS20_TRACK_PROFILE` 时读取该文�
 
 - 08:05 的准备链刷新上一完整 UTC 日的 CMC 面板、Bitget mark/market/funding
   与 Top50 readiness。`refresh_daily_data.py` 在 08:05 准备阶段启用有限次重试
-  （默认 6 次、间隔 300 秒），并对 CoinGecko 晚于 CMC 发布收盘点的独立校验缓存自动绕过
+  （默认 5 次、间隔 240 秒），并对 CoinGecko 历史整点收盘做累积合并及早间滞后绕过
   3 小时 TTL；某资产最终仍缺真实行、或末日成交量不完整时，宁可保持面板在完整日并停止交易，
   也不能填零、沿用陈旧价格或伪造市值；
 - `derivatives-live-data` 与 `audit-data-ls104` 均对齐到当日 01:05 UTC 成交时钟的

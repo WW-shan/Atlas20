@@ -357,9 +357,11 @@ providers:
   # CoinGecko can provide the tie-break vote. Its free historical endpoint is
   # limited to the trailing 365 days.
   # KuCoin is a third exchange venue used only for explicitly configured
-  # symbols. KCS trades natively here; Gate.io and Binance do not list a KCS
-  # pair on the mirrors used by this project, so without KuCoin the one-day
-  # CMC outage on 2022-07-31 cannot be repaired from an order book.
+  # symbols. KCS trades natively here (Gate.io and Binance do not list a KCS
+  # pair on the mirrors used by this project). BDX trades with a liquid spot
+  # order book on KuCoin (median ~$720k/day, 0.13% median gap vs CMC), whereas
+  # Gate.io's BDX_USDT pair has carried a sustained >10% spread since
+  # 2025-12-09 that outlasted CoinGecko's rolling 365-day chart window.
   kucoin:
     base_url: https://api.kucoin.com
     timeout_seconds: 30
@@ -369,6 +371,7 @@ providers:
     quote_currency: USDT
     pair_aliases:
       KCS: KCS-USDT
+      BDX: BDX-USDT
   coinpaprika:
     base_url: https://api.coinpaprika.com/v1
     timeout_seconds: 30

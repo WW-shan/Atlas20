@@ -1494,7 +1494,7 @@ def build_processed_datasets(
         binance_frame = _load_daily_candles_with_continuation(binance, symbol)
         kucoin_pair = asset.get("kucoin_pair")
         kucoin_frame = pd.DataFrame()
-        if kucoin_pair is not None and not pd.isna(kucoin_pair):
+        if (kucoin_pair is not None and not pd.isna(kucoin_pair)) or kucoin.has_configured_pair(symbol):
             kucoin_frame = _load_daily_candles_with_continuation(kucoin, symbol)
 
         # Independent sources.  Gate.io, Binance and KuCoin are exchange venues;

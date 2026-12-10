@@ -1729,7 +1729,7 @@ def main() -> int:
             confirmed = third_checked[
                 third_checked["crosscheck_confirmed_by"]
                 .fillna("")
-                .isin(["gateio", "binance", "coingecko", "coinpaprika"])
+                .isin(["gateio", "binance", "kucoin", "coingecko", "coinpaprika"])
             ]
             source_known = (
                 third_checked["crosscheck_third_source"].fillna("").ne("")
