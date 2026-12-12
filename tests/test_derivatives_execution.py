@@ -801,3 +801,158 @@ def test_round_up_price_is_a_no_op_when_no_price_fields_exist() -> None:
     spec = ContractSpec.from_bitget_instrument({"symbol": "UNKNOWNUSDT"})
 
     assert spec.round_up_price(123.456789) == pytest.approx(123.456789)
+
+
+def test_skipped_reduce_allows_unrelated_opens_when_risk_cap_has_headroom() -> None:
+    """Reproduces 2026-12-12: a sub-minimum BTC reduce must not block new shorts.
+
+    BTC needed a 0.0001 BTC (~4.74 USDT) reduce below Bitget's 5 USDT minimum,
+    while post-rotation gross (~265 USDT) and margin (~26%) were far below the
+    1.75x gross cap and 90% margin-utilization cap.
+    """
+    equity = 518.41
+    positions = {
+        "ripple": _short_position(
+            "ripple", size=92.0, entry=0.7756, mark=0.7756, margin=36.75
+        ),
+        "monero": _short_position(
+            "monero", size=0.26, entry=335.4, mark=335.4, margin=44.91
+        ),
+        "binancecoin": _short_position(
+            "binancecoin", size=0.15, entry=448.24, mark=448.24, margin=34.63
+        ),
+        "bitcoin": _short_position(
+            "bitcoin", size=0.0015, entry=44367.9, mark=47386.1, margin=36.55
+        ),
+    }
+    specs = {
+        "ripple": _spec("XRPUSDT", min_order_qty=1.0, quantity_multiplier=1.0, quantity_precision=0),
+        "monero": _spec("XMRUSDT", min_order_qty=0.01, quantity_multiplier=0.01, quantity_precision=2),
+        "binancecoin": _spec("BNBUSDT", min_order_qty=0.01, quantity_multiplier=0.01, quantity_precision=2),
+        "bitcoin": _spec("BTCUSDT", min_order_qty=0.0001, quantity_multiplier=0.0001, quantity_precision=4, price_multiplier=0.1, price_precision=1),
+        "chainlink": _spec("LINKUSDT", min_order_qty=0.1, quantity_multiplier=0.1, quantity_precision=1, price_multiplier=0.001, price_precision=3),
+        "the-open-network": _spec("GRAMUSDT", min_order_qty=0.1, quantity_multiplier=0.1, quantity_precision=1, price_multiplier=0.0001, price_precision=4),
+        "uniswap": _spec("UNIUSDT", min_order_qty=0.1, quantity_multiplier=0.1, quantity_precision=1, price_multiplier=0.001, price_precision=3),
+    }
+    prices = {
+        "ripple": 0.7756,
+        "monero": 335.4,
+        "binancecoin": 448.24,
+        "bitcoin": 47386.1,
+        "chainlink": 7.217,
+        "the-open-network": 0.7725,
+        "uniswap": 3.784,
+    }
+    targets = {
+        "bitcoin": -0.125,
+        "chainlink": -0.125,
+        "the-open-network": -0.125,
+        "uniswap": -0.125,
+    }
+
+    plan = build_execution_plan(
+        AccountState(equity=equity, available_margin=365.0, positions=positions),
+        targets,
+        specs,
+        prices,
+        leverage=4.0,
+        max_gross_exposure=1.75 * equity,
+        max_margin_utilization=0.90,
+        short_stop_loss_pct=0.20,
+    )
+
+    closes = [order.asset for order in plan.orders if order.action == "CLOSE"]
+    opens = [order for order in plan.orders if order.action == "OPEN"]
+    assert set(closes) == {"ripple", "monero", "binancecoin"}
+    assert {order.asset for order in opens} == {
+        "chainlink",
+        "the-open-network",
+        "uniswap",
+    }
+    assert all(order.side == "sell" and order.pos_side == "short" for order in opens)
+    assert all(order.stop_loss is not None and order.stop_loss > order.price for order in opens)
+    assert any(
+        "bitcoin: reduce of 0.0001 below venue minimum; kept for now" in warning
+        for warning in plan.warnings
+    )
+    assert not any("open skipped" in warning for warning in plan.warnings)
+    assert plan.expected_gross_notional <= 1.75 * equity + 1e-9
+    assert plan.expected_margin <= 0.90 * equity + 1e-9
+
+
+def test_skipped_reduce_scales_new_opens_to_respect_remaining_cap_headroom() -> None:
+    """When a skipped reduce leaves partial cap headroom, new opens scale down to fit."""
+    equity = 500.0
+    max_gross = 875.0
+    max_margin_util = 0.90
+    btc = _position("btc", size=111.5, entry=2.0, mark=2.0, margin=114.845)
+    specs = {
+        "btc": _spec("BTCUSDT", min_order_qty=0.5, quantity_multiplier=0.5, quantity_precision=1, min_order_usdt=5.0),
+        "link": _spec("LINKUSDT", min_order_qty=0.1, quantity_multiplier=0.1, quantity_precision=1, min_order_usdt=5.0),
+        "uni": _spec("UNIUSDT", min_order_qty=0.1, quantity_multiplier=0.1, quantity_precision=1, min_order_usdt=5.0),
+    }
+    prices = {"btc": 2.0, "link": 2.0, "uni": 2.0}
+    # BTC target is 219 USDT (4 USDT reduce < 5 USDT minimum -> kept at 223 USDT).
+    # Remaining opens request 654 USDT total, which would push total gross to 877 > 875
+    # and total margin to 451.655 > 450.0.
+    targets = {"btc": 219.0 / equity, "link": 327.0 / equity, "uni": 327.0 / equity}
+
+    plan = build_execution_plan(
+        AccountState(equity=equity, available_margin=400.0, positions={"btc": btc}),
+        targets,
+        specs,
+        prices,
+        leverage=4.0,
+        max_gross_exposure=max_gross,
+        max_margin_utilization=max_margin_util,
+    )
+
+    opens = {order.asset: order for order in plan.orders if order.action == "OPEN"}
+    assert set(opens) == {"link", "uni"}
+    assert plan.expected_gross_notional <= max_gross + 1e-9
+    assert plan.expected_margin <= max_margin_util * equity + 1e-9
+    assert any(
+        warning.startswith(("gross exposure scaled to", "gross margin scaled to"))
+        for warning in plan.warnings
+    )
+
+
+def test_skipped_reduce_blocks_opens_when_margin_cap_has_no_headroom() -> None:
+    """Even with gross headroom left, a skipped reduce filling the margin cap blocks opens."""
+    equity = 200.0
+    # 0.90 * 200 / 0.515 = 349.51456 USDT gross is the margin cap.
+    position = _position("near", size=174.76, entry=2.0, mark=2.0, margin=180.0)
+    plan = build_execution_plan(
+        AccountState(equity=equity, available_margin=100.0, positions={"near": position}),
+        {"near": 347.5 / equity, "bch": 2.0 / equity},
+        {
+            "near": _spec("NEARUSDT", min_order_qty=0.01, quantity_multiplier=0.01, quantity_precision=2, min_order_usdt=5.0),
+            "bch": _spec("BCHUSDT", min_order_qty=0.1, quantity_multiplier=0.1, quantity_precision=1, min_order_usdt=1.0),
+        },
+        {"near": 2.0, "bch": 2.0},
+        max_gross_exposure=400.0,
+        max_margin_utilization=0.90,
+    )
+
+    assert all(order.symbol != "BCHUSDT" for order in plan.orders)
+    assert any("open skipped" in warning for warning in plan.warnings)
+
+
+def test_unclosed_dust_flip_blocks_only_that_asset_not_unrelated_opens() -> None:
+    """An uncloseable opposite-side dust leg blocks its own flip, not unrelated legs."""
+    dust = _position("near", size=0.4, entry=2.0, mark=2.0, margin=0.412)
+    plan = build_execution_plan(
+        AccountState(equity=500.0, available_margin=400.0, positions={"near": dust}),
+        {"near": -0.1, "sol": -0.1},
+        {
+            "near": _spec("NEARUSDT", min_order_qty=1.0, quantity_multiplier=1.0, quantity_precision=0),
+            "sol": _spec("SOLUSDT", min_order_qty=1.0, quantity_multiplier=1.0, quantity_precision=0),
+        },
+        {"near": 2.0, "sol": 2.0},
+        leverage=4.0,
+        max_gross_exposure=1.75 * 500.0,
+        max_margin_utilization=0.90,
+    )
+
+    assert [order.asset for order in plan.orders] == ["sol"]
+    assert any("near: open skipped" in warning for warning in plan.warnings)

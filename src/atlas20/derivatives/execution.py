@@ -301,7 +301,6 @@ def build_execution_plan(
         raise ValueError("short_stop_loss_pct must be in (0, 1) when set")
 
     warnings: list[str] = []
-    open_blocked_by_skipped_reduce = False
     if not rebalance_to_target:
         warnings.append(
             "no new target event: same-side position drift is preserved; "
@@ -449,6 +448,8 @@ def build_execution_plan(
     final_sides: dict[str, str | None] = {
         asset: _side(position) for asset, position in positions.items()
     }
+    skipped_reduce_assets: set[str] = set()
+    unclosed_flip_assets: set[str] = set()
 
     def _register_trade(
         *,
@@ -530,13 +531,22 @@ def build_execution_plan(
                     )
                     action = "REDUCE" if size < position.size - 1e-12 else "CLOSE"
                 else:
-                    open_blocked_by_skipped_reduce = True
+                    skipped_reduce_assets.add(asset)
                     warnings.append(
                         f"{asset}: reduce of {size:.8g} below venue minimum; kept for now"
                     )
                     continue
             if size <= 0.0:
-                open_blocked_by_skipped_reduce = True
+                if action == "CLOSE":
+                    unclosed_flip_assets.add(asset)
+                    warnings.append(
+                        f"{asset}: close of {position.size:.8g} below venue minimum; kept for now"
+                    )
+                else:
+                    skipped_reduce_assets.add(asset)
+                    warnings.append(
+                        f"{asset}: reduce below venue minimum; kept for now"
+                    )
                 continue
         side = "sell" if current_side == "long" else "buy"
         fee = size * price * taker_fee_rate
@@ -583,32 +593,140 @@ def build_execution_plan(
         if action == "CLOSE":
             final_sides[asset] = None
 
+    projected_gross = 0.0
+    projected_margin = 0.0
+    for held_asset, held_size in final_sizes.items():
+        held_side = final_sides.get(held_asset)
+        held_price = float(prices_all.get(held_asset, 0.0))
+        if held_side not in {"long", "short"} or held_size <= _EPS or held_price <= 0.0:
+            continue
+        leg_notional = float(held_size) * held_price
+        projected_gross += leg_notional
+        projected_margin += leg_notional * margin_ratio_for_side(held_side)
+
+    gross_limit = float(max_gross_exposure) if max_gross_exposure is not None else None
+    margin_limit = (
+        float(max_margin_utilization) * float(account.equity)
+        if account.equity > 0.0
+        else 0.0
+    )
+
     # Open or increase only after reductions have settled.  A flip is already
     # represented as CLOSE then OPEN, never as a negative-size order.  On a
     # day without a new target event, an absent leg is deliberately not
     # re-created from the stale book.
+    open_candidates: list[tuple[str, str, float, float, float, float]] = []
     for asset, target_signed in (desired_signed if rebalance_to_target else {}).items():
-        if open_blocked_by_skipped_reduce:
-            warnings.append(
-                f"{asset}: open skipped because a prior reduce was below the venue minimum"
-            )
-            continue
         price = prices_all.get(asset)
         if price is None or price <= 0.0:
             continue
         target_side = "long" if target_signed > 0.0 else "short"
         current_side = final_sides.get(asset)
+        if asset in unclosed_flip_assets and current_side != target_side:
+            warnings.append(
+                f"{asset}: open skipped because a prior opposite-side close was below the venue minimum"
+            )
+            continue
         current_size = final_sizes.get(asset, 0.0) if current_side == target_side else 0.0
         target_size = abs(target_signed) / price
-        if target_size - current_size <= _EPS:
-            continue
-        action = "OPEN" if current_size <= _EPS else "INCREASE"
         raw_size = target_size - current_size
+        if raw_size <= _EPS:
+            continue
+        open_candidates.append(
+            (
+                asset,
+                target_side,
+                price,
+                current_size,
+                raw_size,
+                margin_ratio_for_side(target_side),
+            )
+        )
+
+    open_scale = 1.0
+    open_blocked_by_cap = False
+    if not mirror_engine and open_candidates:
+        gross_headroom = (
+            gross_limit - projected_gross if gross_limit is not None else math.inf
+        )
+        margin_headroom = margin_limit - projected_margin
+        pending_gross = sum(
+            raw_size * price for _, _, price, _, raw_size, _ in open_candidates
+        )
+        pending_margin = sum(
+            raw_size * price * side_ratio
+            for _, _, price, _, raw_size, side_ratio in open_candidates
+        )
+        if gross_headroom <= _EPS or margin_headroom <= _EPS:
+            open_blocked_by_cap = True
+        else:
+            if gross_limit is not None and pending_gross > gross_headroom + _EPS:
+                gross_open_scale = gross_headroom / pending_gross
+                open_scale *= gross_open_scale
+                pending_margin *= gross_open_scale
+                warnings.append(
+                    f"gross exposure scaled to {gross_open_scale:.4f}x for remaining opens "
+                    f"to respect the {gross_limit:,.2f} USDT cap"
+                )
+            if pending_margin > margin_headroom + _EPS:
+                margin_open_scale = margin_headroom / pending_margin
+                open_scale *= margin_open_scale
+                warnings.append(
+                    f"gross margin scaled to {margin_open_scale:.4f}x for remaining opens "
+                    f"to respect the {max_margin_utilization:.0%} margin-utilization cap"
+                )
+
+    if open_blocked_by_cap:
+        for asset, *_ in open_candidates:
+            if skipped_reduce_assets:
+                warnings.append(
+                    f"{asset}: open skipped because a prior reduce was below the venue minimum "
+                    "and left no remaining risk cap headroom"
+                )
+            else:
+                warnings.append(
+                    f"{asset}: open skipped because existing exposure already reached the risk cap"
+                )
+        open_candidates = []
+
+    for (
+        asset,
+        target_side,
+        price,
+        current_size,
+        raw_size,
+        side_margin_ratio,
+    ) in open_candidates:
+        action = "OPEN" if current_size <= _EPS else "INCREASE"
+        scaled_raw_size = raw_size * open_scale
         spec = _spec(asset)
-        size = raw_size if mirror_engine else spec.round_down_qty(raw_size)
+        size = scaled_raw_size if mirror_engine else spec.round_down_qty(scaled_raw_size)
         if not mirror_engine:
             if size <= 0.0:
+                if open_scale < 1.0:
+                    warnings.append(
+                        f"{asset}: {action.lower()} skipped after risk-cap scaling "
+                        "(below venue minimum)"
+                    )
                 continue
+            rem_gross = (
+                max(0.0, gross_limit - projected_gross)
+                if gross_limit is not None
+                else math.inf
+            )
+            rem_margin = max(0.0, margin_limit - projected_margin)
+            max_allowed_notional = min(
+                rem_gross,
+                rem_margin / side_margin_ratio if side_margin_ratio > 0.0 else math.inf,
+            )
+            if size * price > max_allowed_notional + _EPS:
+                size = spec.round_down_qty(max_allowed_notional / price)
+                if size <= 0.0:
+                    warnings.append(
+                        f"{asset}: {action.lower()} skipped because remaining risk cap "
+                        "headroom is below the venue minimum"
+                    )
+                    continue
             if not spec.is_tradeable(size, price, floor_usdt=min_rebalance_usdt):
                 warnings.append(
                     f"{asset}: {action.lower()} of {size:.8g} below venue minimum "
@@ -616,7 +734,6 @@ def build_execution_plan(
                 )
                 continue
         notional = size * price
-        side_margin_ratio = margin_ratio_for_side(target_side)
         margin_needed = notional * side_margin_ratio
         fee = notional * taker_fee_rate
         if margin_needed + fee > available + _EPS:
@@ -625,8 +742,8 @@ def build_execution_plan(
                 warnings.append(f"{asset}: no available margin; {action.lower()} skipped")
                 continue
             shrink = allowed / (margin_needed + fee)
-            raw_size *= shrink
-            size = raw_size if mirror_engine else spec.round_down_qty(raw_size)
+            scaled_raw_size = size * shrink
+            size = scaled_raw_size if mirror_engine else spec.round_down_qty(scaled_raw_size)
             if size <= 0.0:
                 warnings.append(f"{asset}: no available margin; {action.lower()} skipped")
                 continue
@@ -677,6 +794,8 @@ def build_execution_plan(
             fee=0.0,
             pnl=0.0,
         )
+        projected_gross += notional
+        projected_margin += margin_needed
         final_sides[asset] = target_side
 
     # Isolated-margin top-ups: the exchange posts notional / leverage, while
