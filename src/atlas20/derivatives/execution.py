@@ -747,6 +747,14 @@ def build_execution_plan(
             if size <= 0.0:
                 warnings.append(f"{asset}: no available margin; {action.lower()} skipped")
                 continue
+            if not mirror_engine and not spec.is_tradeable(
+                size, price, floor_usdt=min_rebalance_usdt
+            ):
+                warnings.append(
+                    f"{asset}: {action.lower()} scaled by available margin to "
+                    f"{size:.8g} ({size * price:.2f} USDT) below venue minimum; skipped"
+                )
+                continue
             warnings.append(
                 f"{asset}: {action.lower()} scaled to {size:.8g} by available margin"
             )

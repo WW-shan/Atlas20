@@ -3365,3 +3365,72 @@ def test_margin_is_not_added_to_a_symbol_that_was_emergency_closed() -> None:
     assert not any(
         call["symbol"] == "NEARUSDT" for call in client.margin_calls
     ), f"margin was sent to a flat symbol: {client.margin_calls}"
+
+
+def test_margin_removals_run_before_margin_top_ups() -> None:
+    """Excess margin must be freed before topping up under-margined legs."""
+    client = _FakeLiveClient(
+        reject_isolated_orders=False,
+        positions=[
+            {
+                "symbol": "NEARUSDT",
+                "posSide": "long",
+                "total": "10",
+                "marginMode": "isolated",
+                "leverage": "4",
+                "positionBalance": "20",
+                "markPrice": "5",
+                "avgPrice": "5",
+            },
+            {
+                "symbol": "SOLUSDT",
+                "posSide": "long",
+                "total": "10",
+                "marginMode": "isolated",
+                "leverage": "4",
+                "positionBalance": "40",
+                "markPrice": "5",
+                "avgPrice": "5",
+            },
+        ]
+    )
+    plan = ExecutionPlan(
+        equity=200.0,
+        leverage=4.0,
+        target_margin_ratio=0.515,
+        orders=[],
+        margin_intents=[
+            MarginIntent(
+                symbol="NEARUSDT",
+                asset="near",
+                pos_side="long",
+                operation="add",
+                amount=5.75,
+                reason="isolated margin to 51.5%",
+            ),
+            MarginIntent(
+                symbol="SOLUSDT",
+                asset="sol",
+                pos_side="long",
+                operation="remove",
+                amount=14.25,
+                reason="isolated margin to 51.5%",
+            ),
+        ],
+        warnings=[],
+        target_notional={"near": 50.0, "sol": 50.0},
+        expected_gross_notional=100.0,
+        expected_margin=51.5,
+        signed_target_notional={"near": 50.0, "sol": 50.0},
+    )
+
+    report = _run(
+        client,
+        plan,
+        symbol_assets={"NEARUSDT": "near", "SOLUSDT": "sol"},
+    )
+
+    assert report.failures == []
+    assert [
+        (call["symbol"], call["operation"]) for call in client.margin_calls[:2]
+    ] == [("SOLUSDT", "remove"), ("NEARUSDT", "add")]

@@ -1,34 +1,35 @@
 {
   "account_fingerprint": "cb05dac7a33ea24f",
   "active_event": {
-    "applied_at": "2026-12-06T03:14:31.941763+00:00",
-    "equity_at_execution": 547.08046238,
-    "execution_hint": "2026-12-06T01:05:00+00:00",
+    "applied_at": "2026-12-12T01:05:07.909753+00:00",
+    "equity_at_execution": 518.4118564,
+    "execution_hint": "2026-12-12T01:05:00+00:00",
     "position_failures": [],
     "position_status": "ok",
     "prices": {
-      "avalanche-2": 5.476,
-      "binancecoin": 438.11,
-      "bitcoin": 44036.3,
-      "monero": 257.89,
-      "ripple": 0.7426,
-      "uniswap": 3.823
+      "binancecoin": 448.24,
+      "bitcoin": 47386.1,
+      "chainlink": 7.217,
+      "monero": 335.4,
+      "ripple": 0.7756,
+      "the-open-network": 0.7725,
+      "uniswap": 3.784
     },
-    "signal_date": "2026-12-04",
+    "signal_date": "2026-12-11",
     "stopped_symbols": {},
     "target_quantities": {
-      "BNBUSDT": 0.15,
       "BTCUSDT": 0.0015,
-      "XMRUSDT": 0.26,
-      "XRPUSDT": 92.00000000000001
+      "GRAMUSDT": 83.88541365695794,
+      "LINKUSDT": 8.979005410835528,
+      "UNIUSDT": 17.125127391649052
     },
     "target_weights": {
-      "binancecoin": -0.125,
       "bitcoin": -0.125,
-      "monero": -0.125,
-      "ripple": -0.125
+      "chainlink": -0.125,
+      "the-open-network": -0.125,
+      "uniswap": -0.125
     },
-    "targets_sha256": "f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b",
+    "targets_sha256": "8b5b2d1ea805eae11ac7a5852fdc0584c35e011188e02849ff06137396809760",
     "track_spec": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090"
   },
   "attempt_counts": {
@@ -51,37 +52,15 @@
     "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-04|f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b|2026-12-06": 3,
     "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-04|f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b|2026-12-07": 2,
     "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-04|f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b|2026-12-09": 1,
-    "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-04|f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b|2026-12-10": 1
+    "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-04|f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b|2026-12-10": 1,
+    "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-04|f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b|2026-12-11": 1,
+    "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-11|8b5b2d1ea805eae11ac7a5852fdc0584c35e011188e02849ff06137396809760|2026-12-12": 2
   },
-  "last_key": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-04|f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b|2026-12-10",
-  "last_run_at": "2026-12-10T02:16:59.544933+00:00",
+  "last_key": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-11|8b5b2d1ea805eae11ac7a5852fdc0584c35e011188e02849ff06137396809760|2026-12-12",
+  "last_run_at": "2026-12-12T06:22:53.927394+00:00",
   "last_run_mode": "execution",
   "last_status": "ok",
   "runs": [
-    {
-      "failures": [],
-      "fills": [],
-      "key": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-11-13|2ef4e701d29376ec0073bd589424dbcf30525914f7eb587459de88a263863930|2026-11-18",
-      "mode": "protect_only",
-      "ran_at": "2026-11-18T06:35:18.242296+00:00",
-      "status": "ok"
-    },
-    {
-      "failures": [],
-      "fills": [],
-      "key": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-11-13|2ef4e701d29376ec0073bd589424dbcf30525914f7eb587459de88a263863930|2026-11-19",
-      "mode": "execution",
-      "ran_at": "2026-11-19T01:15:32.300472+00:00",
-      "status": "ok"
-    },
-    {
-      "failures": [],
-      "fills": [],
-      "key": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-11-13|2ef4e701d29376ec0073bd589424dbcf30525914f7eb587459de88a263863930|2026-11-19",
-      "mode": "protect_only",
-      "ran_at": "2026-11-19T01:35:16.366885+00:00",
-      "status": "ok"
-    },
     {
       "failures": [],
       "fills": [],
@@ -1142,9 +1121,219 @@
         "XMRUSDT": 0.26,
         "XRPUSDT": 92.00000000000001
       }
+    },
+    {
+      "failures": [],
+      "fills": [],
+      "key": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-04|f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b|2026-12-11",
+      "mode": "execution",
+      "ran_at": "2026-12-11T01:05:11.206489+00:00",
+      "status": "ok",
+      "target_quantities": {
+        "BNBUSDT": 0.15,
+        "BTCUSDT": 0.0015,
+        "XMRUSDT": 0.26,
+        "XRPUSDT": 92.00000000000001
+      }
+    },
+    {
+      "failures": [
+        {
+          "action": "VERIFY",
+          "error": "active event position completion failed: LINKUSDT \u76ee\u6807\u6570\u91cf 8.9790054 vs \u5b9e\u9645 0",
+          "side": "-",
+          "size": "-",
+          "symbol": "*"
+        },
+        {
+          "action": "VERIFY",
+          "error": "active event position completion failed: GRAMUSDT \u76ee\u6807\u6570\u91cf 83.885414 vs \u5b9e\u9645 0",
+          "side": "-",
+          "size": "-",
+          "symbol": "*"
+        },
+        {
+          "action": "VERIFY",
+          "error": "active event position completion failed: UNIUSDT \u76ee\u6807\u6570\u91cf 17.125127 vs \u5b9e\u9645 0",
+          "side": "-",
+          "size": "-",
+          "symbol": "*"
+        }
+      ],
+      "fills": [
+        {
+          "action": "CLOSE",
+          "asset": "ripple",
+          "avg_price": 0.7755,
+          "client_oid": "a20e3bef80be2b56af7ad4eo77be52975b2ad648",
+          "fee": 0.0428076,
+          "fee_coin": "USDT",
+          "filled_size": 92.0,
+          "normalized_stop_loss": null,
+          "notional": 71.346,
+          "order_id": "1515450642917867520",
+          "position_side": "short",
+          "reason": "",
+          "requested_size": 92.0,
+          "requested_stop_loss": null,
+          "side": "buy",
+          "status": "filled",
+          "stop_loss": null,
+          "stop_order_type": "",
+          "stop_trigger_by": "",
+          "strategy_order_id": "",
+          "symbol": "XRPUSDT",
+          "triggered_at": ""
+        },
+        {
+          "action": "CLOSE",
+          "asset": "monero",
+          "avg_price": 335.94,
+          "client_oid": "a20e3bef80be2b56af7ad4eoe03f38204f1368f7",
+          "fee": 0.05240688,
+          "fee_coin": "USDT",
+          "filled_size": 0.26,
+          "normalized_stop_loss": null,
+          "notional": 87.3448,
+          "order_id": "1515450643777699840",
+          "position_side": "short",
+          "reason": "",
+          "requested_size": 0.26,
+          "requested_stop_loss": null,
+          "side": "buy",
+          "status": "filled",
+          "stop_loss": null,
+          "stop_order_type": "",
+          "stop_trigger_by": "",
+          "strategy_order_id": "",
+          "symbol": "XMRUSDT",
+          "triggered_at": ""
+        },
+        {
+          "action": "CLOSE",
+          "asset": "binancecoin",
+          "avg_price": 448.36,
+          "client_oid": "a20e3bef80be2b56af7ad4eo28c4084301291cc5",
+          "fee": 0.0403524,
+          "fee_coin": "USDT",
+          "filled_size": 0.15,
+          "normalized_stop_loss": null,
+          "notional": 67.254,
+          "order_id": "1515450644746584064",
+          "position_side": "short",
+          "reason": "",
+          "requested_size": 0.15,
+          "requested_stop_loss": null,
+          "side": "buy",
+          "status": "filled",
+          "stop_loss": null,
+          "stop_order_type": "",
+          "stop_trigger_by": "",
+          "strategy_order_id": "",
+          "symbol": "BNBUSDT",
+          "triggered_at": ""
+        }
+      ],
+      "key": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-11|8b5b2d1ea805eae11ac7a5852fdc0584c35e011188e02849ff06137396809760|2026-12-12",
+      "mode": "execution",
+      "ran_at": "2026-12-12T01:05:13.589455+00:00",
+      "status": "partial",
+      "target_quantities": {
+        "BTCUSDT": 0.0015,
+        "GRAMUSDT": 83.88541365695794,
+        "LINKUSDT": 8.979005410835528,
+        "UNIUSDT": 17.125127391649052
+      }
+    },
+    {
+      "failures": [],
+      "fills": [
+        {
+          "action": "OPEN",
+          "asset": "chainlink",
+          "avg_price": 7.272,
+          "client_oid": "a20788d0bdd0a1d7974424fo02823b9f0305cc62",
+          "fee": 0.0349056,
+          "fee_coin": "USDT",
+          "filled_size": 8.0,
+          "normalized_stop_loss": 8.727,
+          "notional": 58.176,
+          "order_id": "1515530583617421312",
+          "position_side": "short",
+          "reason": "",
+          "requested_size": 8.0,
+          "requested_stop_loss": 8.73,
+          "side": "sell",
+          "status": "filled",
+          "stop_loss": 8.73,
+          "stop_order_type": "market",
+          "stop_trigger_by": "mark",
+          "strategy_order_id": "",
+          "symbol": "LINKUSDT",
+          "triggered_at": ""
+        },
+        {
+          "action": "OPEN",
+          "asset": "the-open-network",
+          "avg_price": 0.7639,
+          "client_oid": "a20788d0bdd0a1d7974424fo4fa6665f82982efb",
+          "fee": 0.03840889,
+          "fee_coin": "USDT",
+          "filled_size": 83.8,
+          "normalized_stop_loss": 0.9167,
+          "notional": 64.0148,
+          "order_id": "1515530584401756160",
+          "position_side": "short",
+          "reason": "",
+          "requested_size": 83.8,
+          "requested_stop_loss": 0.9168,
+          "side": "sell",
+          "status": "filled",
+          "stop_loss": 0.9168,
+          "stop_order_type": "market",
+          "stop_trigger_by": "mark",
+          "strategy_order_id": "",
+          "symbol": "GRAMUSDT",
+          "triggered_at": ""
+        },
+        {
+          "action": "OPEN",
+          "asset": "uniswap",
+          "avg_price": 3.821,
+          "client_oid": "a20788d0bdd0a1d7974424fof2df46e178db0966",
+          "fee": 0.0389742,
+          "fee_coin": "USDT",
+          "filled_size": 17.0,
+          "normalized_stop_loss": 4.586,
+          "notional": 64.957,
+          "order_id": "1515530585106399232",
+          "position_side": "short",
+          "reason": "",
+          "requested_size": 17.0,
+          "requested_stop_loss": 4.588,
+          "side": "sell",
+          "status": "filled",
+          "stop_loss": 4.588,
+          "stop_order_type": "market",
+          "stop_trigger_by": "mark",
+          "strategy_order_id": "",
+          "symbol": "UNIUSDT",
+          "triggered_at": ""
+        }
+      ],
+      "key": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-11|8b5b2d1ea805eae11ac7a5852fdc0584c35e011188e02849ff06137396809760|2026-12-12",
+      "mode": "execution",
+      "ran_at": "2026-12-12T06:22:53.927394+00:00",
+      "status": "ok",
+      "target_quantities": {
+        "BTCUSDT": 0.0015,
+        "GRAMUSDT": 83.88541365695794,
+        "LINKUSDT": 8.979005410835528,
+        "UNIUSDT": 17.125127391649052
+      }
     }
   ],
-  "stop_reconciliation_through": "2026-12-10T02:16:56.139195+00:00",
-  "telegram_sent_at": "2026-12-10T02:16:59.544933+00:00",
-  "telegram_sent_key": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-04|f4a0c2125f89dd60276ee991ff7e105a5756ec966d858f63bd049ee4f895e84b|2026-12-10"
+  "stop_reconciliation_through": "2026-12-12T06:22:46.930387+00:00",
+  "telegram_sent_at": "2026-12-12T06:22:53.927394+00:00",
+  "telegram_sent_key": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090|2026-12-11|8b5b2d1ea805eae11ac7a5852fdc0584c35e011188e02849ff06137396809760|2026-12-12"
 }

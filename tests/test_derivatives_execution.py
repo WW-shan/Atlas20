@@ -956,3 +956,17 @@ def test_unclosed_dust_flip_blocks_only_that_asset_not_unrelated_opens() -> None
 
     assert [order.asset for order in plan.orders] == ["sol"]
     assert any("near: open skipped" in warning for warning in plan.warnings)
+
+
+def test_available_margin_scale_below_venue_minimum_is_skipped() -> None:
+    """Shrinking an open by available margin must not emit a sub-minimum venue order."""
+    plan = build_execution_plan(
+        AccountState(equity=500.0, available_margin=2.0),
+        {"near": -0.2},
+        {"near": _spec("NEARUSDT", min_order_qty=1.0, quantity_multiplier=1.0, min_order_usdt=5.0)},
+        {"near": 2.0},
+        leverage=4.0,
+    )
+
+    assert plan.orders == []
+    assert any("below venue minimum; skipped" in warning for warning in plan.warnings)

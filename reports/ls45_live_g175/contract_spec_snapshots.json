@@ -17,6 +17,19 @@
       "field": "maxLever",
       "material": false,
       "reason": "all observed values support required 4x leverage",
+      "symbol": "HYPEUSDT",
+      "values": {
+        "bitget_derivatives": "75",
+        "contract_snapshots": "100",
+        "merged_oos_20261009": "75",
+        "merged_oos_20261112": "100",
+        "oos_refresh_20261112": "75"
+      }
+    },
+    {
+      "field": "maxLever",
+      "material": false,
+      "reason": "all observed values support required 4x leverage",
       "symbol": "QNTUSDT",
       "values": {
         "bitget_derivatives": "75",
@@ -93,7 +106,7 @@
       "label": "merged_oos_20261112",
       "path": "data/raw/bitget_derivatives/merged_oos_20261112/contracts.json",
       "schema": "list",
-      "sha256": "2e4de7a912a472c48dd89cf0dfcb98aaaa9756e906159b5147d5775513c5888d",
+      "sha256": "bb6f25b5f536c312c7822e24a71526322bd2c4704aaa63a22323995667f22d37",
       "symbols": 926
     },
     {
@@ -304,6 +317,27 @@
       "path": "data/raw/bitget_derivatives/merged_oos_20261112/contract_snapshots/contracts_20261210T020535Z_2e0d3cb085d5.json",
       "schema": "capture_wrapper",
       "sha256": "1689afcd7635248797835ea00ffc3c47a2b1b27a49873e4888aa4241509ec235",
+      "symbols": 926
+    },
+    {
+      "label": "contract_snapshots",
+      "path": "data/raw/bitget_derivatives/merged_oos_20261112/contract_snapshots/contracts_20261211T002133Z_b8a8f50ee5a5.json",
+      "schema": "capture_wrapper",
+      "sha256": "b411d76ee0c14baf9afab405fd98b59e05d8397dca120ad8946b5e3be0b1194e",
+      "symbols": 926
+    },
+    {
+      "label": "contract_snapshots",
+      "path": "data/raw/bitget_derivatives/merged_oos_20261112/contract_snapshots/contracts_20261212T002235Z_4b7057326388.json",
+      "schema": "capture_wrapper",
+      "sha256": "3ac40bb1c1a2b9f494eba2372f0a288cca98d9a1ff5d452ec76f22130ce1afb8",
+      "symbols": 926
+    },
+    {
+      "label": "contract_snapshots",
+      "path": "data/raw/bitget_derivatives/merged_oos_20261112/contract_snapshots/contracts_20261212T061151Z_9039e34e6cac.json",
+      "schema": "capture_wrapper",
+      "sha256": "460b477f27181532364635ce10e081b981acec73f6ebbc7259155faba5baceb6",
       "symbols": 926
     }
   ],

@@ -2675,7 +2675,14 @@ def execute_plan(
                 f"持仓为{report.margin_mode}：跳过 {len(plan.margin_intents)} 笔逐仓保证金调整"
             )
         else:
-            for intent in plan.margin_intents:
+            # Release excess margin before topping up new/increased legs so tight
+            # rotations (near the 0.90 margin-utilization cap) do not fail an add
+            # before available balance is freed by a remove.
+            ordered_intents = sorted(
+                plan.margin_intents,
+                key=lambda item: 0 if item.operation == "remove" else 1,
+            )
+            for intent in ordered_intents:
                 symbol = intent.symbol.upper()
                 if symbol in emergency_closed_symbols:
                     report.margin_notes.append(
@@ -2709,6 +2716,8 @@ def execute_plan(
     # delta is therefore insufficient.  Reconcile the *actual* open leg to the
     # profile's explicit 51.5% margin ratio.
     reconciled_margin_positions = client.current_positions()
+    reconcile_removes: list[tuple[str, float, str]] = []
+    reconcile_adds: list[tuple[str, float, str]] = []
     for row in reconciled_margin_positions:
         qty = _signed_position_qty(row)
         if abs(qty) <= 1e-12:
@@ -2735,13 +2744,17 @@ def execute_plan(
         target_margin = abs(qty) * mark * plan.target_margin_ratio
         delta = target_margin - margin
         if delta > 0.01:
-            _apply_margin(symbol, delta, side, "add")
+            reconcile_adds.append((symbol, delta, side))
         elif delta < -0.01 and not report.failures:
             asset = _asset_for_symbol(symbol, symbol_assets)
             target_signed = float(plan.signed_target_notional.get(asset, 0.0))
             same_side = target_signed != 0.0 and (target_signed > 0.0) == (qty > 0.0)
             if same_side:
-                _apply_margin(symbol, abs(delta), side, "remove")
+                reconcile_removes.append((symbol, abs(delta), side))
+    for symbol, amount, side in reconcile_removes:
+        _apply_margin(symbol, amount, side, "remove")
+    for symbol, amount, side in reconcile_adds:
+        _apply_margin(symbol, amount, side, "add")
 
     positions_after_margin = client.current_positions()
     report.positions_after = [dict(row) for row in positions_after_margin]
