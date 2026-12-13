@@ -1,6 +1,19 @@
 {
   "changes": [
     {
+      "field": "fundInterval",
+      "material": false,
+      "reason": "dynamic funding cadence change within standard venue intervals; historical settlements remain exact",
+      "symbol": "BTWUSDT",
+      "values": {
+        "bitget_derivatives": "4",
+        "contract_snapshots": "1",
+        "merged_oos_20261009": "4",
+        "merged_oos_20261112": "1",
+        "oos_refresh_20261112": "4"
+      }
+    },
+    {
       "field": "maxLever",
       "material": false,
       "reason": "all observed values support required 4x leverage",
@@ -106,7 +119,7 @@
       "label": "merged_oos_20261112",
       "path": "data/raw/bitget_derivatives/merged_oos_20261112/contracts.json",
       "schema": "list",
-      "sha256": "bb6f25b5f536c312c7822e24a71526322bd2c4704aaa63a22323995667f22d37",
+      "sha256": "b539ea154fb88e50cb6ee3878406312e365f8c079f4a1f48d37850c2931c0c79",
       "symbols": 926
     },
     {
@@ -338,6 +351,20 @@
       "path": "data/raw/bitget_derivatives/merged_oos_20261112/contract_snapshots/contracts_20261212T061151Z_9039e34e6cac.json",
       "schema": "capture_wrapper",
       "sha256": "460b477f27181532364635ce10e081b981acec73f6ebbc7259155faba5baceb6",
+      "symbols": 926
+    },
+    {
+      "label": "contract_snapshots",
+      "path": "data/raw/bitget_derivatives/merged_oos_20261112/contract_snapshots/contracts_20261213T002406Z_a29520a46016.json",
+      "schema": "capture_wrapper",
+      "sha256": "244d286c76934433019072e2738998140c44e5188ca70eec977c9df359af92ae",
+      "symbols": 926
+    },
+    {
+      "label": "contract_snapshots",
+      "path": "data/raw/bitget_derivatives/merged_oos_20261112/contract_snapshots/contracts_20261213T063419Z_853ce7fffa25.json",
+      "schema": "capture_wrapper",
+      "sha256": "53edd4f46024ee61c1637639797cf7a264146f79777404f81894478c03888a76",
       "symbols": 926
     }
   ],
