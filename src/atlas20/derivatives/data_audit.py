@@ -22,6 +22,11 @@ from typing import Any, Iterable
 import numpy as np
 import pandas as pd
 
+from atlas20.derivatives.funding_cadence import (
+    analyze_funding_cadence,
+    load_snapshot_funding_intervals,
+)
+
 UTC = timezone.utc
 DEFAULT_EXECUTION_UTC = time(1, 5)
 DEFAULT_FUNDING_STALE_HOURS = 12.0
@@ -648,6 +653,7 @@ def _read_funding(
             str(asset).strip().lower() for asset in normal["coin_id"].astype(str)
         }
     summary: dict[str, dict[str, Any]] = {}
+    snapshot_funding_intervals = load_snapshot_funding_intervals(raw_dir)
     for row in normal.to_dict("records"):
         asset = str(row["coin_id"])
         path = raw_dir / "funding" / f"{asset}.csv"
@@ -757,82 +763,82 @@ def _read_funding(
             )
         observed_interval: float | None = None
         interval_history_matches = False
+        symbol_key = str(row.get("bitget_symbol") or "").strip().upper()
+        allowed_intervals = snapshot_funding_intervals.get(symbol_key)
         if np.isfinite(interval) and interval > 0.0 and len(clean) >= 2:
-            # The contract snapshot only proves the *current* interval.  The
-            # funding timestamps are the authoritative historical cadence:
-            # every adjacent gap must equal the declared interval.  Requiring
-            # an exact cadence catches both directions of an interval change
-            # (8h->4h and 4h->8h) and a missing settlement, instead of treating
-            # the current contract value as if it had always applied.
-            all_gaps = (
-                clean["funding_time"].diff().dropna().dt.total_seconds().div(3600.0)
+            # The current contract snapshot only proves today's interval.
+            # Retained historical snapshots under contract_snapshots/ prove
+            # legitimate dynamic venue cadence switches (e.g. Bitget switching
+            # 4h -> 1h during extreme funding).  Without snapshot evidence of
+            # another cadence, every adjacent gap must strictly match the
+            # declared interval.
+            now_utc = pd.Timestamp(_as_utc(now))
+            cutoff = now_utc - pd.Timedelta(hours=1.0)
+            analysis = analyze_funding_cadence(
+                pd.DatetimeIndex(clean["funding_time"]),
+                declared_interval_hours=interval,
+                allowed_intervals_hours=allowed_intervals,
+                now=now_utc,
+                required_end=cutoff if asset.lower() in required_funding_assets else None,
             )
-            off_grid = [
-                float(gap)
-                for gap in all_gaps
-                if abs(float(gap) / interval - round(float(gap) / interval)) > 1e-9
-            ]
+            observed_interval = analysis.observed_interval_hours
+            interval_history_matches = analysis.interval_history_matches
+            allowed_label = (
+                f"{interval:g}h"
+                if len(analysis.allowed_intervals_hours) <= 1
+                else "/".join(f"{value:g}h" for value in analysis.allowed_intervals_hours)
+            )
             _check(
                 report,
                 f"funding.{asset}.observed_gap_grid",
-                not off_grid,
+                not analysis.off_grid_gaps,
                 (
-                    f"observed gap(s) {off_grid[:5]} are not multiples of declared "
-                    f"{interval:g}h; interval may have changed"
-                    if off_grid
-                    else f"all {len(all_gaps)} observed gaps are multiples of {interval:g}h"
+                    f"observed gap(s) {list(analysis.off_grid_gaps[:5])} are not multiples of "
+                    f"declared {allowed_label}; interval may have changed"
+                    if analysis.off_grid_gaps
+                    else f"all {len(clean) - 1} observed gaps are multiples of {allowed_label}"
                 ),
             )
-            gap_minutes = [
-                int(round(float(gap) * 60.0))
-                for gap in all_gaps
-                if np.isfinite(float(gap)) and float(gap) > 0.0
-            ]
-            positive_gaps = [
-                float(gap)
-                for gap in all_gaps
-                if np.isfinite(float(gap)) and float(gap) > 0.0
-            ]
-            if gap_minutes:
-                observed_minutes = 0
-                for minutes in gap_minutes:
-                    observed_minutes = math.gcd(observed_minutes, abs(minutes))
-                if observed_minutes > 0:
-                    observed_interval = observed_minutes / 60.0
-            off_cadence = [
-                gap for gap in positive_gaps if not math.isclose(gap, interval, abs_tol=0.25)
-            ]
-            interval_history_matches = bool(
-                observed_interval is not None
-                and math.isclose(observed_interval, interval, abs_tol=0.01)
-                and not off_cadence
-            )
+            if not interval_history_matches:
+                problem_gaps = list(analysis.off_cadence_gaps[:5]) or list(
+                    analysis.isolated_regime_gaps[:5]
+                )
+                history_detail = (
+                    f"observed cadence {observed_interval if observed_interval is not None else 'unknown'}h "
+                    f"does not match declared {interval:g}h; "
+                    f"{len(analysis.off_cadence_gaps) + len(analysis.isolated_regime_gaps)} gap(s) differ"
+                    + (f", e.g. {problem_gaps}" if problem_gaps else "")
+                )
+            elif len(analysis.segments) > 1:
+                regime_desc = " -> ".join(
+                    f"{seg.interval_hours:g}h({seg.gap_count})"
+                    for seg in analysis.segments
+                )
+                history_detail = (
+                    f"all {len(clean) - 1} gaps match snapshot-proven cadence regimes "
+                    f"{regime_desc} (current {interval:g}h)"
+                )
+            else:
+                history_detail = (
+                    f"all {len(clean) - 1} gaps match the declared {interval:g}h cadence"
+                )
             _check(
                 report,
                 f"funding.{asset}.interval_history",
                 interval_history_matches,
-                (
-                    f"observed cadence {observed_interval if observed_interval is not None else 'unknown'}h "
-                    f"does not match declared {interval:g}h; "
-                    f"{len(off_cadence)} gap(s) differ, e.g. {off_cadence[:5]}"
-                    if not interval_history_matches
-                    else f"all {len(positive_gaps)} gaps match the declared {interval:g}h cadence"
-                ),
+                history_detail,
             )
-            recent_cutoff = pd.Timestamp(_as_utc(now)) - pd.Timedelta(days=30)
-            recent_times = clean.loc[
-                clean["funding_time"] >= recent_cutoff, "funding_time"
-            ].sort_values()
-            if len(recent_times) >= 2:
-                recent_gaps = (
-                    recent_times.diff().dropna().dt.total_seconds().div(3600.0)
+            if analysis.recent_largest_gap_hours is not None:
+                bound = (
+                    analysis.recent_allowed_max_hours
+                    if analysis.recent_allowed_max_hours is not None
+                    else interval
                 )
-                largest_gap = float(recent_gaps.max())
                 _check(
                     report,
                     f"funding.{asset}.recent_gap",
-                    largest_gap <= interval + 0.01,
-                    f"funding gap {largest_gap:.2f}h exceeds interval {interval:.2f}h",
+                    analysis.recent_gap_ok,
+                    f"funding gap {analysis.recent_largest_gap_hours:.2f}h exceeds interval {bound:.2f}h",
                 )
 
             # A last-row freshness check alone cannot prove that every
@@ -844,37 +850,24 @@ def _read_funding(
             # that can actually be held, not to the whole watchlist.
             if asset.lower() in required_funding_assets and not clean.empty:
                 first = pd.Timestamp(clean["funding_time"].min())
-                # Allow one hour for provider publication after the nominal
-                # settlement minute.  A live caller must not accept a stale
-                # 00:00 print at 01:05 merely because it is less than 12h old.
-                cutoff = _as_utc(now) - pd.Timedelta(hours=1.0)
                 if cutoff >= first:
-                    elapsed_hours = (cutoff - first).total_seconds() / 3600.0
-                    periods = int(np.floor(elapsed_hours / interval + 1e-9))
-                    if periods >= 0:
-                        expected_last = first + pd.Timedelta(
-                            hours=float(periods) * interval
-                        )
-                        expected = pd.date_range(
-                            start=first,
-                            end=expected_last,
-                            freq=pd.Timedelta(hours=interval),
-                        )
-                        observed = set(pd.DatetimeIndex(clean["funding_time"]))
-                        missing = [
-                            stamp for stamp in expected if pd.Timestamp(stamp) not in observed
-                        ]
-                        _check(
-                            report,
-                            f"funding.{asset}.settlement_coverage",
-                            not missing,
-                            (
-                                f"missing {len(missing)} expected settlement(s) through "
-                                f"{expected_last}, e.g. {missing[:3]}"
-                                if missing
-                                else f"all {len(expected)} expected settlements present through {expected_last}"
-                            ),
-                        )
+                    missing = list(analysis.missing_settlements)
+                    expected_last = (
+                        missing[-1]
+                        if missing
+                        else pd.Timestamp(clean["funding_time"].max())
+                    )
+                    _check(
+                        report,
+                        f"funding.{asset}.settlement_coverage",
+                        not missing,
+                        (
+                            f"missing {len(missing)} expected settlement(s) through "
+                            f"{expected_last}, e.g. {missing[:3]}"
+                            if missing
+                            else f"all expected settlements present through {expected_last}"
+                        ),
+                    )
         # Freshness is a same-snapshot property, not a wall-clock-only
         # property.  A panel and funding tree fetched just before the next
         # settlement are internally consistent; the execution gate separately

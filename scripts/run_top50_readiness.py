@@ -34,6 +34,8 @@ from atlas20.derivatives.live_chain import (  # noqa: E402
     panel_lags_last_completed_day,
 )
 from atlas20.derivatives.top50_readiness import (  # noqa: E402
+    TOP20_SIZE,
+    TOP50_SIZE,
     Top50Selection,
     _payload_fingerprint,
     assess_selection,
@@ -463,10 +465,14 @@ def run_readiness_cycle(
         limit=session.universe_limit,
     )
     mapping = pd.read_csv(session.symbol_map_path)
+    min_executable_size = (
+        TOP20_SIZE if len(ranked) < session.universe_limit else TOP50_SIZE
+    )
     selection = select_executable_top50(
         ranked,
         mapping,
         as_of=latest_signal_day,
+        min_size=min_executable_size,
     )
     previous = load_state(session.state_path)
     initialized = bool(previous.get("initialized"))

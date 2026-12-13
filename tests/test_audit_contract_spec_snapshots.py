@@ -266,3 +266,42 @@ def test_default_snapshot_paths_include_every_recorded_change_point(
         Path("raw/contract_snapshots/contracts_a.json"),
         Path("raw/contract_snapshots/contracts_b.json"),
     ]
+
+
+def test_fund_interval_change_within_standard_cadences_is_non_material(
+    tmp_path: Path,
+) -> None:
+    before = _load_snapshot(
+        _write_snapshot(tmp_path / "before.json", [_row("BTWUSDT", fundInterval="4")]),
+        "before",
+    )
+    after = _load_snapshot(
+        _write_snapshot(tmp_path / "after.json", [_row("BTWUSDT", fundInterval="1")]),
+        "after",
+    )
+
+    result = _compare(snapshots=[before, after], track_symbols=["BTWUSDT"])
+
+    assert result["passed"] is True
+    assert result["material_changes"] == []
+    assert len(result["changes"]) == 1
+    assert result["changes"][0]["field"] == "fundInterval"
+    assert result["changes"][0]["material"] is False
+
+
+def test_fund_interval_change_to_non_standard_value_is_material(tmp_path: Path) -> None:
+    before = _load_snapshot(
+        _write_snapshot(tmp_path / "before.json", [_row("BTWUSDT", fundInterval="4")]),
+        "before",
+    )
+    after = _load_snapshot(
+        _write_snapshot(tmp_path / "after.json", [_row("BTWUSDT", fundInterval="3")]),
+        "after",
+    )
+
+    result = _compare(snapshots=[before, after], track_symbols=["BTWUSDT"])
+
+    assert result["passed"] is False
+    assert [(item["symbol"], item["field"]) for item in result["material_changes"]] == [
+        ("BTWUSDT", "fundInterval")
+    ]

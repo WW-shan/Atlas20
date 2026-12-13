@@ -23,6 +23,8 @@ from typing import Any, Iterable
 
 import pandas as pd
 
+from atlas20.derivatives.funding_cadence import is_standard_funding_interval
+
 DEFAULT_SNAPSHOT_PATHS = (
     Path("data/raw/bitget_derivatives/contracts.json"),
     Path("data/raw/bitget_derivatives/oos_refresh_20261112/contracts.json"),
@@ -162,6 +164,21 @@ def _compare(
                         reason = (
                             "at least one observed value does not support required "
                             f"{required_leverage:g}x leverage or is non-numeric"
+                        )
+                elif field == "fundInterval":
+                    if all(
+                        is_standard_funding_interval(value)
+                        for value in values.values()
+                    ):
+                        material = False
+                        reason = (
+                            "dynamic funding cadence change within standard venue intervals; "
+                            "historical settlements remain exact"
+                        )
+                    else:
+                        reason = (
+                            "at least one observed fundInterval is non-numeric "
+                            "or outside standard venue intervals"
                         )
                 changes.append(
                     {

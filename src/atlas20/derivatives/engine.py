@@ -24,6 +24,7 @@ import numpy as np
 import pandas as pd
 
 from atlas20.derivatives.execution import ContractSpec
+from atlas20.derivatives.funding_cadence import effective_historical_interval_hours
 from atlas20.derivatives.margin import initial_margin_ratio, liquidation_price
 
 
@@ -794,7 +795,12 @@ def run_derivative_backtest(
         if position < 0:
             raise ValueError(f"funding gap for held asset {asset} at {timestamp}: no prior settlement")
         last_settlement = pd.Timestamp(times[position])
-        if timestamp - last_settlement > pd.Timedelta(hours=interval + 0.25):
+        active_interval = effective_historical_interval_hours(
+            times,
+            position,
+            declared_interval_hours=interval,
+        )
+        if timestamp - last_settlement > pd.Timedelta(hours=active_interval + 0.25):
             raise ValueError(
                 f"funding gap for held asset {asset} at {timestamp}: "
                 f"last settlement {last_settlement}"
@@ -833,8 +839,13 @@ def run_derivative_backtest(
         if position_index < 0:
             return True
         last_settlement = pd.Timestamp(times[position_index])
+        active_interval = effective_historical_interval_hours(
+            times,
+            position_index,
+            declared_interval_hours=interval,
+        )
         gap_hours = (timestamp - last_settlement).total_seconds() / 3600.0
-        return gap_hours >= interval - 0.25
+        return gap_hours >= active_interval - 0.25
 
     def adverse_median_rate(asset: str, timestamp: pd.Timestamp) -> float:
         """Cross-sectional long-adverse median, an explicit worst-case stress fill."""

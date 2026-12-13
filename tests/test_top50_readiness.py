@@ -2546,3 +2546,82 @@ def test_funding_coverage_still_rejects_a_gap_inside_the_observed_window(
 
     assert any("missing funding settlement" in item for item in result.failures)
     assert result.missing_intervals >= 1
+
+
+def test_selection_and_validation_allow_low_volume_weekend_pool_between_20_and_50(
+    tmp_path: Path,
+) -> None:
+    """Reproduces 2026-12-12: 47 executable members still certify a full Top20."""
+    from atlas20.derivatives import top50_readiness as readiness
+    from atlas20.derivatives.top50_readiness import (
+        TOP20_SIZE,
+        select_executable_top50,
+        validate_ready_payload,
+    )
+
+    ranked = _ranked(49)
+    selection = select_executable_top50(
+        ranked,
+        _mapped(ranked, {22, 29}),
+        as_of=date(2026, 12, 12),
+        min_size=TOP20_SIZE,
+    )
+    assert len(selection.members) == 47
+    assert [m.final_rank for m in selection.members] == list(range(1, 48))
+
+    # Fewer than 20 executable members must still fail closed.
+    tiny = _ranked(19)
+    with pytest.raises(ValueError, match="only 19 executable"):
+        select_executable_top50(
+            tiny,
+            _mapped(tiny, set()),
+            as_of=date(2026, 12, 12),
+            min_size=TOP20_SIZE,
+        )
+
+    path, _panel, _metadata, _symbol_map = _write_ready_payload(tmp_path)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    payload["members"] = payload["members"][:47]
+    payload["top20"] = [dict(item) for item in payload["members"][:20]]
+    payload["fingerprint"] = readiness._payload_fingerprint(payload)
+    validate_ready_payload(payload)
+
+
+def test_funding_coverage_accepts_snapshot_proven_4h_to_1h_cadence_shift(
+    tmp_path: Path,
+) -> None:
+    from atlas20.derivatives.top50_readiness import check_funding_coverage
+
+    path = tmp_path / "BTW_funding.csv"
+    seg_4h = pd.date_range("2026-12-11T00:00:00Z", "2026-12-12T08:00:00Z", freq="4h")
+    seg_1h = pd.date_range("2026-12-12T09:00:00Z", "2026-12-13T00:00:00Z", freq="1h")
+    times = seg_4h.append(seg_1h)
+    pd.DataFrame({"funding_time": times, "funding_rate": -0.001}).to_csv(
+        path, index=False
+    )
+
+    ok = check_funding_coverage(
+        path,
+        required_start=pd.Timestamp("2026-12-11T00:00:00Z"),
+        required_end=pd.Timestamp("2026-12-13T00:00:00Z"),
+        interval_hours=1.0,
+        now=pd.Timestamp("2026-12-13T00:30:00Z"),
+        allowed_intervals_hours={1.0, 4.0},
+    )
+    assert ok.failures == ()
+    assert ok.missing_intervals == 0
+
+    # Dropping one 1h row inside the 1h regime must still fail.
+    broken = times[times != pd.Timestamp("2026-12-12T15:00:00Z")]
+    pd.DataFrame({"funding_time": broken, "funding_rate": -0.001}).to_csv(
+        path, index=False
+    )
+    bad = check_funding_coverage(
+        path,
+        required_start=pd.Timestamp("2026-12-11T00:00:00Z"),
+        required_end=pd.Timestamp("2026-12-13T00:00:00Z"),
+        interval_hours=1.0,
+        now=pd.Timestamp("2026-12-13T00:30:00Z"),
+        allowed_intervals_hours={1.0, 4.0},
+    )
+    assert bad.failures != ()

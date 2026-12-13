@@ -25,6 +25,10 @@ from atlas20.derivatives.data_audit import (
     audit_derivatives_data,
     required_last_mark_time,
 )
+from atlas20.derivatives.funding_cadence import (
+    analyze_funding_cadence,
+    load_snapshot_funding_intervals,
+)
 from atlas20.logging_utils import atomic_write_text
 from atlas20.universe.builder import build_rebalance_universe, prepare_market_data
 
@@ -114,12 +118,17 @@ def select_executable_top50(
     *,
     as_of: date,
     size: int = TOP50_SIZE,
+    min_size: int | None = None,
 ) -> Top50Selection:
-    """Select ``size`` mapped members, skipping only absent venue contracts.
+    """Select up to ``size`` mapped members, skipping only absent venue contracts.
 
     A missing or non-normal Bitget contract does not consume a Top50 slot.  A
     selected contract with incomplete data is deliberately *not* handled here:
     it must block the readiness audit instead of silently promoting rank 51.
+    ``min_size`` defaults to ``size`` so truncated candidate pools fail closed;
+    callers that exhausted the entire liquidity-screened market may set
+    ``min_size=TOP20_SIZE`` so low-volume weekends still certify a complete
+    executable Top20 plus every available buffer member up to ``size``.
     """
 
     required_ranked = {"coin_id", "symbol", "universe_rank"}
@@ -132,6 +141,9 @@ def select_executable_top50(
         raise ValueError(f"symbol_map is missing columns {sorted(missing_map)}")
     if size <= 0:
         raise ValueError("size must be positive")
+    min_required = size if min_size is None else int(min_size)
+    if min_required <= 0 or min_required > size:
+        raise ValueError("min_size must be in [1, size]")
 
     ranked_work = ranked.copy()
     ranked_work["coin_id"] = ranked_work["coin_id"].map(_normalise_text)
@@ -215,9 +227,9 @@ def select_executable_top50(
         if len(members) == size:
             break
 
-    if len(members) != size:
+    if len(members) < min_required:
         raise ValueError(
-            f"ranked pool has only {len(members)} executable member(s), require {size}"
+            f"ranked pool has only {len(members)} executable member(s), require {min_required}"
         )
 
     return Top50Selection(
@@ -512,7 +524,8 @@ def bind_executable_top20_history(
         raise ValueError(f"unsupported short_universe: {short_universe}")
     if short_universe != "top20":
         if not ready_members or any(
-            len(ready_members.get(day, ())) != TOP50_SIZE for day in ready_by_date
+            not (TOP20_SIZE <= len(ready_members.get(day, ())) <= TOP50_SIZE)
+            for day in ready_by_date
         ):
             raise ValueError("a wider short pool requires authenticated READY members")
         work = universe.copy()
@@ -1226,6 +1239,7 @@ def check_funding_coverage(
     required_end: pd.Timestamp,
     interval_hours: float,
     now: pd.Timestamp | None = None,
+    allowed_intervals_hours: Iterable[float] | None = None,
 ) -> CoverageEvidence:
     """Check exact Bitget settlements against the contract's declared cadence."""
 
@@ -1290,29 +1304,61 @@ def check_funding_coverage(
         failures.append(f"invalid declared funding interval {interval_hours!r}")
         irregular = pd.Series(dtype="timedelta64[ns]")
     else:
-        interval = pd.Timedelta(hours=float(interval_hours))
-        # Bitget keeps a rolling funding window, so the OOS floor eventually
-        # slides out of what the provider can still return.  Requiring history
-        # back to required_start would then reject every asset first collected
-        # after that point for a reason unrelated to data quality.  Anchor the
-        # schedule on the first settlement actually observed instead, and keep
-        # enforcing completeness and cadence from there to required_end.
         observed_start = max(required_start_ts, pd.Timestamp(times.min()))
-        gaps = times.to_series().diff().dropna()
-        gaps_in_window = gaps[gaps.index >= observed_start]
-        irregular = gaps_in_window[gaps_in_window != interval]
-        failures.extend(
-            f"irregular funding interval {gap}" for gap in irregular.iloc[:20]
-        )
         prior = times[times <= observed_start]
         phase_anchor = prior[-1] if len(prior) else times.min()
-        expected = pd.date_range(phase_anchor, required_end_ts, freq=interval)
-        expected_in_window = expected[expected >= observed_start]
-        missing_settlements = expected_in_window.difference(times)
-        failures.extend(
-            f"missing funding settlement {stamp.isoformat()}"
-            for stamp in missing_settlements[:20]
-        )
+        window_times = times[times >= phase_anchor]
+        allowed_set = {float(interval_hours)}
+        if allowed_intervals_hours is not None:
+            for item in allowed_intervals_hours:
+                val = float(item)
+                if math.isfinite(val) and val > 0.0:
+                    allowed_set.add(val)
+        if len(allowed_set) <= 1:
+            interval = pd.Timedelta(hours=float(interval_hours))
+            # Bitget keeps a rolling funding window, so the OOS floor eventually
+            # slides out of what the provider can still return.  Requiring history
+            # back to required_start would then reject every asset first collected
+            # after that point for a reason unrelated to data quality.  Anchor the
+            # schedule on the first settlement actually observed instead, and keep
+            # enforcing completeness and cadence from there to required_end.
+            gaps = times.to_series().diff().dropna()
+            gaps_in_window = gaps[gaps.index >= observed_start]
+            irregular = gaps_in_window[gaps_in_window != interval]
+            failures.extend(
+                f"irregular funding interval {gap}" for gap in irregular.iloc[:20]
+            )
+            expected = pd.date_range(phase_anchor, required_end_ts, freq=interval)
+            expected_in_window = expected[expected >= observed_start]
+            missing_settlements = expected_in_window.difference(times)
+            failures.extend(
+                f"missing funding settlement {stamp.isoformat()}"
+                for stamp in missing_settlements[:20]
+            )
+        else:
+            analysis = analyze_funding_cadence(
+                window_times,
+                declared_interval_hours=float(interval_hours),
+                allowed_intervals_hours=allowed_set,
+                now=_utc_stamp(now) if now is not None else None,
+                required_end=required_end_ts,
+            )
+            irregular_gaps = [*analysis.off_cadence_gaps, *analysis.isolated_regime_gaps]
+            failures.extend(
+                f"irregular funding interval {gap:g}h" for gap in irregular_gaps[:20]
+            )
+            if not analysis.tail_matches_declared and len(window_times) >= 2:
+                failures.append(
+                    "funding tail cadence does not match declared "
+                    f"{float(interval_hours):g}h interval"
+                )
+            missing_settlements = pd.DatetimeIndex(
+                [stamp for stamp in analysis.missing_settlements if stamp >= observed_start]
+            )
+            failures.extend(
+                f"missing funding settlement {stamp.isoformat()}"
+                for stamp in missing_settlements[:20]
+            )
     return CoverageEvidence(
         first=times.min().isoformat(),
         last=times.max().isoformat(),
@@ -1460,6 +1506,7 @@ def collect_member_evidence(
     oos_start: pd.Timestamp,
     latest_signal_day: date,
     now: pd.Timestamp,
+    allowed_funding_intervals: Iterable[float] | None = None,
 ) -> dict[str, object]:
     """Collect JSON-safe evidence for one mapped Top50 member."""
 
@@ -1587,6 +1634,7 @@ def collect_member_evidence(
         required_end=required_last,
         interval_hours=interval_hours,
         now=_utc_stamp(now),
+        allowed_intervals_hours=allowed_funding_intervals,
     )
 
     evidence = {
@@ -1673,8 +1721,10 @@ def validate_ready_payload(payload: dict[str, object]) -> None:
     top20 = payload.get("top20")
     if not isinstance(members, list) or not isinstance(top20, list):
         raise ValueError("ready payload must contain members and top20 lists")
-    if len(members) != TOP50_SIZE:
-        raise ValueError("ready payload must contain exactly 50 members")
+    if not (TOP20_SIZE <= len(members) <= TOP50_SIZE):
+        raise ValueError(
+            f"ready payload must contain between {TOP20_SIZE} and {TOP50_SIZE} members"
+        )
     if len(top20) != TOP20_SIZE:
         raise ValueError("ready payload must contain exactly 20 top20 members")
     if not all(isinstance(item, dict) for item in (*members, *top20)):
@@ -1699,7 +1749,7 @@ def validate_ready_payload(payload: dict[str, object]) -> None:
     ):
         raise ValueError("ready payload final ranks are not sequential")
     ranks = [int(value) for value in raw_ranks]
-    if ranks != list(range(1, TOP50_SIZE + 1)):
+    if ranks != list(range(1, len(members) + 1)):
         raise ValueError("ready payload final ranks are not sequential")
     if any(item.get("status") != "READY" for item in (*members, *top20)):
         raise ValueError("ready payload contains a non-READY member")
@@ -1780,6 +1830,7 @@ def assess_selection(
         now=now,
     )
     audit_failures = audit_failures_by_member(audit_report, selection)
+    snapshot_funding_intervals = load_snapshot_funding_intervals(raw_dir)
     members: list[dict[str, object]] = []
     for member in selection.members:
         map_row = mapping.loc[member.coin_id]
@@ -1800,6 +1851,7 @@ def assess_selection(
             oos_start=oos_start,
             latest_signal_day=latest_signal_day,
             now=now,
+            allowed_funding_intervals=snapshot_funding_intervals.get(symbol.upper()),
         )
         member_audit_failures = list(audit_failures.get(member.coin_id, []))
         global_audit_failures = list(audit_failures.get("global", []))
@@ -1815,7 +1867,7 @@ def assess_selection(
 
     top20 = [dict(item) for item in members[:TOP20_SIZE]]
     ready = (
-        len(members) == TOP50_SIZE
+        TOP20_SIZE <= len(members) <= TOP50_SIZE
         and len(top20) == TOP20_SIZE
         and all(item["status"] == "READY" for item in members)
     )

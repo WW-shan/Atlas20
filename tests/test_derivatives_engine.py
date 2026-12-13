@@ -1664,3 +1664,33 @@ def test_max_gross_exposure_must_be_finite_and_non_negative() -> None:
         DerivativeBacktestConfig(max_gross_exposure=float("nan"))
     with pytest.raises(ValueError, match="max_gross_exposure"):
         DerivativeBacktestConfig(max_gross_exposure=-0.1)
+
+
+def test_historical_four_hour_regime_passes_after_contract_switches_to_one_hour() -> None:
+    """Reproduces BTWUSDT: held during 4h cadence, later contract declares 1h."""
+    index = pd.date_range("2026-01-01T00:00:00Z", "2026-01-03T12:00:00Z", freq="1h")
+    candles = {"BTW": _flat_frame(index)}
+    seg_4h = pd.date_range("2026-01-01T00:00:00Z", "2026-01-03T04:00:00Z", freq="4h")
+    seg_1h = pd.date_range("2026-01-03T05:00:00Z", "2026-01-03T12:00:00Z", freq="1h")
+    funding_index = seg_4h.append(seg_1h)
+    funding = pd.DataFrame({"BTW": [0.0] * len(funding_index)}, index=funding_index)
+    targets = {
+        pd.Timestamp("2026-01-01T00:00:00Z"): pd.Series({"BTW": 1.0}),
+        pd.Timestamp("2026-01-02T00:00:00Z"): pd.Series(dtype=float),
+    }
+
+    result = run_derivative_backtest(
+        candles,
+        targets,
+        funding_rates=funding,
+        funding_intervals_hours={"BTW": 1.0},
+        config=DerivativeBacktestConfig(
+            initial_capital=1_000.0,
+            taker_fee_bps=0.0,
+            slippage_bps=0.0,
+            liquidation_slippage_bps=0.0,
+            fee_buffer=0.0,
+        ),
+    )
+
+    assert result.equity_curve.iloc[-1] == pytest.approx(1_000.0)

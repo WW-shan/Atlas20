@@ -1475,3 +1475,136 @@ def test_prefill_execution_utc_requires_0000_funding_and_still_rejects_future_ro
         item.startswith("funding.bitcoin.no_future:")
         for item in future_report.hard_failures
     )
+
+
+def test_snapshot_proven_funding_cadence_change_4h_to_1h_passes(
+    tmp_path: Path,
+) -> None:
+    """Reproduces 2026-12-12 BTWUSDT: Bitget switched 4h -> 1h during extreme funding."""
+    paths = _fixture(tmp_path)
+    snap_dir = paths["raw"] / "contract_snapshots"
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    contracts = json.loads((paths["raw"] / "contracts.json").read_text(encoding="utf-8"))
+    # Historical snapshot records 4h, current snapshot records 1h.
+    old_contracts = [dict(row, fundInterval="4") for row in contracts]
+    (snap_dir / "contracts_20261112T000000Z.json").write_text(
+        json.dumps({"contracts": old_contracts}), encoding="utf-8"
+    )
+    new_contracts = [dict(row, fundInterval="1") for row in contracts]
+    (paths["raw"] / "contracts.json").write_text(
+        json.dumps(new_contracts), encoding="utf-8"
+    )
+    symbol_map = pd.read_csv(paths["symbol_map"])
+    symbol_map.loc[symbol_map["coin_id"] == "bitcoin", "fund_interval"] = 1
+    symbol_map.to_csv(paths["symbol_map"], index=False)
+
+    old_4h = pd.date_range("2026-11-10T00:00:00Z", "2026-11-13T08:00:00Z", freq="4h")
+    new_1h = pd.date_range("2026-11-13T09:00:00Z", "2026-11-13T16:00:00Z", freq="1h")
+    times = old_4h.append(new_1h)
+    funding_path = paths["raw"] / "funding" / "bitcoin.csv"
+    pd.DataFrame(
+        {"symbol": "BTCUSDT", "funding_time": times, "funding_rate": -0.001}
+    ).to_csv(funding_path, index=False)
+    manifest_path = paths["raw"] / "funding_manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["bitcoin"]["first"] = str(times[0])
+    manifest["bitcoin"]["last"] = str(times[-1])
+    manifest["bitcoin"]["rows"] = len(times)
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    report = _audit(paths)
+
+    assert report.passed is True, report.hard_failures
+    assert report.summary["funding"]["bitcoin"]["observed_interval_hours"] == 1.0
+    assert report.summary["funding"]["bitcoin"]["interval_matches_contract"] is True
+
+
+def test_snapshot_proven_cadence_change_still_rejects_missing_settlement(
+    tmp_path: Path,
+) -> None:
+    """Having 4h and 1h snapshots must not hide a missed settlement inside the 1h regime."""
+    paths = _fixture(tmp_path)
+    snap_dir = paths["raw"] / "contract_snapshots"
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    contracts = json.loads((paths["raw"] / "contracts.json").read_text(encoding="utf-8"))
+    (snap_dir / "contracts_20261112T000000Z.json").write_text(
+        json.dumps({"contracts": [dict(row, fundInterval="4") for row in contracts]}),
+        encoding="utf-8",
+    )
+    (paths["raw"] / "contracts.json").write_text(
+        json.dumps([dict(row, fundInterval="1") for row in contracts]), encoding="utf-8"
+    )
+    symbol_map = pd.read_csv(paths["symbol_map"])
+    symbol_map.loc[symbol_map["coin_id"] == "bitcoin", "fund_interval"] = 1
+    symbol_map.to_csv(paths["symbol_map"], index=False)
+
+    old_4h = pd.date_range("2026-11-10T00:00:00Z", "2026-11-13T08:00:00Z", freq="4h")
+    # Missing 11:00Z creates a 2h gap not in {1, 4}.
+    new_1h = pd.DatetimeIndex(
+        [
+            "2026-11-13T09:00:00Z",
+            "2026-11-13T10:00:00Z",
+            "2026-11-13T12:00:00Z",
+            "2026-11-13T13:00:00Z",
+            "2026-11-13T14:00:00Z",
+            "2026-11-13T15:00:00Z",
+            "2026-11-13T16:00:00Z",
+        ]
+    )
+    times = old_4h.append(new_1h)
+    funding_path = paths["raw"] / "funding" / "bitcoin.csv"
+    pd.DataFrame(
+        {"symbol": "BTCUSDT", "funding_time": times, "funding_rate": -0.001}
+    ).to_csv(funding_path, index=False)
+    manifest_path = paths["raw"] / "funding_manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["bitcoin"]["first"] = str(times[0])
+    manifest["bitcoin"]["last"] = str(times[-1])
+    manifest["bitcoin"]["rows"] = len(times)
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    report = _audit(paths)
+
+    assert report.passed is False
+    assert any("funding.bitcoin.interval_history" in item for item in report.hard_failures)
+
+
+def test_snapshot_proven_funding_cadence_return_1h_to_4h_passes(
+    tmp_path: Path,
+) -> None:
+    """When Bitget returns a contract from 1h back to 4h, the 4h->1h->4h history passes."""
+    paths = _fixture(tmp_path)
+    snap_dir = paths["raw"] / "contract_snapshots"
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    contracts = json.loads((paths["raw"] / "contracts.json").read_text(encoding="utf-8"))
+    (snap_dir / "contracts_20261112T000000Z.json").write_text(
+        json.dumps({"contracts": [dict(row, fundInterval="1") for row in contracts]}),
+        encoding="utf-8",
+    )
+    (paths["raw"] / "contracts.json").write_text(
+        json.dumps([dict(row, fundInterval="4") for row in contracts]), encoding="utf-8"
+    )
+    symbol_map = pd.read_csv(paths["symbol_map"])
+    symbol_map.loc[symbol_map["coin_id"] == "bitcoin", "fund_interval"] = 4
+    symbol_map.to_csv(paths["symbol_map"], index=False)
+
+    seg1 = pd.date_range("2026-11-10T00:00:00Z", "2026-11-12T08:00:00Z", freq="4h")
+    seg2 = pd.date_range("2026-11-12T09:00:00Z", "2026-11-12T16:00:00Z", freq="1h")
+    seg3 = pd.date_range("2026-11-12T20:00:00Z", "2026-11-13T16:00:00Z", freq="4h")
+    times = seg1.append(seg2).append(seg3)
+    funding_path = paths["raw"] / "funding" / "bitcoin.csv"
+    pd.DataFrame(
+        {"symbol": "BTCUSDT", "funding_time": times, "funding_rate": -0.001}
+    ).to_csv(funding_path, index=False)
+    manifest_path = paths["raw"] / "funding_manifest.json"
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    manifest["bitcoin"]["first"] = str(times[0])
+    manifest["bitcoin"]["last"] = str(times[-1])
+    manifest["bitcoin"]["rows"] = len(times)
+    manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
+
+    report = _audit(paths)
+
+    assert report.passed is True, report.hard_failures
+    assert report.summary["funding"]["bitcoin"]["observed_interval_hours"] == 4.0
+    assert report.summary["funding"]["bitcoin"]["interval_matches_contract"] is True
