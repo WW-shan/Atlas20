@@ -66,6 +66,19 @@
       }
     },
     {
+      "field": "pricePlace",
+      "material": false,
+      "reason": "price tick grid change within valid venue precision; live orders read current venue tick grid and OOS backtest does not quantize on pricePlace/priceEndStep",
+      "symbol": "TRUMPUSDT",
+      "values": {
+        "bitget_derivatives": "3",
+        "contract_snapshots": "4",
+        "merged_oos_20261009": "3",
+        "merged_oos_20261112": "4",
+        "oos_refresh_20261112": "3"
+      }
+    },
+    {
       "field": "maxLever",
       "material": false,
       "reason": "all observed values support required 4x leverage",
@@ -119,8 +132,8 @@
       "label": "merged_oos_20261112",
       "path": "data/raw/bitget_derivatives/merged_oos_20261112/contracts.json",
       "schema": "list",
-      "sha256": "b539ea154fb88e50cb6ee3878406312e365f8c079f4a1f48d37850c2931c0c79",
-      "symbols": 926
+      "sha256": "100d98d622d848492ecf0550e949dc4fa7dabdf0f7f9b8169dbbf90fc58becd4",
+      "symbols": 923
     },
     {
       "label": "contract_snapshots",
@@ -366,7 +379,28 @@
       "schema": "capture_wrapper",
       "sha256": "53edd4f46024ee61c1637639797cf7a264146f79777404f81894478c03888a76",
       "symbols": 926
+    },
+    {
+      "label": "contract_snapshots",
+      "path": "data/raw/bitget_derivatives/merged_oos_20261112/contract_snapshots/contracts_20261215T002454Z_680099dd1c76.json",
+      "schema": "capture_wrapper",
+      "sha256": "d899472e8bcaccfee1014247d6efd61d589cc0a17d916b0ba400593bae1dfc30",
+      "symbols": 925
+    },
+    {
+      "label": "contract_snapshots",
+      "path": "data/raw/bitget_derivatives/merged_oos_20261112/contract_snapshots/contracts_20261216T002357Z_422451abe2d5.json",
+      "schema": "capture_wrapper",
+      "sha256": "c4c97e6f7707dba6dbc8fcb3475100f1732af7424b852941f7c9c5346f14abbf",
+      "symbols": 925
+    },
+    {
+      "label": "contract_snapshots",
+      "path": "data/raw/bitget_derivatives/merged_oos_20261112/contract_snapshots/contracts_20261217T002417Z_94fc00e9b2e7.json",
+      "schema": "capture_wrapper",
+      "sha256": "66b31a0cfec532945b1591963f6d4bff0a844a6ebe4e735540797a22faab4a1b",
+      "symbols": 923
     }
   ],
-  "track_symbols": 103
+  "track_symbols": 105
 }

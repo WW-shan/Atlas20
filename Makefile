@@ -175,7 +175,7 @@ audit-data-ls104: $(VENV_STAMP)
 
 
 audit-contract-specs-ls104: $(VENV_STAMP)
-	$(PYTHON) scripts/audit_contract_spec_snapshots.py
+	$(PYTHON) scripts/audit_contract_spec_snapshots.py --targets-file $(LS104_TARGETS)
 
 
 audit-funding-semantics-ls104: $(VENV_STAMP)

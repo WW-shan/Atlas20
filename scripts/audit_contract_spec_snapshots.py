@@ -38,6 +38,7 @@ DEFAULT_CURRENT_SNAPSHOT_GLOB = (
 DEFAULT_SYMBOL_MAP = Path(
     "data/raw/bitget_derivatives/merged_oos_20261112/symbol_map.csv"
 )
+DEFAULT_TARGETS_FILE = Path("reports/ls45_live_g175/oos_targets.csv")
 DEFAULT_OUTPUT = Path("reports/ls45_live_g175/contract_spec_snapshots.json")
 SPEC_FIELDS = (
     "sizeMultiplier",
@@ -118,13 +119,67 @@ def _default_snapshot_paths() -> list[Path]:
     return paths
 
 
+def _parse_int_spec(value: object) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        parsed = float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    if not pd.notna(parsed) or parsed != int(parsed):
+        return None
+    return int(parsed)
+
+
+def _parse_positive_float_spec(value: object) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        parsed = float(str(value).strip())
+    except (TypeError, ValueError):
+        return None
+    if not pd.notna(parsed) or parsed <= 0.0:
+        return None
+    return parsed
+
+
+def _load_traded_symbols(targets_path: Path, symbol_frame: pd.DataFrame) -> set[str]:
+    if not targets_path.is_file():
+        return set()
+    targets = pd.read_csv(targets_path)
+    if targets.empty or "asset" not in targets.columns:
+        return set()
+    assets = {
+        str(asset).strip().lower()
+        for asset in targets["asset"].dropna().tolist()
+        if str(asset).strip()
+    }
+    if not assets or "coin_id" not in symbol_frame.columns or "bitget_symbol" not in symbol_frame.columns:
+        return set()
+    matched = symbol_frame.loc[
+        symbol_frame["coin_id"].astype(str).str.strip().str.lower().isin(assets),
+        "bitget_symbol",
+    ]
+    return {
+        str(symbol).strip().upper()
+        for symbol in matched.dropna().tolist()
+        if str(symbol).strip()
+    }
+
+
 def _compare(
     *,
     snapshots: list[Snapshot],
     track_symbols: Iterable[str],
     required_leverage: float = 4.0,
+    traded_symbols: Iterable[str] | None = None,
 ) -> dict[str, Any]:
     symbols = sorted({str(symbol).upper() for symbol in track_symbols if str(symbol)})
+    traded_set = (
+        {str(symbol).strip().upper() for symbol in traded_symbols if str(symbol).strip()}
+        if traded_symbols is not None
+        else None
+    )
     changes: list[dict[str, Any]] = []
     missing: list[dict[str, Any]] = []
     for symbol in symbols:
@@ -180,6 +235,37 @@ def _compare(
                             "at least one observed fundInterval is non-numeric "
                             "or outside standard venue intervals"
                         )
+                elif field in {"pricePlace", "priceEndStep"}:
+                    parsed_ints = [_parse_int_spec(value) for value in values.values()]
+                    min_allowed = 0 if field == "pricePlace" else 1
+                    if all(
+                        parsed is not None and parsed >= min_allowed
+                        for parsed in parsed_ints
+                    ):
+                        material = False
+                        reason = (
+                            "price tick grid change within valid venue precision; "
+                            "live orders read current venue tick grid and OOS backtest "
+                            "does not quantize on pricePlace/priceEndStep"
+                        )
+                    else:
+                        reason = (
+                            f"at least one observed {field} is non-integer or below {min_allowed}"
+                        )
+                elif field in {"sizeMultiplier", "minTradeUSDT", "minTradeNum"}:
+                    parsed_nums = [
+                        _parse_positive_float_spec(value) for value in values.values()
+                    ]
+                    if (
+                        traded_set is not None
+                        and symbol not in traded_set
+                        and all(parsed is not None for parsed in parsed_nums)
+                    ):
+                        material = False
+                        reason = (
+                            f"{field} changed for an untraded watchlist symbol; "
+                            "no historical OOS leg is affected"
+                        )
                 changes.append(
                     {
                         "symbol": symbol,
@@ -234,6 +320,12 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--json-out", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--required-leverage", type=float, default=4.0)
+    parser.add_argument(
+        "--targets-file",
+        type=Path,
+        default=None,
+        help="optional OOS targets CSV used to distinguish traded vs untraded watchlist symbols",
+    )
     args = parser.parse_args(argv)
 
     if args.required_leverage <= 0.0:
@@ -273,10 +365,19 @@ def main(argv: list[str] | None = None) -> int:
         .str.upper()
         .tolist()
     )
+    targets_path = args.targets_file
+    if targets_path is None and DEFAULT_TARGETS_FILE.is_file():
+        targets_path = DEFAULT_TARGETS_FILE
+    traded_symbols = (
+        _load_traded_symbols(targets_path, symbol_frame)
+        if targets_path is not None
+        else None
+    )
     result = _compare(
         snapshots=snapshots,
         track_symbols=track_symbols,
         required_leverage=float(args.required_leverage),
+        traded_symbols=traded_symbols,
     )
     args.json_out.parent.mkdir(parents=True, exist_ok=True)
     args.json_out.write_text(

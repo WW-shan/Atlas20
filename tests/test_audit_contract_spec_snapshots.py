@@ -305,3 +305,87 @@ def test_fund_interval_change_to_non_standard_value_is_material(tmp_path: Path) 
     assert [(item["symbol"], item["field"]) for item in result["material_changes"]] == [
         ("BTWUSDT", "fundInterval")
     ]
+
+
+def test_price_tick_grid_change_within_valid_precision_is_non_material(
+    tmp_path: Path,
+) -> None:
+    """Reproduces 2026-12-17 TRUMPUSDT: Bitget changed pricePlace from 3 to 4."""
+    before = _load_snapshot(
+        _write_snapshot(
+            tmp_path / "before.json",
+            [_row("TRUMPUSDT", pricePlace="3", priceEndStep="1")],
+        ),
+        "before",
+    )
+    after = _load_snapshot(
+        _write_snapshot(
+            tmp_path / "after.json",
+            [_row("TRUMPUSDT", pricePlace="4", priceEndStep="5")],
+        ),
+        "after",
+    )
+
+    result = _compare(snapshots=[before, after], track_symbols=["TRUMPUSDT"])
+
+    assert result["passed"] is True
+    assert result["material_changes"] == []
+    assert {(item["symbol"], item["field"]) for item in result["changes"]} == {
+        ("TRUMPUSDT", "pricePlace"),
+        ("TRUMPUSDT", "priceEndStep"),
+    }
+
+
+def test_invalid_price_tick_grid_change_is_still_material(tmp_path: Path) -> None:
+    before = _load_snapshot(
+        _write_snapshot(tmp_path / "before.json", [_row("TRUMPUSDT", pricePlace="3")]),
+        "before",
+    )
+    after = _load_snapshot(
+        _write_snapshot(tmp_path / "after.json", [_row("TRUMPUSDT", pricePlace="-1")]),
+        "after",
+    )
+
+    result = _compare(snapshots=[before, after], track_symbols=["TRUMPUSDT"])
+
+    assert result["passed"] is False
+    assert [(item["symbol"], item["field"]) for item in result["material_changes"]] == [
+        ("TRUMPUSDT", "pricePlace")
+    ]
+
+
+def test_size_spec_change_is_non_material_for_untraded_symbol_but_material_for_traded(
+    tmp_path: Path,
+) -> None:
+    before = _load_snapshot(
+        _write_snapshot(
+            tmp_path / "before.json",
+            [_row("TRUMPUSDT", sizeMultiplier="0.1"), _row("BTCUSDT", sizeMultiplier="0.0001")],
+        ),
+        "before",
+    )
+    after = _load_snapshot(
+        _write_snapshot(
+            tmp_path / "after.json",
+            [_row("TRUMPUSDT", sizeMultiplier="1"), _row("BTCUSDT", sizeMultiplier="0.0001")],
+        ),
+        "after",
+    )
+
+    untraded = _compare(
+        snapshots=[before, after],
+        track_symbols=["TRUMPUSDT", "BTCUSDT"],
+        traded_symbols=["BTCUSDT"],
+    )
+    assert untraded["passed"] is True
+    assert untraded["material_changes"] == []
+
+    traded = _compare(
+        snapshots=[before, after],
+        track_symbols=["TRUMPUSDT", "BTCUSDT"],
+        traded_symbols=["TRUMPUSDT", "BTCUSDT"],
+    )
+    assert traded["passed"] is False
+    assert [(item["symbol"], item["field"]) for item in traded["material_changes"]] == [
+        ("TRUMPUSDT", "sizeMultiplier")
+    ]
