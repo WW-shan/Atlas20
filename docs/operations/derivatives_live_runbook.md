@@ -9,10 +9,10 @@
 > - `L106` 敞口限制：多头 `1.25x`、空头 `0.0x`、目标 **gross 硬上限 1.25x 权益**；
 > - 交易所杠杆配置 **4x isolated**，单腿逐仓保证金目标采用统一三项式 `uPnL` 感知 **50%** 缓冲；
 > - 组合 isolated-margin utilization 硬上限 **0.90**；
-> - 盘前准备在 **00:18 UTC（北京 08:18）** 运行并签发内容寻址 `prepared.json`（不下单）；信号账本、live-parity 回测和实盘统一使用 **T+1 01:05 UTC（北京 09:05，收盘后 +1h5m）**；独立只读巡检在 **11:00 UTC（北京 19:00）** 运行；旧 03:00 UTC 报告只作为 legacy 对照；
-> - 成本口径 20 bps，funding 使用 Bitget exact（`missing=error`）；
-> - 研究记录：`RESEARCH.md` §00.172（原 LS104 记录见 §00.152 / §00.171，执行与数据链硬化见 §00.153–00.155 / §00.166–00.171）；
-> - 当前实盘冻结账本：`reports/l106_live_g125/`；执行态与流水：`reports/l106_live_g125_live/`、`data/l106_g125_execution_state.json`。
+> - 盘前准备在 **00:18 UTC（北京 08:18）** 运行并签发内容寻址 `prepared.json` 及 Schema `1.0` 闲置资金交接快照 `capital_handoff.json`（不下单）；信号账本、live-parity 回测和实盘统一使用 **T+1 01:05 UTC（北京 09:05，收盘后 +1h5m）**；独立只读巡检在 **11:00 UTC（北京 19:00）** 运行；同时支持 macOS `launchd` 与 Linux `systemd`（`ops/systemd/`、`ops/install_linux_server.sh`，见 `docs/operations/linux_server_deployment.md`）；旧 03:00 UTC 报告只作为 legacy 对照；
+> - 实盘执行路由：Bitget UTA v3（`/api/v3/*`，Maker `2.0 bps` / Taker `6.0 bps`）默认启用 **Smart Maker-First**（`--execution-mode auto`：`L106` 解析为 `post_only -> ±15 bps IOC collar -> market`，回滚轨道解析为 `ioc_collar`）；保守回测成本口径 20 bps，funding 使用 Bitget exact（`missing=error`）；
+> - 研究记录：`RESEARCH.md` §00.172–00.173（原 LS104 记录见 §00.152 / §00.171，执行与数据链硬化见 §00.153–00.155 / §00.166–00.171）；
+> - 当前实盘冻结账本：`reports/l106_live_g125/`；执行态、成交流水与套利交接/统一看板快照：`reports/l106_live_g125_live/`（含 `capital_handoff.json`、`dashboard_snapshot.json` 与 `GET /api/live/handoff`）、`data/l106_g125_execution_state.json`。
 >
 > 本文只描述执行与恢复，不允许在实盘中临时改参数。运行时代码和状态优先于本文摘要。
 
@@ -73,17 +73,20 @@ wrapper 只在环境没有显式设置 `ATLAS20_TRACK_PROFILE` 时读取该文�
          -> make prepare-live-l106  (rollback profile dispatches prepare-live-ls104 / ls45)
          -> refresh -> Bitget -> Top50 -> frozen L106 signal
          -> data/symbol/contract/signal audits (panel lag <= 0d)
-         -> make publish-live-preparation-l106  (no order executor)
+         -> make publish-live-preparation-l106  (writes prepared.json + capital_handoff.json; no order executor)
 
 09:05  ops/run_derivatives_daily.sh
          -> wait for data/derivatives_execution.lock if prepare overran
          -> make execute-live-plan-l106
          -> --require-prepared --prepared-receipt reports/l106_live_g125_live/prepared.json
+         -> Smart Maker-First (post_only -> ±15 bps IOC collar -> market) + updates capital_handoff.json
          -> existing data/account/quote/idempotency/margin/stop gates
 
 19:00  ops/run_live_monitor.sh
          -> scripts/monitor_live_track.py --notify
 ```
+
+调度宿主兼容 **macOS `launchd`**（`make install-launchd` / `make status-launchd`）与 **Linux 云服务器 `systemd`**（`ops/systemd/atlas20-{prepare,execute,monitor}.{service,timer}`，通过 `ops/install_linux_server.sh` 或 `make install-systemd` / `make status-systemd` 安装；2GB 服务器默认由 `:8787` 统一看板零常驻内存直读 `dashboard_snapshot.json` / `capital_handoff.json`，独立 `atlas20-dashboard.service` `127.0.0.1:8788` 可通过 `--enable-standalone-web` 按需启用并受 `MemoryMax=180M` 约束；`prepare` 与 `execute` timer 强制 `Persistent=false` 严禁晚重启自动补单，批处理单元绑定 `MemoryMax=600M`、`Nice=10`、`CPUWeight=25` 以保障同机低延迟进程零抢占；详见 `docs/operations/linux_server_deployment.md`）。
 
 ### 1.2 执行时钟
 
@@ -239,6 +242,16 @@ kill switch 路径必须与当前激活 profile 一致，不能误以为 LS104 �
 止损及人工操作管理。只有 `--reconcile-only` 可在 kill switch 存在时运行，因为它只补记已经发生的
 交易所止损与 journal，不计划、不调用下单函数。
 
+### 3.1 Smart Maker-First 被动优先执行与外部套利闲置资金交接（Schema `1.0`）
+
+1. **Bitget UTA v3 Smart Maker-First（`post_only -> ±15 bps IOC collar -> market`）**：
+   - `scripts/execute_live_plan.py` 默认 `--execution-mode auto`（`--ioc-collar-bps 15`）：在 `PR2026-12-L106-*` 轨道自动解析为 **`maker_first`**（利用 Bitget UTA v3 `/api/v3/*` 实测 `2.0 bps` Maker vs `6.0 bps` Taker 费率），在回滚轨道（`LS104` / `LS45`）解析为 `ioc_collar`；`EMERGENCY_CLOSE`、附带 `stop_loss` 的空头单或盘口价差 `> 50 bps` 时立即旁路 `post_only`；
+   - **追单与扫单边界**：被动 `post_only` 贴靠盘口挂单（最多追单 `30s`、每 `6s` 复核 BBO、最多改价 `4` 次，BBO 未变时保留原单 FIFO 队列优先级，中间价逆向漂移 `> 25 bps` 提前中止；撤单后必须 `5s` 内确认终态，未终态立即 `halt_all_orders = True` 失败关闭）→ 剩余未成交量经 **`±15 bps` `IOC` 限价保护领口**扫单 → 仍有残余再由 `market` 兜底（部分成交后 `< $5` 尾单仅在 `_minimum_trade_would_improve` 为真时补扫，且 `REDUCE` 扫单量严格不超过实时剩余持仓量）；
+   - **多子单守恒对账**：部分 Maker + IOC/market 组合填写为单条逻辑父成交并附带 `child_order_ids`、`child_client_oids` 与 `child_fills`；`known_order_identities()` 与 `audit_live_track.py` 逐笔校验父子数量、加权均价、手续费总和守恒及 UTA v3 零成交撤单空 `feeDetail` 安全解析。
+2. **闲置资金外部套利交接与统一看板零内存快照（`capital_handoff.json`、`dashboard_snapshot.json` & `GET /api/live/handoff`）**：
+   - `08:18` 准备完成、`09:05` 执行完成及 `19:00` 巡检后均通过 `scripts/export_dashboard_snapshot.py`（及执行器内置写出）原子刷新 `reports/l106_live_g125_live/capital_handoff.json`（Schema `1.0`）与 `reports/l106_live_g125_live/dashboard_snapshot.json`（`LiveDashboardPayload` 全量快照，供同机 `:8787` 统一多策略总控台以 `0 MB` 额外常驻内存直接挂载，亦可由可选 `ops/run_dashboard_server.sh` / `make serve-dashboard` 在 `127.0.0.1:8788` 通过免鉴权 `GET /api/live/handoff` 与 `GET /api/live/dashboard` 提供 HTTP 读取），输出四态状态机：`IDLE_CASH_READY`（空仓且远离唤醒均线，可全额调配闲置现金）、`WARMUP_DRAIN`（`BTC` 距唤醒均线 `>= -4.0%`，停止新开套利并顺价差减仓）、`PRE_OPEN_RECLAIM_WARNING`（**`00:18 UTC` 提前 47 分钟预警 `01:05 UTC` 即将回收的 `incremental_reclaim_fraction` 保证金**）与 `ACTIVE_TREND`（趋势持仓期仅开放剩余闲置比例）；
+   - 执行器**不内置**任何跨账户划转或 Simple Earn 自动申赎（以严格保持 UTA `usdtEquity` 对账恒等式完好；闲置抵押品仅可通过外部交接或网页端 UI `UTA Auto-Earn` 计息）。
+
 ---
 
 ## 4. 仓位方向、切轨平空与空头止损（回滚轨道保留）
@@ -381,6 +394,8 @@ mark price 触发。回测、计划器、成交后归一化与 `audit-live` 必�
 | `reports/l106_live_g125/data_audit.json` | `L106` 数据输入、funding cadence/publication 与合约规格门禁的完整检查 |
 | `reports/l106_live_g125/accounting_audit.json` | `L106` 独立回测会计与三项式逐仓保证金重放审计 |
 | `reports/l106_live_g125_live/prepared.json` | `L106` 08:18 准备阶段原子签发的内容寻址绑定回执 |
+| `reports/l106_live_g125_live/capital_handoff.json` | `L106` Schema `1.0` 外部套利闲置现金交接快照（08:18/09:05/19:00 原子刷新，对应 `GET /api/live/handoff`） |
+| `reports/l106_live_g125_live/dashboard_snapshot.json` | `L106` `LiveDashboardPayload` 全量总控快照（`scripts/export_dashboard_snapshot.py` 原子导出，供 `:8787` 统一看板零常驻内存直读） |
 | `reports/l106_live_g125_live/latest.json` | `L106` 最近一次真实执行或对账的计划/报告与状态 |
 | `reports/l106_live_g125_live/journal.csv` | `L106` 每日权益、仓位、成交、资金费、notes（首次 `09:05` 实盘前不存在，以触发 `--bootstrap-track`） |
 | `reports/l106_live_g125_live/audit.json` | `L106` 只读对账输出 |
@@ -424,6 +439,10 @@ make derivatives-notify-l106 ARGS=--dry-run   # L106 Telegram 文本 dry-run
 make execution-plan-l106                # 当前 L106：给定权益（EQUITY=500）只算计划，不下单
 make execution-plan-live-l106           # 当前 L106：读真实账户，只发计划，不下单
 make shadow-l106-mindof                 # 运行伴随极简影子轨道 PR2026-12-L106-PURELONG-MINDOF-G125-M090
+make serve-dashboard                    # 启动本地 127.0.0.1:8788 实盘总控台与 GET /api/live/handoff 服务
+make export-dashboard-snapshot          # 原子导出 dashboard_snapshot.json 与 capital_handoff.json（零常驻内存桥接 :8787）
+make status-systemd                     # Linux 服务器核验 systemd 定时器（Persistent=false）与服务状态（安装用 make install-systemd）
+.venv/bin/python scripts/verify_live_maker_execution.py   # Maker-First + IOC 领口只读预检（显式加 --live 才执行 ~$5.25 XRP 往返演练）
 ops/run_live_monitor.sh                 # 只读巡检（按 config/track.env 自动解析当前 L106 profile），异常才发 Telegram
 ```
 
@@ -524,8 +543,8 @@ make audit-live-l106
     `max(0.10 USDT, 权益的 2bps)`，只吸收两次交易所请求之间的 mark 快照差，不改变策略风险门禁；
 15. journal PnL 链在剔除 capital flow 后连续；
 16. journal `funding_total` 等于持仓未变化区间的累计资金费差；
-17. journal 每笔成交都能在交易所订单历史对上数量、均价、手续费；
-18. 交易所当前 prefix 的已成交 Atlas20 订单全部已记账（反向核对）；
+17. journal 每笔成交都能在交易所订单历史对上数量、均价、手续费（对 Smart Maker-First 拆分的 `child_order_ids` / `child_fills` 同时核对父子数量和、加权均价、手续费和守恒及逐笔子单一致）；
+18. 交易所当前 prefix 的已成交 Atlas20 订单（含 `known_order_identities` 登记的全部 `child_order_ids`）全部已记账（反向核对）；
     唯一例外是 drill registry 以及当前轨道 `prior_track_order_registry.json`（如 `reports/l106_live_g125_live/prior_track_order_registry.json` 登记的切换前 `LS45 + LS104` 精确历史 `orderId`）；未登记订单仍然硬失败；
 19. 每个当前空头都必须能由交易所 `avgPrice × 1.20` 和实时合约价格步长**独立重算**预期止损；缺 `avgPrice`、缺合约规格或无法重算都硬失败，不允许回退到 journal 旧值；
 20. 每个实际空头止损必须严格早于 Bitget 逐仓 `liquidationPrice`；缺强平价、非法强平价或 `stop >= liquidationPrice` 都硬失败；
@@ -662,10 +681,10 @@ make audit-live-l106
 ## 11. 研究依据与已知限制
 
 - **当前默认 `L106-Smooth`（`PR2026-12-L106-PURELONG-SMOOTH-G125-M090`）** 在严格 `01:05 UTC` live-parity + 三项式 `uPnL` `50%` 逐仓缓冲口径（`2022-01-01..2026-12-20`，`1,815d`）下：
-  - `6 / 20 / 50 bps` 全样本终值：**`71.28x / 56.24x / 33.67x`**（`20bps` **Sharpe `1.750` / Sortino `3.785` / MDD `-31.78%` / Calmar `3.929`**，平均在险总敞口仅 `0.254x`，`0` 强平，`0` 空头止损）；
+  - `6 / 20 / 50 bps` 全样本终值：**`71.28x / 56.24x / 33.67x`**（`20bps` **Sharpe `1.750` / Sortino `3.785` / MDD `-31.78%` / Calmar `3.929`**，平均在险总敞口仅 `0.254x`、5 年日均闲置可调配现金 `79.95%–81.90%`，`0` 强平，`0` 空头止损）；叠加零额外参数的 Bitget UTA v3 **Smart Maker-First（`2.0 bps` Maker vs `6.0 bps` Taker）** 后，`3.5 bps` 预期混合终值升至 **`74.48x`**（`2.0 bps` 纯 Maker **`76.23x`**），**MaxDD 收紧至 `-28.40%..-28.57%`、Calmar `4.83–4.90`**，独立 `$500 2026-OOS` 升至 **`1.0136x–1.0148x`**（详见 `RESEARCH.md` §00.173）；
   - 独立 `$500` 现金起点 `2026-OOS`（`2026-09-22..2026-12-20`）：**`1.0118x / 1.0012x / 0.9781x`**（OOS MaxDD `-13.3%`）；
   - 全参数同时 `±20%` 500 次联合蒙特卡洛：**均值 `41.62x`（中心比 `0.740`）、P10 `24.57x`、`98.0% >= 20x`**（对比未平滑 `B1_LS45` 崩塌至均值 `16.41x`、P10 `7.54x`、`26.0% >= 20x`）；`1,451` 个滚动 12M 窗口亏损率 **`0.00%`（`0 / 1,451`）**；同时剔除 `SOL+ZEC+AVAX` 前三大神币因果 LOO 仍达 **`20.69x`**；经验贝叶斯多重检验收缩后前瞻期望 **Sharpe `~0.90`、几何 CAGR `~39%–41%`**；
-- **伴随极简影子 `L106-MinDOF`（`PR2026-12-L106-PURELONG-MINDOF-G125-M090`）**：`6 / 20 / 50 bps` 终值 **`97.54x / 76.54x / 45.53x`**（Sharpe `1.660`、MDD `-38.78%`、`$500 OOS` `1.0364x / 1.0265x / 1.0010x`、500 次联合 MC 均值 **`57.40x` / `100.0% >= 20x`**）；权威研究全文见 `RESEARCH.md` §00.172；
+- **伴随极简影子 `L106-MinDOF`（`PR2026-12-L106-PURELONG-MINDOF-G125-M090`）**：`6 / 20 / 50 bps` 终值 **`97.54x / 76.54x / 45.53x`**（Sharpe `1.660`、MDD `-38.78%`、`$500 OOS` `1.0364x / 1.0265x / 1.0010x`、500 次联合 MC 均值 **`57.40x` / `100.0% >= 20x`**）；Phase 5 对 `160` 组正交结构与永续资金费率候选的独立裁判终审（含拦截 `F2a` 缺失费率静默填 `0.0` 伪增益、归档零参数双速 `G4p` 影子基准 `Syn1` / `Syn4`）确认 `L106-Smooth` 信号层保持 **100% 冻结**，权威研究全文见 `RESEARCH.md` §00.172–00.173；
 - 保留回滚轨道历史对照：原 `LS104`（含 3 项式 `uPnL` 修复 `1A`）在 `2022-01-01..2026-12-20` `6 / 20 / 50 bps` 为 `106.97x / 77.96x / 40.67x`（Sharpe `1.885` / MDD `-40.51%` / `33` 次空头止损；2026-11-15 立项快照见 `reports/ls104_g175_m090_20261115/`）；`LS45-G125` 对照为 `86.84x / 68.22x / 40.14x`（Sharpe `1.918` / MDD `-33.83%`）；
 - 仍需持续观察：多头实际成交滑点、funding、逐仓权限与保证金重算、资产上下架、数据缺口，以及窄幅震荡期趋势回撤；
 - 最后一轮 06:35 UTC 执行后若交易所止损才触发，Bitget 会立即执行止损并关闭风险；journal 补记由
