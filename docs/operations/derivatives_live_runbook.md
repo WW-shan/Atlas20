@@ -42,27 +42,29 @@ wrapper 只在环境没有显式设置 `ATLAS20_TRACK_PROFILE` 时读取该文�
 
 ## 1. 当前自动化拓扑
 
-### 1.1 08:05 准备、09:05 执行 + 独立只读巡检
+### 1.1 08:18 准备、09:05 执行 + 独立只读巡检
 
 | 节点 | 北京时间 | 作用 | 日志 |
 |---|---|---|---|
-| 准备阶段 | 08:05 | CMC/交易所面板 → Bitget 输入 → Top50 → 冻结信号 → 全部必要审计 → 发布绑定 receipt；**不下单** | `~/Library/Logs/atlas20-derivatives-prepare.log` |
+| 准备阶段 | 08:18 | CMC/交易所面板 → Bitget 输入 → Top50 → 冻结信号 → 全部必要审计 → 发布绑定 receipt；**不下单** | `~/Library/Logs/atlas20-derivatives-prepare.log` |
 | 执行阶段 | 09:05 | 验证 receipt 后进入原执行器，刷新报价、复核数据/账户/幂等并下单 | `~/Library/Logs/atlas20-derivatives-execute.log` |
 | 只读巡检 | 19:00 | 独立核对账户、止损、保证金、执行状态与数据；不下单 | `~/Library/Logs/atlas20-live-monitor.log` |
 
-准备阶段的 60 分钟是数据发布和计算余量，不是把成交时间提前。只有全部准备步骤成功，
+准备阶段设在 08:18（00:18 UTC，对齐 CMC T90 ≈ 00:20 UTC 终态窗口）为数据发布和计算留出充足余量（正常准备耗时 <2 分钟，最坏重试仍在 08:40 前完成），不是把成交时间提前。只有全部准备步骤成功，
 `scripts/live_execution_preparation.py` 才原子发布 `prepared.json`。它绑定 track/spec、
-数据日、执行日、targets/manifest/data 指纹；任一文件变化、执行日不符或 receipt 无效，
+数据日、执行日、targets/manifest/data/warmup/market_fill 指纹；任一文件变化、执行日不符或 receipt 无效，
 09:05 执行都会失败关闭。不会重新生成另一份信号替代准备失败的结果。
 
 ```text
-08:05  ops/run_derivatives_prepare.sh
+08:18  ops/run_derivatives_prepare.sh
+         -> hold data/derivatives_execution.lock across full pipeline
          -> make prepare-live-ls104
          -> refresh -> Bitget -> Top50 -> frozen signal
-         -> data/symbol/contract/signal audits
+         -> data/symbol/contract/signal audits (panel lag <= 0d)
          -> make publish-live-preparation-ls104  (no order executor)
 
 09:05  ops/run_derivatives_daily.sh
+         -> wait for data/derivatives_execution.lock if prepare overran
          -> make execute-live-plan-ls104
          -> --require-prepared --prepared-receipt reports/ls45_live_g175_live/prepared.json
          -> existing data/account/quote/idempotency/margin/stop gates
@@ -82,17 +84,17 @@ wrapper 只在环境没有显式设置 `ATLAS20_TRACK_PROFILE` 时读取该文�
 
 ### 1.3 信号与数据边界
 
-- 08:05 的准备链刷新上一完整 UTC 日的 CMC 面板、Bitget mark/market/funding
-  与 Top50 readiness。`refresh_daily_data.py` 在 08:05 准备阶段启用有限次重试
-  （默认 5 次、间隔 240 秒），并对 CoinGecko 历史整点收盘做累积合并及早间滞后绕过
+- 08:18 的准备链全程持有进程级 `data/derivatives_execution.lock`（内部 `top50-readiness` 通过 `ATLAS20_EXECUTION_LOCK_HELD=1` 可重入复用同一把锁，避免自死锁），刷新上一完整 UTC 日的 CMC 面板、Bitget mark/market/funding
+  与 Top50 readiness。`refresh_daily_data.py` 在 08:18 准备阶段启用有限次重试
+  （默认 5 次、间隔 240 秒），在仍有重试机会时先快速检查锚点资产（`bitcoin`/`ethereum`）的 CMC `D-1` 收盘是否已终态落盘，未就绪则跳过耗时的全量 JSON 重建直接等待下一轮重试；并对 CoinGecko 历史整点收盘做累积合并及早间滞后绕过
   3 小时 TTL；某资产最终仍缺真实行、或末日成交量不完整时，宁可保持面板在完整日并停止交易，
-  也不能填零、沿用陈旧价格或伪造市值；
+  也不能填零、沿用陈旧价格或伪造市值；`prepare-live-ls104` 中的 `audit-data-chain` 显式启用 `--max-panel-lag-days 0`，禁止慢日滞后 1 天的面板流入准备回执；
 - `derivatives-live-data` 与 `audit-data-ls104` 均对齐到当日 01:05 UTC 成交时钟的
-  funding 结算截止线（要求 00:00 UTC 结算已发布），并对短暂延迟的合约执行有限轮询，
-  避免 08:05 准备通过而 09:05 执行因缺少 00:00 UTC funding 硬失败；
-- 08:05 准备链任一步失败时，`ops/run_derivatives_prepare.sh` 会立刻通过
-  `scripts/notify_live_failure.py` 发送 Telegram 告警并保持非零退出码；
-- 09:05 执行器在启动前会对 `data/derivatives_execution.lock` 做有限等待（默认 60 秒）；
+  funding 结算截止线（要求 00:00 UTC 结算已发布），同时校验 `candles/*_market.csv` 成交 K 线完整性与新鲜度，并对短暂延迟的合约执行有限轮询，
+  避免 08:18 准备通过而 09:05 执行因缺少 00:00 UTC funding 硬失败；`audit_derivatives_data.py` 对 `target_weight == 0` 的平仓目标行不再要求全杠杆/新鲜度门禁阻塞退场；
+- 08:18 准备链与 09:05 执行链在 macOS 上均校验本机时区偏移必须为 `+0800`（`Asia/Shanghai`），任一步失败时，`ops/run_derivatives_prepare.sh` 与 `ops/run_derivatives_daily.sh` 都会立刻通过
+  `scripts/notify_live_failure.py` 发送 Telegram 告警并保持非零退出码；`ops/protect_live_logs.sh` 在维持 `uappnd` 防清理保护的同时提供按文件大小受控轮转；
+- 09:05 包装脚本与执行器在启动前会对 `data/derivatives_execution.lock` 做有限等待（包装脚本排空唤醒合并的 prepare，执行器默认 60 秒）；
   若等待后锁仍被占用，改为 fail closed 并发送 Telegram 告警（不覆盖 `latest.json`），
   不再静默返回 0；
 - 新上市/新纳入资产只从实际首个有效观测日起参与；需要指标自身有足够观测时才
@@ -114,7 +116,7 @@ wrapper 只在环境没有显式设置 `ATLAS20_TRACK_PROFILE` 时读取该文�
 2. 19:00 巡检读取真实账户、state、journal 和审计，报告异常；
 3. 负责人确认后运行 `ops/run_derivatives_prepare.sh`，再以
    `ops/run_derivatives_daily.sh ARGS=--allow-late-execution` 显式人工补跑；
-   `make derivatives-live-ls104 ARGS=--allow-late-execution` 会串行完成同样两步；
+   `make derivatives-live-ls104`（已默认向执行步传入 `--allow-late-execution` 并将其与准备步隔离）会串行完成同样两步；
 4. 补跑重新刷新并验证真实数据、当前报价和账户，不能改变回测冻结的 01:05 时钟或绕过幂等。
 
 ## 2. 信号与执行时点
@@ -342,10 +344,12 @@ mark price 触发。回测、计划器、成交后归一化与 `audit-live` 必�
 
 1. Symbol 先设置当前 profile 的 venue leverage；LS104 为 4x isolated，现有持仓和待开腿都要
    在风险订单前做 set + readback；
-2. 成交后交易所自动占用约 50% 名义；
-3. 执行器按交易所实际仓位重算并调用 `set-margin(add/remove)`，把每腿保证金补到约 51.5%；
+2. 成交后交易所按 4x 初始占用约 25% 名义；
+3. 执行器与回测统一按**三项式 `uPnL` 感知逐仓保证金目标**重算并调用 `set-margin(add/remove)`：
+   `target_margin = max(0.515 * Q * P_mark, 0.515 * Q * P_mark - uPnL, I_short * 0.515 * Q * P_entry)`，
+   确保浮亏（`uPnL < 0`）不会侵蚀 50% 缓冲或把空头强平价推入 `1.20 * P_entry` 止损线之内；
    杠杆切换可能改变 `positionBalance`，所以不能只使用下单前的静态 delta；
-4. 交易所拒绝 `set-margin` 时同时记录 margin note 和失败；本次 run 必须是 `partial`，后续窗口重试
+4. `set-margin` 对瞬时网络抖动前先重读 `current_positions()` 判定余额是否已达标（避免非幂等重复扣补），交易所拒绝 `set-margin` 时同时记录 margin note 和失败；本次 run 必须是 `partial`，后续窗口重试
    会重新读取账户并再次尝试，不能写成 `ok` 后被当日幂等跳过。若持仓模式本身不是 isolated，则按上面的硬失败处理。
 
 ---
@@ -405,15 +409,15 @@ LS104 维护命令必须使用上面两个带 profile 路径、spec 和风险参
 ### 7.2 手动执行
 
 ```bash
-ops/run_derivatives_prepare.sh                              # 08:05 准备链：只刷新/审计并写 prepared.json，不下单
+ops/run_derivatives_prepare.sh                              # 08:18 准备链：只刷新/审计并写 prepared.json，不下单
 ops/run_derivatives_daily.sh                                # 09:05 执行链：校验当日准备回执后真实调仓
 ops/run_derivatives_daily.sh ARGS=--allow-late-execution    # 09:05 之后显式人工补跑（接受晚于 09:05 生成的当日 receipt）
-make derivatives-live-ls104 ARGS=--allow-late-execution     # 串行执行 prepare（自动隔离 ARGS）+ execute 补跑
+make derivatives-live-ls104                                 # 串行执行 prepare + execute 补跑（默认向执行步传 --allow-late-execution）
 make execute-plan-ls104                                     # 只读账户的 dry-run；不下单
 ```
 
-自动流程不安装 09:05 之后的额外重试计时器。负责人确认需要人工补跑时，若 `prepared.json`
-是在 09:05 之后重新生成的，必须显式传入 `ARGS=--allow-late-execution`。`--force` 也不是
+自动流程不安装 09:05 之后的额外重试计时器。负责人确认需要人工补跑时，若单独运行 `ops/run_derivatives_daily.sh` 且 `prepared.json`
+是在 09:05 之后重新生成的，必须显式传入 `ARGS=--allow-late-execution`（一体式手工入口 `make derivatives-live-ls104` 已默认内置该补跑参数）。`--force` 也不是
 “强制重复交易”，不会绕过数据审计、manifest、isolated、风险、对账或幂等门禁。
 
 进程在状态落盘前崩溃时，下一次手工运行复用确定性 `clientOid`，以便从订单历史恢复已成交订单；
@@ -491,8 +495,8 @@ make audit-live-ls104
 31. manifest 的 `tracked_spec`、`frozen_config`、成本、funding source、venue leverage、margin cap 和 gross cap 与当前 profile 完全一致；
 32. `oos_targets.csv` 的 SHA-256 与 manifest `targets_sha256` 完全一致；manifest 缺少
     `targets_sha256` 也是硬失败；
-33. `audit-data` 必须 0 hard failure / 0 warning；输入指纹覆盖 panel、symbol map、contracts、coverage、funding manifest、全部 mark CSV 和全部 funding CSV；
-34. manifest 的 `data_fingerprint` 必须等于当前输入指纹；
+33. `audit-data` 必须 0 hard failure / 0 warning；输入指纹覆盖 panel、symbol map、contracts、coverage、funding manifest、全部 mark CSV 和全部 funding CSV，并同步校验存在的 `candles/*_market.csv` 完整性与新鲜度；
+34. manifest 的 `data_fingerprint` 必须等于当前输入指纹，且 `prepared.json` 额外绑定并核验磁盘上的 `warmup_data_fingerprint` 与 `market_fill_fingerprint`；
 35. journal 信号日 = 冻结账本最新信号日。
 
 另有 1 项非硬告警记录最近交易事件距今天数；事件驱动账本长期没有新事件是正常的。若 journal 为空，会先报“台账存在”硬失败并跳过依赖 journal 的检查。
@@ -547,7 +551,7 @@ make audit-data-ls104             # 此时才应全绿
 | journal | `reports/ls45_live_g175_live/journal.csv` | 每日一行；同日重跑覆盖 |
 | Top50 readiness | `reports/top50_data_readiness/latest.json` | `ready=true` 且 50 个成员全 READY；否则查 `failure_details`，不能手工改 status |
 | Top50 ready pointer | `reports/top50_data_readiness/latest_ready.json` | 只应指向最近一个 50/50 READY 的 as-of；日期落后即阻断新 executable-universe 风险 |
-| Top50 notifications | `data/top50_readiness_state.json` | 08:05 准备链默认不带 `--notify` 以避免每日 Top50 变动刷屏，`pending` 仅作离线记录；如需手动派发才运行 `make top50-readiness ARGS=--notify` |
+| Top50 notifications | `data/top50_readiness_state.json` | 08:18 准备链默认不带 `--notify` 以避免每日 Top50 变动刷屏，`pending` 仅作离线记录；如需手动派发才运行 `make top50-readiness ARGS=--notify` |
 | 数据覆盖 | `reports/ls45_live_g175/manifest.json` | 当前 OOS `mark_coverage.missing_hours = 0`，mark 新鲜 ≤ 30h；历史 warmup 缺口已由 `repair_bitget_mark_gaps.py` 修到 0（87 个合约，25,555 → 0），不能和 live OOS 覆盖混为一谈 |
 | 空头止损 | `audit-live` 输出 | 所有空头必须有 `stop_loss` |
 | funding | Bitget `position-history.totalFunding` + journal | 当前持仓每日只记 `本次累计 - 上次累计`；平仓日从 position history 取最终累计并扣除上次基线；同一天多次开平分开归属；同日 retry 不得把已有 funding 覆盖成 0 |
