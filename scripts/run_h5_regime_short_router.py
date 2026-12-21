@@ -28,11 +28,15 @@ from atlas20.derivatives.data import load_mark_candles  # noqa: E402
 from atlas20.derivatives.engine import DerivativeBacktestConfig, run_derivative_backtest  # noqa: E402
 from atlas20.derivatives.signals import (  # noqa: E402
     EXIT_SHORT_HOLDING_DAYS,
+    _PreparedFunding,
+    _PreparedUniverse,
     build_cross_sectional_funding_short_schedule,
     build_cross_sectional_funding_carry_schedule,
     build_cross_sectional_volatility_pair_schedule,
     build_cross_sectional_weak_short_schedule,
     build_exit_short_schedule,
+    build_short_episode_block_windows,
+    normalize_funding_rates_to_daily_carry,
     preserve_relative_weights_on_same_selection,
     route_short_schedule_with_long_exclusions,
     route_signed_sleeve_with_long_exclusions,
@@ -47,7 +51,6 @@ from atlas20.derivatives.signals import (  # noqa: E402
     combine_long_with_signed_sleeve,
     combine_signed_book_with_residual_sleeve,
     combine_sleeve_targets,
-    funding_rank_percentile,
     inverse_volatility_reweight_long_targets,
     scale_long_targets,
 )
@@ -1005,6 +1008,9 @@ def build_regime_short_schedules(
     funding_positive_only: bool = False,
     short_universe: str = "top20",
     bear_lookback_days: int | None = None,
+    bear_funding_lookback_days: int | None = None,
+    bear_require_nonneg_funding_days: int | None = None,
+    frozen_config: Mapping[str, Any] | None = None,
 ) -> tuple[
     dict[pd.Timestamp, pd.Series],
     pd.DataFrame,
@@ -1014,10 +1020,11 @@ def build_regime_short_schedules(
     """Build the frozen regime-routed short sleeves from market and H5 inputs."""
     if non_bear_mode not in {"h5_exit", "high_funding"}:
         raise ValueError("non_bear_mode must be 'h5_exit' or 'high_funding'")
+    cfg = FROZEN_CONFIG if frozen_config is None else frozen_config
     bear = _btc_bear_regime(
         market.price["bitcoin"],
         index,
-        ma_window=int(FROZEN_CONFIG["btc_ma_window"]),
+        ma_window=int(cfg["btc_ma_window"]),
     )
     bear_schedule = build_cross_sectional_weak_short_schedule(
         market.price,
@@ -1027,16 +1034,18 @@ def build_regime_short_schedules(
         funding_rates=funding if not funding.empty else None,
         eligible=available,
         short_available=lambda asset, date: _short_mark_available(mark_candles, asset, date),
-        lookback=bear_lookback_days or int(FROZEN_CONFIG["bear_lookback_days"]),
-        rebalance_days=int(FROZEN_CONFIG["bear_rebalance_days"]),
-        short_count=int(FROZEN_CONFIG["bear_short_count"]),
-        per_asset_weight=float(FROZEN_CONFIG["bear_per_asset_weight"]),
+        lookback=bear_lookback_days or int(cfg["bear_lookback_days"]),
+        rebalance_days=int(cfg["bear_rebalance_days"]),
+        short_count=int(cfg["bear_short_count"]),
+        per_asset_weight=float(cfg["bear_per_asset_weight"]),
         funding_threshold=(
-            float(FROZEN_CONFIG["bear_funding_threshold"])
+            float(cfg["bear_funding_threshold"])
             if bear_funding_threshold is None
             else float(bear_funding_threshold)
         ),
-        funding_lookback=int(FROZEN_CONFIG["bear_funding_lookback_settlements"]),
+        funding_lookback=int(cfg["bear_funding_lookback_settlements"]),
+        funding_lookback_days=bear_funding_lookback_days,
+        require_nonneg_funding_days=bear_require_nonneg_funding_days,
         anchor=start_date,
         short_universe=short_universe,
     )
@@ -1064,26 +1073,32 @@ def build_regime_short_schedules(
             if funding_positive_only and not funding.empty
             else funding
         )
+        prepared_exit_universe = _PreparedUniverse(universe)
+        prepared_exit_funding = _PreparedFunding(
+            ranking_funding if not ranking_funding.empty else None
+        )
+        exit_lookback_days = int(cfg["exit_funding_lookback_days"])
+        exit_min_assets = int(cfg["exit_funding_min_assets"])
+        exit_rank_min = float(cfg["exit_funding_rank_min"])
 
         def exit_entry_allowed(asset: str, date: pd.Timestamp) -> bool:
             if not _short_mark_available(mark_candles, asset, date):
                 return False
-            rank = funding_rank_percentile(
-                ranking_funding if not ranking_funding.empty else None,
-                universe,
+            rank = prepared_exit_funding.rank_percentile(
+                prepared_exit_universe,
                 asset,
-                as_of=date,
+                as_of=_as_utc(date),
                 eligible=available,
-                lookback_days=int(FROZEN_CONFIG["exit_funding_lookback_days"]),
-                min_assets=int(FROZEN_CONFIG["exit_funding_min_assets"]),
+                lookback_days=exit_lookback_days,
+                min_assets=exit_min_assets,
             )
-            return rank is not None and rank >= float(FROZEN_CONFIG["exit_funding_rank_min"])
+            return rank is not None and rank >= exit_rank_min
 
         exit_schedule = build_exit_short_schedule(
             long_raw,
-            holding_days=int(FROZEN_CONFIG["exit_holding_days"]),
+            holding_days=int(cfg["exit_holding_days"]),
             eligible_by_date=eligible_by_date,
-            per_asset_weight=float(FROZEN_CONFIG["exit_per_asset_weight"]),
+            per_asset_weight=float(cfg["exit_per_asset_weight"]),
             entry_allowed=exit_entry_allowed,
         )
     short_targets, sleeve_audit = route_short_sleeves(
@@ -1105,8 +1120,10 @@ def build_routed_bottom4_schedule(
     available: set[str],
     mark_candles: dict[str, pd.DataFrame],
     start_date: str,
+    frozen_config: Mapping[str, Any] | None = None,
 ) -> dict[pd.Timestamp, pd.Series]:
     """Build and route the frozen R6 bottom-four short sleeve."""
+    cfg = FROZEN_CONFIG if frozen_config is None else frozen_config
     raw = build_cross_sectional_weak_short_schedule(
         market.price,
         universe,
@@ -1115,12 +1132,12 @@ def build_routed_bottom4_schedule(
         funding_rates=funding if not funding.empty else None,
         eligible=available,
         short_available=lambda asset, date: _short_mark_available(mark_candles, asset, date),
-        lookback=int(FROZEN_CONFIG["bear_lookback_days"]),
-        rebalance_days=int(FROZEN_CONFIG["bear_rebalance_days"]),
-        short_count=int(FROZEN_CONFIG["bear_short_count"]),
-        per_asset_weight=float(FROZEN_CONFIG["bear_per_asset_weight"]),
-        funding_threshold=float(FROZEN_CONFIG["bear_funding_threshold"]),
-        funding_lookback=int(FROZEN_CONFIG["bear_funding_lookback_settlements"]),
+        lookback=int(cfg["bear_lookback_days"]),
+        rebalance_days=int(cfg["bear_rebalance_days"]),
+        short_count=int(cfg["bear_short_count"]),
+        per_asset_weight=float(cfg["bear_per_asset_weight"]),
+        funding_threshold=float(cfg["bear_funding_threshold"]),
+        funding_lookback=int(cfg["bear_funding_lookback_settlements"]),
         anchor=start_date,
     )
     return route_short_schedule_with_long_exclusions(
@@ -1142,6 +1159,7 @@ def build_priority_short_schedules(
     available: set[str],
     mark_candles: dict[str, pd.DataFrame],
     start_date: str,
+    frozen_config: Mapping[str, Any] | None = None,
 ) -> tuple[
     dict[pd.Timestamp, pd.Series],
     pd.DataFrame,
@@ -1161,6 +1179,7 @@ def build_priority_short_schedules(
         mark_candles=mark_candles,
         start_date=start_date,
         non_bear_mode="h5_exit",
+        frozen_config=frozen_config,
     )
     bottom4 = build_routed_bottom4_schedule(
         market=market,
@@ -1171,6 +1190,7 @@ def build_priority_short_schedules(
         available=available,
         mark_candles=mark_candles,
         start_date=start_date,
+        frozen_config=frozen_config,
     )
     return router, router_audit, bear_schedule, exit_schedule, bottom4
 
@@ -1287,6 +1307,7 @@ def build_dynamic_short_schedules(
     available: set[str],
     mark_candles: dict[str, pd.DataFrame],
     start_date: str,
+    frozen_config: Mapping[str, Any] | None = None,
 ) -> tuple[
     dict[pd.Timestamp, pd.Series],
     pd.DataFrame,
@@ -1311,6 +1332,7 @@ def build_dynamic_short_schedules(
         mark_candles=mark_candles,
         start_date=start_date,
         non_bear_mode="h5_exit",
+        frozen_config=frozen_config,
     )
     bottom4 = build_routed_bottom4_schedule(
         market=market,
@@ -1321,6 +1343,7 @@ def build_dynamic_short_schedules(
         available=available,
         mark_candles=mark_candles,
         start_date=start_date,
+        frozen_config=frozen_config,
     )
     combined = combine_sleeve_targets(
         {
@@ -1411,7 +1434,7 @@ def build_long_targets_for_trial(
     universe: pd.DataFrame,
     available: set[str],
     prices: pd.DataFrame | None = None,
-):
+) -> tuple[dict[pd.Timestamp, pd.Series], pd.DataFrame]:
     if trial_id in LONG_SKIP_REDISTRIBUTE_TRIALS:
         if prices is None:
             raise ValueError("profit-lock skip/redistribute requires prices")
@@ -1540,7 +1563,7 @@ def build_long_targets_for_trial(
             **LS22_PROFIT_LOCK_CONFIG,
         )
     if trial_id not in LONG_TILT_TRIALS:
-        return long_targets, pd.DataFrame(
+        return dict(long_targets), pd.DataFrame(
             columns=[
                 "date",
                 "holdings",
@@ -1739,7 +1762,16 @@ def build_short_targets_for_trial(
     profit_lock_audit: pd.DataFrame | None = None,
     short_universe: str = "top20",
     bear_lookback_days: int | None = None,
-):
+    bear_funding_threshold: float | None = None,
+    bear_funding_lookback_days: int | None = None,
+    bear_require_nonneg_funding_days: int | None = None,
+    frozen_config: Mapping[str, Any] | None = None,
+) -> tuple[
+    dict[pd.Timestamp, pd.Series],
+    pd.DataFrame,
+    dict[pd.Timestamp, pd.Series],
+    dict[pd.Timestamp, pd.Series],
+]:
     if trial_id == LS28_CANDIDATE_ID:
         priority, audit, bear, exit_schedule, _ = build_priority_short_schedules(
             market=market,
@@ -1751,6 +1783,7 @@ def build_short_targets_for_trial(
             available=available,
             mark_candles=mark_candles,
             start_date=start_date,
+            frozen_config=frozen_config,
         )
         return priority, audit, bear, exit_schedule
     if trial_id == LS27_CANDIDATE_ID:
@@ -1764,8 +1797,18 @@ def build_short_targets_for_trial(
             available=available,
             mark_candles=mark_candles,
             start_date=start_date,
+            frozen_config=frozen_config,
         )
         return combined, audit, bear, exit_schedule
+    resolved_bear_threshold = (
+        bear_funding_threshold
+        if bear_funding_threshold is not None
+        else LS24_BEAR_FUNDING_THRESHOLD
+        if trial_id == LS24_CANDIDATE_ID
+        else LS21_BEAR_FUNDING_THRESHOLD
+        if trial_id == LS21_CANDIDATE_ID
+        else None
+    )
     base_short = build_regime_short_schedules(
         market=market,
         universe=universe,
@@ -1778,16 +1821,13 @@ def build_short_targets_for_trial(
         mark_candles=mark_candles,
         start_date=start_date,
         non_bear_mode=non_bear_mode_for_trial(trial_id),
-        bear_funding_threshold=(
-            LS24_BEAR_FUNDING_THRESHOLD
-            if trial_id == LS24_CANDIDATE_ID
-            else LS21_BEAR_FUNDING_THRESHOLD
-            if trial_id == LS21_CANDIDATE_ID
-            else None
-        ),
+        bear_funding_threshold=resolved_bear_threshold,
         funding_positive_only=trial_id in CROSS_VENUE_FUNDING_TRIALS,
         short_universe=short_universe,
         bear_lookback_days=bear_lookback_days,
+        bear_funding_lookback_days=bear_funding_lookback_days,
+        bear_require_nonneg_funding_days=bear_require_nonneg_funding_days,
+        frozen_config=frozen_config,
     )
     if trial_id in REVERSAL_SHORT_TRIALS:
         if profit_lock_audit is None:
@@ -1887,6 +1927,27 @@ def main() -> None:
     parser.add_argument("--funding-missing-policy", choices=("error", "skip", "carry_last", "stress_median"), default="skip")
     parser.add_argument("--missing-mark-policy", choices=("error", "carry", "exit_last"), default="carry")
     parser.add_argument("--missing-mark-max-carry-hours", type=int, default=3)
+    parser.add_argument(
+        "--normalize-funding-cadence",
+        action="store_true",
+        help="opt-in Tier 1C: normalize signal funding to 24h daily carry and use a uniform 24h bear window",
+    )
+    parser.add_argument(
+        "--short-stop-episode-block",
+        action="store_true",
+        help="opt-in Tier 1B: block re-opening a stopped short within the same 7D/21D episode",
+    )
+    parser.add_argument(
+        "--short-same-side-deadband",
+        type=float,
+        default=0.0,
+        help="opt-in Tier 2A: same-side short no-trade jump deadband fraction of NAV (e.g. 0.05)",
+    )
+    parser.add_argument(
+        "--bear-short-7d-nonneg-funding",
+        action="store_true",
+        help="opt-in Tier 2B: require 7D mean funding >= 0 on bear weak-four short candidates",
+    )
     args = parser.parse_args()
     if args.evaluation_start is None:
         args.evaluation_start = args.start_date
@@ -1898,6 +1959,10 @@ def main() -> None:
         parser.error("--execution-hour must be in [0, 23]")
     if not 0 <= args.execution_minute <= 59:
         parser.error("--execution-minute must be in [0, 59]")
+    if not np.isfinite(float(args.short_same_side_deadband)) or not (
+        0.0 <= float(args.short_same_side_deadband) < 1.0
+    ):
+        parser.error("--short-same-side-deadband must be in [0, 1)")
     configure_logging("ERROR")
 
     config, market, universe, index = _load_market(
@@ -1932,18 +1997,35 @@ def main() -> None:
     )
     if not funding.empty:
         funding = funding.dropna(how="all").loc[:, funding.notna().any(axis=0)]
-    short_funding = funding
+    funding_intervals: dict[str, float] = {}
+    if "fund_interval" in symbol_map.columns:
+        for record in symbol_map.to_dict("records"):
+            interval = pd.to_numeric(record.get("fund_interval"), errors="coerce")
+            if pd.notna(interval) and float(interval) > 0.0:
+                funding_intervals[str(record["coin_id"])] = float(interval)
+    signal_funding = (
+        normalize_funding_rates_to_daily_carry(funding, funding_intervals)
+        if args.normalize_funding_cadence and not funding.empty
+        else funding
+    )
+    short_funding = signal_funding
     if args.trial_id in CROSS_VENUE_FUNDING_TRIALS:
         bybit_funding = load_bybit_funding(
             args.bybit_funding_dir,
             coins=set(market.price.columns),
             index=pd.DatetimeIndex(funding.index),
         )
-        short_funding = conservative_cross_venue_funding(funding, bybit_funding)
+        if args.normalize_funding_cadence and not bybit_funding.empty:
+            bybit_funding = normalize_funding_rates_to_daily_carry(
+                bybit_funding, funding_intervals
+            )
+        short_funding = conservative_cross_venue_funding(
+            signal_funding, bybit_funding
+        )
     long_targets, long_tilt_audit = build_long_targets_for_trial(
         trial_id=args.trial_id,
         long_targets=long_targets,
-        funding_rates=funding,
+        funding_rates=signal_funding,
         universe=universe,
         available=available,
         prices=market.price,
@@ -1982,13 +2064,6 @@ def main() -> None:
             },
             **scaled_targets,
         }
-    funding_intervals: dict[str, float] = {}
-    if "fund_interval" in symbol_map.columns:
-        for record in symbol_map.to_dict("records"):
-            interval = pd.to_numeric(record.get("fund_interval"), errors="coerce")
-            if pd.notna(interval) and float(interval) > 0.0:
-                funding_intervals[str(record["coin_id"])] = float(interval)
-
     short_targets: dict[pd.Timestamp, pd.Series] = {}
     priority_short_targets: dict[pd.Timestamp, pd.Series] = {}
     sleeve_audit = pd.DataFrame(columns=["date", "regime", "active_sleeve", "short_gross"])
@@ -1996,6 +2071,13 @@ def main() -> None:
     exit_schedule: dict[pd.Timestamp, pd.Series] = {}
     bottom4_schedule: dict[pd.Timestamp, pd.Series] = {}
     carry_schedule: dict[pd.Timestamp, pd.Series] = {}
+    opt_bear_threshold: float | None = None
+    opt_bear_funding_lookback_days: int | None = None
+    if args.normalize_funding_cadence:
+        opt_bear_funding_lookback_days = 1
+        if args.trial_id not in {LS21_CANDIDATE_ID, LS24_CANDIDATE_ID}:
+            opt_bear_threshold = float(FROZEN_CONFIG["bear_funding_threshold"]) * 3.0
+    opt_nonneg_days = 7 if args.bear_short_7d_nonneg_funding else None
     if args.trial_id in MARKET_NEUTRAL_TRIALS:
         carry_schedule, sleeve_audit = build_funding_carry_sleeve(
             trial_id=args.trial_id,
@@ -2003,7 +2085,7 @@ def main() -> None:
             universe=universe,
             index=index,
             long_targets=long_targets,
-            funding=funding,
+            funding=signal_funding,
             available=available,
             mark_candles=mark_candles,
             start_date=args.start_date,
@@ -2021,7 +2103,7 @@ def main() -> None:
             index=index,
             long_raw=long_raw,
             long_targets=long_targets,
-            funding=funding,
+            funding=signal_funding,
             available=available,
             mark_candles=mark_candles,
             start_date=args.start_date,
@@ -2039,7 +2121,7 @@ def main() -> None:
             index=index,
             long_raw=long_raw,
             long_targets=long_targets,
-            funding=funding,
+            funding=signal_funding,
             available=available,
             mark_candles=mark_candles,
             start_date=args.start_date,
@@ -2053,12 +2135,15 @@ def main() -> None:
             index=index,
             long_raw=long_raw,
             long_targets=long_targets,
-            funding=funding,
+            funding=signal_funding,
             available=available,
             mark_candles=mark_candles,
             start_date=args.start_date,
             short_funding=short_funding,
             profit_lock_audit=long_tilt_audit,
+            bear_funding_threshold=opt_bear_threshold,
+            bear_funding_lookback_days=opt_bear_funding_lookback_days,
+            bear_require_nonneg_funding_days=opt_nonneg_days,
         )
         if args.trial_id in {
             LS47_CANDIDATE_ID,
@@ -2073,11 +2158,14 @@ def main() -> None:
                 index=index,
                 long_raw=long_raw,
                 long_targets=long_targets,
-                funding=funding,
+                funding=signal_funding,
                 available=available,
                 mark_candles=mark_candles,
                 start_date=args.start_date,
                 short_funding=short_funding,
+                bear_funding_threshold=opt_bear_threshold,
+                bear_funding_lookback_days=opt_bear_funding_lookback_days,
+                bear_require_nonneg_funding_days=opt_nonneg_days,
             )
             long_targets = suppress_long_targets_while_reversal_short(
                 long_targets,
@@ -2157,6 +2245,42 @@ def main() -> None:
             short_targets,
             max_total_gross=target_total_gross,
         )
+    reversal_block_windows = (
+        build_reversal_short_block_windows(
+            long_tilt_audit,
+            hold_days=int(REVERSAL_SHORT_CONFIG_BY_TRIAL[args.trial_id]["hold_days"]),
+            execution_hour=int(args.execution_hour),
+            execution_minute=(
+                0
+                if str(args.execution_price_snap) == "floor"
+                else int(args.execution_minute)
+            ),
+        )
+        if args.trial_id in STOP_STATE_REVERSAL_SHORT_TRIALS
+        else ()
+    )
+    episode_block_windows = (
+        build_short_episode_block_windows(
+            bear_schedule,
+            exit_schedule,
+            execution_hour=int(args.execution_hour),
+            execution_minute=(
+                0
+                if str(args.execution_price_snap) == "floor"
+                else int(args.execution_minute)
+            ),
+            bear_rebalance_days=int(FROZEN_CONFIG["bear_rebalance_days"]),
+            exit_holding_days=int(FROZEN_CONFIG["exit_holding_days"]),
+        )
+        if args.short_stop_episode_block
+        else ()
+    )
+    short_deadband = float(args.short_same_side_deadband)
+    effective_no_trade_band = (
+        short_deadband
+        if short_deadband > 0.0
+        else float(SHORT_CANDIDATES.get(args.trial_id, 0.0))
+    )
     cfg = DerivativeBacktestConfig(
         initial_capital=1.0,
         taker_fee_bps=float(args.cost_bps),
@@ -2174,17 +2298,11 @@ def main() -> None:
             if args.trial_id in LONG_STOP_TRIALS
             else None
         ),
-        short_stop_reentry_block_windows=(
-            build_reversal_short_block_windows(
-                long_tilt_audit,
-                hold_days=int(
-                    REVERSAL_SHORT_CONFIG_BY_TRIAL[args.trial_id]["hold_days"]
-                ),
-                execution_hour=int(args.execution_hour),
-                execution_minute=int(args.execution_minute),
+        short_stop_reentry_block_windows=tuple(
+            sorted(
+                set(reversal_block_windows) | set(episode_block_windows),
+                key=lambda item: (item[0], item[1], item[2]),
             )
-            if args.trial_id in STOP_STATE_REVERSAL_SHORT_TRIALS
-            else ()
         ),
         short_stop_reentry_rearm_ma_days=(
             int(REVERSAL_SHORT_CONFIG_BY_TRIAL[args.trial_id]["rearm_ma_days"])
@@ -2215,7 +2333,11 @@ def main() -> None:
             )
             else None
         ),
-        rebalance_no_trade_band=float(SHORT_CANDIDATES.get(args.trial_id, 0.0)),
+        rebalance_no_trade_band=effective_no_trade_band,
+        rebalance_no_trade_band_sides=(
+            "short_only" if short_deadband > 0.0 else "both"
+        ),
+        rebalance_no_trade_band_jump_to_target=bool(short_deadband > 0.0),
         funding_missing_policy=args.funding_missing_policy,
         funding_stress=args.funding_stress,
         funding_multiplier=float(args.funding_multiplier),
@@ -2272,7 +2394,35 @@ def main() -> None:
         ),
         "max_total_gross": float(FROZEN_CONFIG["max_total_gross"]),
         "target_total_gross": target_total_gross,
-        "rebalance_no_trade_band": float(SHORT_CANDIDATES.get(args.trial_id, 0.0)),
+        "rebalance_no_trade_band": effective_no_trade_band,
+        **(
+            {
+                "normalize_funding_cadence": True,
+            }
+            if args.normalize_funding_cadence
+            else {}
+        ),
+        **(
+            {
+                "short_stop_episode_block": True,
+            }
+            if args.short_stop_episode_block
+            else {}
+        ),
+        **(
+            {
+                "short_same_side_deadband": short_deadband,
+            }
+            if short_deadband > 0.0
+            else {}
+        ),
+        **(
+            {
+                "bear_short_7d_nonneg_funding": True,
+            }
+            if args.bear_short_7d_nonneg_funding
+            else {}
+        ),
         "non_bear_sleeve": (
             "ls12_router_plus_residual_lowvol_pair"
             if args.trial_id in LOW_VOL_PAIR_TRIALS
@@ -2394,7 +2544,9 @@ def main() -> None:
         ),
         "max_requested_short_gross": float(target_audit["requested_short_gross"].max()),
         "bear_funding_threshold": (
-            float(LS24_BEAR_FUNDING_THRESHOLD)
+            float(opt_bear_threshold)
+            if opt_bear_threshold is not None
+            else float(LS24_BEAR_FUNDING_THRESHOLD)
             if args.trial_id == LS24_CANDIDATE_ID
             else float(LS21_BEAR_FUNDING_THRESHOLD)
             if args.trial_id == LS21_CANDIDATE_ID

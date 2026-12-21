@@ -253,7 +253,7 @@ def test_build_derivative_targets_rejects_an_unknown_short_mode() -> None:
             max_gross=1.5,
             short_asset="BTC",
             short_weight=0.25,
-            short_mode="unknown",  # type: ignore[arg-type]
+            short_mode="unknown",
         )
 
 
@@ -2838,7 +2838,13 @@ def test_cross_sectional_residual_momentum_can_skip_recent_observations() -> Non
     assert without_skip[index[-1]]["B"] == pytest.approx(0.1)
 
 
-def _wide_weak_short_fixture():
+def _wide_weak_short_fixture() -> tuple[
+    pd.DatetimeIndex,
+    pd.Timestamp,
+    pd.DataFrame,
+    pd.DataFrame,
+    pd.DataFrame,
+]:
     dates = pd.date_range("2026-01-01", periods=22, freq="D", tz="UTC")
     assets = ["held", "top-weak", "outer-weak", "outer-next", "strong"]
     slopes = [0.0, -1.0, -4.0, -3.0, 3.0]

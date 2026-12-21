@@ -22,6 +22,58 @@ def _as_utc(value: object) -> pd.Timestamp:
     return stamp.tz_convert("UTC")
 
 
+def _as_utc_index(index: pd.Index) -> pd.DatetimeIndex:
+    if isinstance(index, pd.DatetimeIndex):
+        if index.tz is None:
+            return index.tz_localize("UTC")
+        if str(index.tz) == "UTC":
+            return index
+        return index.tz_convert("UTC")
+    return pd.DatetimeIndex([_as_utc(value) for value in index])
+
+
+def _select_target_leader(
+    target: pd.Series,
+    price_frame: pd.DataFrame,
+    date: pd.Timestamp,
+    *,
+    lookback_days: int,
+) -> str:
+    """Select the largest long leg, breaking exact weight ties by trailing return."""
+    max_weight = float(target.max())
+    tied = [
+        str(asset)
+        for asset, weight in target.items()
+        if abs(float(weight) - max_weight) <= 1e-12
+    ]
+    if len(tied) == 1:
+        return tied[0]
+    base_cutoff = date - pd.Timedelta(days=lookback_days)
+    pos = int(price_frame.index.searchsorted(base_cutoff, side="right")) - 1
+    has_date = date in price_frame.index and pos >= 0
+    base_date = pd.Timestamp(price_frame.index[pos]) if has_date else None
+
+    def _tie_key(asset: str) -> tuple[int, float, str]:
+        if has_date and base_date is not None and asset in price_frame.columns:
+            base_price = float(
+                pd.to_numeric(price_frame.at[base_date, asset], errors="coerce")
+            )
+            current_price = float(
+                pd.to_numeric(price_frame.at[date, asset], errors="coerce")
+            )
+            if (
+                np.isfinite(base_price)
+                and np.isfinite(current_price)
+                and base_price > 0.0
+                and current_price > 0.0
+            ):
+                return (0, -(current_price / base_price - 1.0), asset)
+        return (1, 0.0, asset)
+
+    tied.sort(key=_tie_key)
+    return tied[0]
+
+
 def scale_long_targets(
     long_targets: Mapping[pd.Timestamp, pd.Series],
     *,
@@ -72,7 +124,7 @@ def inverse_volatility_reweight_long_targets(
         raise ValueError("min_observations must be between two and lookback_days")
 
     price_frame = prices.copy()
-    price_frame.index = pd.DatetimeIndex([_as_utc(value) for value in price_frame.index])
+    price_frame.index = _as_utc_index(price_frame.index)
     price_frame = price_frame[~price_frame.index.duplicated(keep="last")].sort_index()
 
     adjusted: dict[pd.Timestamp, pd.Series] = {}
@@ -242,9 +294,7 @@ def trim_extreme_run_single_leader(
         )
     if skip_negative_confirmation_regime is not None:
         regime = pd.Series(skip_negative_confirmation_regime, dtype=bool).copy()
-        regime.index = pd.DatetimeIndex(
-            [_as_utc(value) for value in regime.index]
-        )
+        regime.index = _as_utc_index(regime.index)
         regime = regime[~regime.index.duplicated(keep="last")].sort_index()
     else:
         regime = None
@@ -264,7 +314,7 @@ def trim_extreme_run_single_leader(
         )
 
     price_frame = prices.copy()
-    price_frame.index = pd.DatetimeIndex([_as_utc(value) for value in price_frame.index])
+    price_frame.index = _as_utc_index(price_frame.index)
     price_frame = price_frame.sort_index()
 
     adjusted: dict[pd.Timestamp, pd.Series] = {}
@@ -292,7 +342,12 @@ def trim_extreme_run_single_leader(
         trimmed = False
         output = target.copy()
         if not target.empty:
-            leader = str(target.idxmax())
+            leader = _select_target_leader(
+                target,
+                price_frame,
+                date,
+                lookback_days=lookback_days,
+            )
             leader_weight_before = float(target.loc[leader])
             if skip_negative_confirmation_above_ma_days is not None:
                 skip_above_ma_active = False
@@ -461,7 +516,7 @@ def trim_extreme_run_single_leader_redistribute(
         raise ValueError("recipient_confirmation_days must be positive when set")
 
     price_frame = prices.copy()
-    price_frame.index = pd.DatetimeIndex([_as_utc(value) for value in price_frame.index])
+    price_frame.index = _as_utc_index(price_frame.index)
     price_frame = price_frame[~price_frame.index.duplicated(keep="last")].sort_index()
 
     adjusted: dict[pd.Timestamp, pd.Series] = {}
@@ -476,7 +531,16 @@ def trim_extreme_run_single_leader_redistribute(
             raise ValueError("long target weights must be non-negative")
         target = target[target > 1e-15].astype(float).sort_index()
 
-        leader = str(target.idxmax()) if not target.empty else ""
+        leader = (
+            _select_target_leader(
+                target,
+                price_frame,
+                date,
+                lookback_days=lookback_days,
+            )
+            if not target.empty
+            else ""
+        )
         leader_weight_before = float(target.loc[leader]) if leader else 0.0
         trailing_return = float("nan")
         leader_confirmation_return = float("nan")
@@ -741,7 +805,7 @@ def trim_extreme_run_single_leader_breakdown_exit(
         raise ValueError("confirmation_days must be positive")
 
     price_frame = prices.copy()
-    price_frame.index = pd.DatetimeIndex([_as_utc(value) for value in price_frame.index])
+    price_frame.index = _as_utc_index(price_frame.index)
     price_frame = price_frame[~price_frame.index.duplicated(keep="last")].sort_index()
 
     adjusted: dict[pd.Timestamp, pd.Series] = {}
@@ -756,7 +820,16 @@ def trim_extreme_run_single_leader_breakdown_exit(
             raise ValueError("long target weights must be non-negative")
         target = target[target > 1e-15].astype(float).sort_index()
 
-        leader = str(target.idxmax()) if not target.empty else ""
+        leader = (
+            _select_target_leader(
+                target,
+                price_frame,
+                date,
+                lookback_days=lookback_days,
+            )
+            if not target.empty
+            else ""
+        )
         leader_weight_before = float(target.loc[leader]) if leader else 0.0
         trailing_return = float("nan")
         confirmation_return = float("nan")
@@ -862,7 +935,7 @@ def trim_extreme_run_single_leader_stateful(
         raise ValueError("scale must be finite and in (0, 1)")
 
     price_frame = prices.copy()
-    price_frame.index = pd.DatetimeIndex([_as_utc(value) for value in price_frame.index])
+    price_frame.index = _as_utc_index(price_frame.index)
     price_frame = price_frame.sort_index()
 
     adjusted: dict[pd.Timestamp, pd.Series] = {}
@@ -879,7 +952,16 @@ def trim_extreme_run_single_leader_stateful(
             raise ValueError("long target weights must be non-negative")
         target = target[target > 1e-15].astype(float).sort_index()
 
-        leader = str(target.idxmax()) if not target.empty else ""
+        leader = (
+            _select_target_leader(
+                target,
+                price_frame,
+                date,
+                lookback_days=lookback_days,
+            )
+            if not target.empty
+            else ""
+        )
         leader_changed = leader != previous_leader
         if leader_changed:
             locked_leader = None
@@ -963,10 +1045,438 @@ def bear_regime(
     if return_window < 1:
         raise ValueError("return_window must be positive")
     close = pd.to_numeric(btc_close, errors="coerce").sort_index()
-    close.index = pd.DatetimeIndex([_as_utc(value) for value in close.index])
+    close.index = _as_utc_index(close.index)
     moving_average = close.rolling(ma_window, min_periods=ma_window).mean()
     trailing = close / close.shift(return_window) - 1.0
     return ((close < moving_average) & (trailing < 0.0)).fillna(False)
+
+
+class _PreparedUniverse:
+    """Pre-indexed point-in-time universe snapshots for fast O(log N) lookup."""
+
+    def __init__(self, universe: pd.DataFrame) -> None:
+        self._universe = universe
+        if universe.empty:
+            self._dates_ns = np.empty(0, dtype=np.int64)
+            self._members_by_pos: list[set[str]] = []
+            self._slices_by_pos: list[pd.DataFrame] = []
+            return
+        reb_idx = _as_utc_index(pd.Index(universe["rebalance_date"]))
+        reb_ns = reb_idx.as_unit("ns").asi8
+        order = np.argsort(reb_ns, kind="mergesort")
+        sorted_ns = reb_ns[order]
+        unique_ns, starts = np.unique(sorted_ns, return_index=True)
+        self._dates_ns = unique_ns
+        coin_series = universe["coin_id"]
+        has_rank = "universe_rank" in universe.columns
+        members_by_pos: list[set[str]] = []
+        slices_by_pos: list[pd.DataFrame] = []
+        n_total = len(sorted_ns)
+        for idx_pos in range(len(unique_ns)):
+            lo = int(starts[idx_pos])
+            hi = int(starts[idx_pos + 1]) if idx_pos + 1 < len(unique_ns) else n_total
+            row_positions = order[lo:hi]
+            sub_coins = coin_series.iloc[row_positions].dropna().astype(str)
+            members_by_pos.append(set(sub_coins.tolist()))
+            if has_rank:
+                slices_by_pos.append(universe.iloc[row_positions])
+        self._members_by_pos = members_by_pos
+        self._slices_by_pos = slices_by_pos
+
+    def members_at(self, date: pd.Timestamp) -> set[str]:
+        if len(self._dates_ns) == 0:
+            return set()
+        pos = int(np.searchsorted(self._dates_ns, date.value, side="right")) - 1
+        if pos < 0:
+            return set()
+        return set(self._members_by_pos[pos])
+
+    def short_pool_members(
+        self, date: pd.Timestamp, *, short_universe: str
+    ) -> set[str]:
+        if short_universe == "top20":
+            return self.members_at(date)
+        if "universe_rank" not in self._universe.columns:
+            raise ValueError("a wider short universe requires universe_rank")
+        if len(self._dates_ns) == 0:
+            return set()
+        pos = int(np.searchsorted(self._dates_ns, date.value, side="right")) - 1
+        if pos < 0:
+            return set()
+        snapshot = self._slices_by_pos[pos]
+        rank_column = (
+            "original_rank"
+            if short_universe == "21-50" and "original_rank" in snapshot.columns
+            else "universe_rank"
+        )
+        ranks = pd.to_numeric(snapshot[rank_column], errors="coerce")
+        if ranks.isna().any():
+            raise ValueError(f"short universe contains an invalid {rank_column}")
+        if short_universe == "top50":
+            filtered = snapshot.loc[ranks <= 50, "coin_id"]
+        else:
+            filtered = snapshot.loc[(ranks >= 21) & (ranks <= 50), "coin_id"]
+        return {str(value) for value in filtered.dropna().astype(str)}
+
+
+class _PreparedPrices:
+    """Pre-indexed daily price matrix for fast cross-sectional return ranking."""
+
+    def __init__(self, prices: pd.DataFrame) -> None:
+        idx = _as_utc_index(prices.index)
+        if idx.has_duplicates:
+            self._has_duplicates = True
+            frame = prices.copy()
+            frame.index = idx
+            self._fallback_frame = frame.sort_index()
+            self._idx_ns = np.empty(0, dtype=np.int64)
+            self._mat = np.empty((0, 0), dtype=np.float64)
+            self._col_map: dict[str, int] = {}
+            return
+        self._has_duplicates = False
+        self._fallback_frame = prices
+        if not idx.is_monotonic_increasing:
+            order = np.argsort(idx.as_unit("ns").asi8, kind="mergesort")
+            sub = prices.iloc[order]
+            idx = idx[order]
+        else:
+            sub = prices
+        self._idx_ns = idx.as_unit("ns").asi8
+        if all(
+            pd.api.types.is_numeric_dtype(dtype) and not pd.api.types.is_bool_dtype(dtype)
+            for dtype in sub.dtypes
+        ):
+            self._mat = sub.to_numpy(dtype=np.float64, copy=False)
+        else:
+            self._mat = sub.apply(pd.to_numeric, errors="coerce").to_numpy(
+                dtype=np.float64, copy=False
+            )
+        self._col_map = {
+            str(col): col_pos for col_pos, col in enumerate(sub.columns)
+        }
+
+    def ranked_weakest(
+        self,
+        prepared_universe: _PreparedUniverse,
+        date: pd.Timestamp,
+        *,
+        eligible: Set[str] | None = None,
+        exclude: Set[str] | None = None,
+        lookback: int = 30,
+        short_universe: str = "top20",
+    ) -> list[str]:
+        if lookback < 1:
+            raise ValueError("lookback must be positive")
+        if short_universe not in {"top20", "top50", "21-50"}:
+            raise ValueError(f"unsupported short_universe: {short_universe}")
+        members = prepared_universe.short_pool_members(
+            date, short_universe=short_universe
+        )
+        if eligible is not None:
+            eligible_folded = {str(value).casefold() for value in eligible}
+            members = {
+                member for member in members if member.casefold() in eligible_folded
+            }
+        if exclude:
+            excluded_folded = {str(value).casefold() for value in exclude}
+            members = {
+                member
+                for member in members
+                if member.casefold() not in excluded_folded
+            }
+        if not members:
+            return []
+        if self._has_duplicates:
+            price_frame = self._fallback_frame
+            if date not in price_frame.index:
+                return []
+            base_date = date - pd.Timedelta(days=lookback)
+            if base_date not in price_frame.index:
+                candidates = price_frame.index[price_frame.index <= base_date]
+                if candidates.empty:
+                    return []
+                base_date = candidates[-1]
+            sorted_members = sorted(members)
+            current = pd.to_numeric(
+                price_frame.loc[date].reindex(sorted_members), errors="coerce"
+            )
+            base = pd.to_numeric(
+                price_frame.loc[base_date].reindex(sorted_members), errors="coerce"
+            )
+            trailing = (current / base - 1.0).replace([np.inf, -np.inf], np.nan).dropna()
+            if trailing.empty:
+                return []
+            return [str(value) for value in trailing.sort_values(kind="stable").index]
+
+        d_ns = date.value
+        pos = int(np.searchsorted(self._idx_ns, d_ns))
+        if pos >= len(self._idx_ns) or self._idx_ns[pos] != d_ns:
+            return []
+        base_target_ns = (date - pd.Timedelta(days=lookback)).value
+        bpos = int(np.searchsorted(self._idx_ns, base_target_ns, side="right")) - 1
+        if bpos < 0:
+            return []
+        sorted_members = sorted(members)
+        valid_names: list[str] = []
+        valid_rets: list[float] = []
+        row_curr = self._mat[pos]
+        row_base = self._mat[bpos]
+        with np.errstate(divide="ignore", invalid="ignore"):
+            for name in sorted_members:
+                col_pos = self._col_map.get(name)
+                if col_pos is None:
+                    continue
+                curr_v = float(row_curr[col_pos])
+                base_v = float(row_base[col_pos])
+                ret_v = curr_v / base_v - 1.0
+                if np.isfinite(ret_v):
+                    valid_names.append(name)
+                    valid_rets.append(ret_v)
+        if not valid_rets:
+            return []
+        order = np.argsort(np.asarray(valid_rets, dtype=np.float64), kind="mergesort")
+        return [valid_names[int(idx_i)] for idx_i in order]
+
+
+class _PreparedFunding:
+    """Pre-indexed funding settlements per asset for O(log N) window queries."""
+
+    def __init__(self, funding_rates: pd.DataFrame | None) -> None:
+        self._empty = funding_rates is None or funding_rates.empty
+        self._exact_cols: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+        self._folded_cols: dict[str, list[str]] = {}
+        self._raw_cols_folded: dict[str, list[tuple[np.ndarray, np.ndarray]]] = {}
+        if self._empty or funding_rates is None:
+            return
+        idx = _as_utc_index(funding_rates.index)
+        raw_ns = idx.as_unit("ns").asi8
+        dedup_needed = idx.has_duplicates or not idx.is_monotonic_increasing
+        if dedup_needed:
+            dedup_frame = funding_rates.copy()
+            dedup_frame.index = idx
+            dedup_frame = dedup_frame[~dedup_frame.index.duplicated(keep="last")].sort_index()
+            dedup_ns = dedup_frame.index.as_unit("ns").asi8
+        else:
+            dedup_frame = funding_rates
+            dedup_ns = raw_ns
+        raw_order = (
+            np.argsort(raw_ns, kind="mergesort")
+            if not idx.is_monotonic_increasing
+            else None
+        )
+        sorted_raw_ns = raw_ns[raw_order] if raw_order is not None else raw_ns
+
+        for raw_col in dedup_frame.columns:
+            col_name = str(raw_col)
+            self._folded_cols.setdefault(col_name.casefold(), []).append(col_name)
+            vals_s = pd.to_numeric(dedup_frame[raw_col], errors="coerce")
+            arr = vals_s.to_numpy(dtype=np.float64, copy=False)
+            mask = ~np.isnan(arr)
+            self._exact_cols[col_name] = (
+                dedup_ns[mask].copy(),
+                arr[mask].copy(),
+            )
+            if idx.has_duplicates:
+                raw_s = pd.to_numeric(funding_rates[raw_col], errors="coerce")
+                raw_arr = raw_s.to_numpy(dtype=np.float64, copy=False)
+                if raw_order is not None:
+                    raw_arr = raw_arr[raw_order]
+                rmask = ~np.isnan(raw_arr)
+                raw_pair = (sorted_raw_ns[rmask].copy(), raw_arr[rmask].copy())
+            else:
+                raw_pair = self._exact_cols[col_name]
+            self._raw_cols_folded.setdefault(col_name.casefold(), []).append(raw_pair)
+
+    def resolve_dedup_pair(self, asset: str) -> tuple[np.ndarray, np.ndarray] | None:
+        if self._empty:
+            return None
+        requested = str(asset)
+        if requested in self._exact_cols:
+            return self._exact_cols[requested]
+        matches = self._folded_cols.get(requested.casefold(), [])
+        if len(matches) != 1:
+            return None
+        return self._exact_cols[matches[0]]
+
+    def resolve_window_pair(self, asset: str) -> tuple[np.ndarray, np.ndarray] | None:
+        if self._empty:
+            return None
+        pairs = self._raw_cols_folded.get(str(asset).casefold(), [])
+        if len(pairs) != 1:
+            return None
+        return pairs[0]
+
+    def filter_ok(
+        self,
+        asset: str,
+        *,
+        as_of: pd.Timestamp,
+        threshold: float = -0.0001,
+        lookback: int = 3,
+    ) -> bool:
+        pair = self.resolve_dedup_pair(asset)
+        if pair is None:
+            return False
+        ts_ns, vals = pair
+        right = int(np.searchsorted(ts_ns, as_of.value, side="right"))
+        if right < lookback:
+            return False
+        return bool(float(vals[right - lookback : right].mean()) > float(threshold))
+
+    def mean_window(
+        self,
+        asset: str,
+        *,
+        as_of: pd.Timestamp,
+        lookback_days: int = 7,
+        min_settlements: int = 1,
+    ) -> float | None:
+        pair = self.resolve_window_pair(asset)
+        if pair is None:
+            return None
+        ts_ns, vals = pair
+        end_ns = as_of.value
+        start_ns = (as_of - pd.Timedelta(days=lookback_days)).value
+        lo = int(np.searchsorted(ts_ns, start_ns, side="left"))
+        hi = int(np.searchsorted(ts_ns, end_ns, side="right"))
+        if hi - lo < min_settlements:
+            return None
+        return float(vals[lo:hi].mean())
+
+    def rank_percentile(
+        self,
+        prepared_universe: _PreparedUniverse,
+        asset: str,
+        *,
+        as_of: pd.Timestamp,
+        eligible: Set[str] | None,
+        lookback_days: int = 7,
+        min_assets: int = 5,
+    ) -> float | None:
+        if self._empty:
+            return None
+        members = prepared_universe.members_at(as_of)
+        if eligible is not None:
+            eligible_folded = {str(value).casefold() for value in eligible}
+            members = {
+                member for member in members if member.casefold() in eligible_folded
+            }
+        if not members:
+            return None
+        means: dict[str, float] = {}
+        for member in members:
+            mean_val = self.mean_window(member, as_of=as_of, lookback_days=lookback_days)
+            if mean_val is not None:
+                means[member] = mean_val
+        requested = next(
+            (member for member in means if member.casefold() == str(asset).casefold()),
+            None,
+        )
+        if requested is None or len(means) < min_assets:
+            return None
+        return float(pd.Series(means, dtype=float).rank(pct=True)[requested])
+
+
+def normalize_funding_rates_to_daily_carry(
+    funding_rates: pd.DataFrame | None,
+    declared_intervals_hours: Mapping[str, float] | None = None,
+    *,
+    default_interval_hours: float = 8.0,
+) -> pd.DataFrame:
+    """Scale each funding print to a 24h daily carry rate using historical cadence."""
+    if not np.isfinite(default_interval_hours) or default_interval_hours <= 0.0:
+        raise ValueError("default_interval_hours must be positive and finite")
+    if funding_rates is None or funding_rates.empty:
+        return pd.DataFrame() if funding_rates is None else funding_rates.copy()
+    from atlas20.derivatives.funding_cadence import effective_historical_interval_hours
+
+    frame = funding_rates.copy()
+    frame.index = _as_utc_index(frame.index)
+    frame = frame[~frame.index.duplicated(keep="last")].sort_index()
+    intervals = {
+        str(asset): float(hours)
+        for asset, hours in (declared_intervals_hours or {}).items()
+        if pd.notna(hours) and np.isfinite(float(hours)) and float(hours) > 0.0
+    }
+    scaled_cols: dict[str, pd.Series] = {}
+    for raw_col in frame.columns:
+        col = str(raw_col)
+        series = pd.to_numeric(frame[raw_col], errors="coerce").dropna()
+        if series.empty:
+            continue
+        declared = intervals.get(col)
+        if declared is None:
+            for cand, val in intervals.items():
+                if cand.casefold() == col.casefold():
+                    declared = val
+                    break
+        if declared is None:
+            declared = float(default_interval_hours)
+        times = pd.DatetimeIndex(series.index)
+        active_intervals = np.array(
+            [
+                effective_historical_interval_hours(
+                    times,
+                    pos,
+                    declared_interval_hours=declared,
+                )
+                for pos in range(len(times))
+            ],
+            dtype=np.float64,
+        )
+        daily_rate = series.to_numpy(dtype=np.float64) * (24.0 / active_intervals)
+        scaled_cols[col] = pd.Series(daily_rate, index=times, dtype=np.float64)
+    if not scaled_cols:
+        return pd.DataFrame(index=frame.index)
+    return pd.DataFrame(scaled_cols).sort_index()
+
+
+def build_short_episode_block_windows(
+    bear_schedule: Mapping[pd.Timestamp, pd.Series],
+    exit_schedule: Mapping[pd.Timestamp, pd.Series],
+    *,
+    execution_hour: int = 1,
+    execution_minute: int = 0,
+    bear_rebalance_days: int = 7,
+    exit_holding_days: int = 21,
+) -> tuple[tuple[str, pd.Timestamp, pd.Timestamp], ...]:
+    """Build stop-reentry block windows for bear (7D) and H5-exit (21D) episodes."""
+    if bear_rebalance_days < 1:
+        raise ValueError("bear_rebalance_days must be positive")
+    if exit_holding_days < 1:
+        raise ValueError("exit_holding_days must be positive")
+    if not 0 <= execution_hour <= 23:
+        raise ValueError("execution_hour must be in [0, 23]")
+    if not 0 <= execution_minute <= 59:
+        raise ValueError("execution_minute must be in [0, 59]")
+
+    exec_offset = pd.Timedelta(
+        days=1,
+        hours=int(execution_hour),
+        minutes=int(execution_minute),
+    )
+    windows: list[tuple[str, pd.Timestamp, pd.Timestamp]] = []
+    for raw_date, target in sorted(bear_schedule.items(), key=lambda item: _as_utc(item[0])):
+        day = _as_utc(raw_date).normalize()
+        start_ts = day + exec_offset
+        end_ts = start_ts + pd.Timedelta(days=int(bear_rebalance_days))
+        for asset, weight in target.items():
+            if float(weight) > 1e-15:
+                windows.append((str(asset), start_ts, end_ts))
+
+    prev_exit_assets: set[str] = set()
+    for raw_date, target in sorted(exit_schedule.items(), key=lambda item: _as_utc(item[0])):
+        day = _as_utc(raw_date).normalize()
+        current_exit_assets = {
+            str(asset) for asset, weight in target.items() if float(weight) > 1e-15
+        }
+        for asset in sorted(current_exit_assets - prev_exit_assets):
+            start_ts = day + exec_offset
+            end_ts = start_ts + pd.Timedelta(days=int(exit_holding_days))
+            windows.append((asset, start_ts, end_ts))
+        prev_exit_assets = current_exit_assets
+
+    return tuple(sorted(windows, key=lambda item: (item[0], item[1], item[2])))
 
 
 def funding_filter(
@@ -987,20 +1497,36 @@ def funding_filter(
     if funding_rates is None or funding_rates.empty:
         return False
     requested = str(asset)
-    column: str | None = requested if requested in funding_rates.columns else None
+    column: object | None = requested if requested in funding_rates.columns else None
     if column is None:
         matches = [
-            str(candidate)
+            candidate
             for candidate in funding_rates.columns
             if str(candidate).casefold() == requested.casefold()
         ]
         if len(matches) != 1:
             return False
         column = matches[0]
-    frame = funding_rates.loc[:, [column]].copy()
-    frame.index = pd.DatetimeIndex([_as_utc(value) for value in frame.index])
-    frame = frame[~frame.index.duplicated(keep="last")].sort_index()
-    eligible = frame.loc[frame.index <= _as_utc(as_of), column].dropna()
+    idx = _as_utc_index(funding_rates.index)
+    cutoff = _as_utc(as_of)
+    series = funding_rates[column]
+    if isinstance(series, pd.DataFrame):
+        return False
+    if idx.is_monotonic_increasing and not idx.has_duplicates:
+        hi = int(idx.searchsorted(cutoff, side="right"))
+        if hi < lookback:
+            return False
+        vals = pd.to_numeric(series.iloc[:hi], errors="coerce").to_numpy(
+            dtype=np.float64, copy=False
+        )
+        valid = vals[~np.isnan(vals)]
+        if len(valid) < lookback:
+            return False
+        return bool(float(valid[-lookback:].mean()) > float(threshold))
+    col_series = pd.to_numeric(series, errors="coerce").copy()
+    col_series.index = idx
+    col_series = col_series[~col_series.index.duplicated(keep="last")].sort_index()
+    eligible = col_series.loc[col_series.index <= cutoff].dropna()
     if len(eligible) < lookback:
         return False
     return bool(float(eligible.iloc[-lookback:].mean()) > float(threshold))
@@ -1009,19 +1535,24 @@ def funding_filter(
 def _members_at(universe: pd.DataFrame, as_of: pd.Timestamp) -> set[str]:
     if universe.empty:
         return set()
-    frame = universe.copy()
-    frame["rebalance_date"] = pd.DatetimeIndex(
-        [_as_utc(value) for value in frame["rebalance_date"]]
-    )
+    reb_idx = _as_utc_index(pd.Index(universe["rebalance_date"]))
     date = _as_utc(as_of)
-    exact = frame.loc[frame["rebalance_date"] == date, "coin_id"]
-    if exact.empty:
-        prior = frame.loc[frame["rebalance_date"] <= date, "rebalance_date"]
-        if prior.empty:
+    coins = universe["coin_id"]
+    if reb_idx.is_monotonic_increasing:
+        hi = int(reb_idx.searchsorted(date, side="right"))
+        if hi <= 0:
             return set()
-        latest = prior.max()
-        exact = frame.loc[frame["rebalance_date"] == latest, "coin_id"]
-    return {str(value) for value in exact.dropna().astype(str)}
+        target_date = reb_idx[hi - 1]
+        lo = int(reb_idx.searchsorted(target_date, side="left"))
+        return {str(value) for value in coins.iloc[lo:hi].dropna().astype(str)}
+    exact_mask = reb_idx == date
+    if bool(exact_mask.any()):
+        return {str(value) for value in coins.loc[exact_mask].dropna().astype(str)}
+    prior_mask = reb_idx <= date
+    if not bool(prior_mask.any()):
+        return set()
+    latest = reb_idx[prior_mask].max()
+    return {str(value) for value in coins.loc[reb_idx == latest].dropna().astype(str)}
 
 
 def funding_rank_percentile(
@@ -1052,14 +1583,22 @@ def funding_rank_percentile(
     if not members:
         return None
 
-    frame = funding_rates.copy()
-    frame.index = pd.DatetimeIndex([_as_utc(value) for value in frame.index])
-    window = frame.loc[
-        (frame.index <= date)
-        & (frame.index >= date - pd.Timedelta(days=lookback_days))
-    ]
+    idx = _as_utc_index(funding_rates.index)
+    start_date = date - pd.Timedelta(days=lookback_days)
+    if idx.is_monotonic_increasing:
+        lo = int(idx.searchsorted(start_date, side="left"))
+        hi = int(idx.searchsorted(date, side="right"))
+        if hi <= lo:
+            return None
+        window = funding_rates.iloc[lo:hi]
+    else:
+        mask = (idx <= date) & (idx >= start_date)
+        if not bool(mask.any()):
+            return None
+        window = funding_rates.loc[mask]
+
     columns_by_fold: dict[str, list[object]] = {}
-    for column in frame.columns:
+    for column in window.columns:
         columns_by_fold.setdefault(str(column).casefold(), []).append(column)
 
     means: dict[str, float] = {}
@@ -1102,13 +1641,20 @@ def funding_mean(
     ]
     if len(columns) != 1:
         return None
-    frame = funding_rates.copy()
-    frame.index = pd.DatetimeIndex([_as_utc(value) for value in frame.index])
-    window = frame.loc[
-        (frame.index <= date)
-        & (frame.index >= date - pd.Timedelta(days=lookback_days)),
-        columns[0],
-    ]
+    idx = _as_utc_index(funding_rates.index)
+    start_date = date - pd.Timedelta(days=lookback_days)
+    series = funding_rates[columns[0]]
+    if idx.is_monotonic_increasing:
+        lo = int(idx.searchsorted(start_date, side="left"))
+        hi = int(idx.searchsorted(date, side="right"))
+        if hi <= lo:
+            return None
+        window = series.iloc[lo:hi]
+    else:
+        mask = (idx <= date) & (idx >= start_date)
+        if not bool(mask.any()):
+            return None
+        window = series.loc[mask]
     values = pd.to_numeric(window, errors="coerce").dropna()
     if values.empty:
         return None
@@ -1139,6 +1685,8 @@ def tilt_long_targets_away_from_crowded_funding(
     if not np.isfinite(max_asset_weight) or max_asset_weight <= 0.0:
         raise ValueError("max_asset_weight must be positive and finite")
 
+    prepared_universe = _PreparedUniverse(universe)
+    prepared_funding = _PreparedFunding(funding_rates)
     adjusted: dict[pd.Timestamp, pd.Series] = {}
     audit_rows: list[dict[str, object]] = []
     for raw_date, raw_target in sorted(long_targets.items()):
@@ -1153,17 +1701,15 @@ def tilt_long_targets_away_from_crowded_funding(
         before = float(original.sum())
         crowded: list[str] = []
         for asset in original.index:
-            rank = funding_rank_percentile(
-                funding_rates,
-                universe,
+            rank = prepared_funding.rank_percentile(
+                prepared_universe,
                 str(asset),
                 as_of=date,
                 eligible=eligible,
                 lookback_days=lookback_days,
                 min_assets=min_assets,
             )
-            mean = funding_mean(
-                funding_rates,
+            mean = prepared_funding.mean_window(
                 str(asset),
                 as_of=date,
                 lookback_days=lookback_days,
@@ -1269,6 +1815,8 @@ def build_cross_sectional_reversal_pair_schedule(
         normalized_h5[date] = target.astype(float)
     h5_dates = sorted(normalized_h5)
 
+    prepared_prices = _PreparedPrices(prices)
+    prepared_universe = _PreparedUniverse(universe)
     schedule: dict[pd.Timestamp, pd.Series] = {}
     long_weights = pd.Series(dtype=float)
     cursor = 0
@@ -1285,9 +1833,8 @@ def build_cross_sectional_reversal_pair_schedule(
             str(asset).casefold()
             for asset in long_weights.loc[long_weights > 1e-15].index
         }
-        ranked = _ranked_weakest_top20(
-            prices,
-            universe,
+        ranked = prepared_prices.ranked_weakest(
+            prepared_universe,
             date,
             eligible=eligible,
             exclude=held,
@@ -1380,7 +1927,7 @@ def build_cross_sectional_residual_momentum_schedule(
     h5_dates = sorted(normalized_h5)
 
     price_frame = prices.copy()
-    price_frame.index = pd.DatetimeIndex([_as_utc(value) for value in price_frame.index])
+    price_frame.index = _as_utc_index(price_frame.index)
     price_frame = price_frame[~price_frame.index.duplicated(keep="last")].sort_index()
     market_columns = [
         column
@@ -1579,7 +2126,7 @@ def build_cross_sectional_volatility_pair_schedule(
     h5_dates = sorted(normalized_h5)
 
     price_frame = prices.copy()
-    price_frame.index = pd.DatetimeIndex([_as_utc(value) for value in price_frame.index])
+    price_frame.index = _as_utc_index(price_frame.index)
     price_frame = price_frame[~price_frame.index.duplicated(keep="last")].sort_index()
 
     eligible_folded = (
@@ -1695,6 +2242,8 @@ def build_cross_sectional_funding_short_schedule(
         if eligible is not None
         else None
     )
+    prepared_universe = _PreparedUniverse(universe)
+    prepared_funding = _PreparedFunding(funding_rates)
     schedule: dict[pd.Timestamp, pd.Series] = {}
     long_weights = pd.Series(dtype=float)
     cursor = 0
@@ -1711,7 +2260,7 @@ def build_cross_sectional_funding_short_schedule(
             str(asset).casefold()
             for asset in long_weights.loc[long_weights > 1e-15].index
         }
-        members = _members_at(universe, date)
+        members = prepared_universe.members_at(date)
         funding_by_asset: dict[str, float] = {}
         valid_funding = 0
         for asset in sorted(members):
@@ -1722,8 +2271,7 @@ def build_cross_sectional_funding_short_schedule(
                 continue
             if short_available is not None and not short_available(asset, date):
                 continue
-            mean = funding_mean(
-                funding_rates,
+            mean = prepared_funding.mean_window(
                 asset,
                 as_of=date,
                 lookback_days=lookback_days,
@@ -1770,16 +2318,16 @@ def _ranked_weakest_top20(
     if short_universe == "top20":
         members = _members_at(universe, date)
     else:
-        frame = universe.copy()
-        if "universe_rank" not in frame.columns:
+        if "universe_rank" not in universe.columns:
             raise ValueError("a wider short universe requires universe_rank")
-        frame["rebalance_date"] = pd.DatetimeIndex(
-            [_as_utc(value) for value in frame["rebalance_date"]]
-        )
-        prior = frame.loc[frame["rebalance_date"] <= date, "rebalance_date"]
-        if prior.empty:
+        if universe.empty:
             return []
-        snapshot = frame.loc[frame["rebalance_date"] == prior.max()].copy()
+        reb_idx = _as_utc_index(pd.Index(universe["rebalance_date"]))
+        prior_mask = reb_idx <= date
+        if not bool(prior_mask.any()):
+            return []
+        latest = reb_idx[prior_mask].max()
+        snapshot = universe.loc[reb_idx == latest]
         rank_column = (
             "original_rank"
             if short_universe == "21-50" and "original_rank" in snapshot.columns
@@ -1789,10 +2337,10 @@ def _ranked_weakest_top20(
         if ranks.isna().any():
             raise ValueError(f"short universe contains an invalid {rank_column}")
         if short_universe == "top50":
-            snapshot = snapshot.loc[ranks <= 50]
+            filtered_coins = snapshot.loc[ranks <= 50, "coin_id"]
         else:
-            snapshot = snapshot.loc[(ranks >= 21) & (ranks <= 50)]
-        members = {str(value) for value in snapshot["coin_id"].dropna().astype(str)}
+            filtered_coins = snapshot.loc[(ranks >= 21) & (ranks <= 50), "coin_id"]
+        members = {str(value) for value in filtered_coins.dropna().astype(str)}
     if eligible is not None:
         eligible_folded = {str(value).casefold() for value in eligible}
         members = {member for member in members if member.casefold() in eligible_folded}
@@ -1801,19 +2349,41 @@ def _ranked_weakest_top20(
         members = {member for member in members if member.casefold() not in excluded_folded}
     if not members:
         return []
-    price_frame = prices.copy()
-    price_frame.index = pd.DatetimeIndex([_as_utc(value) for value in price_frame.index])
-    price_frame = price_frame.sort_index()
-    if date not in price_frame.index:
-        return []
-    base_date = date - pd.Timedelta(days=lookback)
-    if base_date not in price_frame.index:
-        candidates = price_frame.index[price_frame.index <= base_date]
-        if candidates.empty:
+    p_idx = _as_utc_index(prices.index)
+    if p_idx.is_monotonic_increasing and not p_idx.has_duplicates:
+        pos = int(p_idx.searchsorted(date))
+        if pos >= len(p_idx) or p_idx[pos] != date:
             return []
-        base_date = candidates[-1]
-    current = pd.to_numeric(price_frame.loc[date].reindex(sorted(members)), errors="coerce")
-    base = pd.to_numeric(price_frame.loc[base_date].reindex(sorted(members)), errors="coerce")
+        base_target = date - pd.Timedelta(days=lookback)
+        bpos = int(p_idx.searchsorted(base_target, side="right")) - 1
+        if bpos < 0:
+            return []
+        sorted_members = sorted(members)
+        current = pd.to_numeric(
+            prices.iloc[pos].reindex(sorted_members), errors="coerce"
+        )
+        base = pd.to_numeric(
+            prices.iloc[bpos].reindex(sorted_members), errors="coerce"
+        )
+    else:
+        price_frame = prices.copy()
+        price_frame.index = p_idx
+        price_frame = price_frame.sort_index()
+        if date not in price_frame.index:
+            return []
+        base_date = date - pd.Timedelta(days=lookback)
+        if base_date not in price_frame.index:
+            candidates = price_frame.index[price_frame.index <= base_date]
+            if candidates.empty:
+                return []
+            base_date = candidates[-1]
+        sorted_members = sorted(members)
+        current = pd.to_numeric(
+            price_frame.loc[date].reindex(sorted_members), errors="coerce"
+        )
+        base = pd.to_numeric(
+            price_frame.loc[base_date].reindex(sorted_members), errors="coerce"
+        )
     trailing = (current / base - 1.0).replace([np.inf, -np.inf], np.nan).dropna()
     if trailing.empty:
         return []
@@ -2106,6 +2676,8 @@ def build_cross_sectional_weak_short_schedule(
     per_asset_weight: float = 0.025,
     funding_threshold: float = -0.0002,
     funding_lookback: int = 3,
+    funding_lookback_days: int | None = None,
+    require_nonneg_funding_days: int | None = None,
     anchor: object | None = None,
     short_universe: str = "top20",
 ) -> dict[pd.Timestamp, pd.Series]:
@@ -2120,6 +2692,12 @@ def build_cross_sectional_weak_short_schedule(
         raise ValueError("per_asset_weight must be positive and finite")
     if funding_lookback < 1:
         raise ValueError("funding_lookback must be positive")
+    if funding_lookback_days is not None and funding_lookback_days < 1:
+        raise ValueError("funding_lookback_days must be positive when set")
+    if require_nonneg_funding_days is not None and require_nonneg_funding_days < 1:
+        raise ValueError("require_nonneg_funding_days must be positive when set")
+    if short_universe not in {"top20", "top50", "21-50"}:
+        raise ValueError(f"unsupported short_universe: {short_universe}")
 
     evaluation_dates = sorted({_as_utc(value) for value in calendar})
     if not evaluation_dates:
@@ -2140,6 +2718,9 @@ def build_cross_sectional_weak_short_schedule(
         normalized_h5[date] = target.astype(float)
     h5_dates = sorted(normalized_h5)
 
+    prepared_prices = _PreparedPrices(prices)
+    prepared_universe = _PreparedUniverse(universe)
+    prepared_funding = _PreparedFunding(funding_rates)
     schedule: dict[pd.Timestamp, pd.Series] = {}
     long_weights = pd.Series(dtype=float)
     cursor = 0
@@ -2153,9 +2734,8 @@ def build_cross_sectional_weak_short_schedule(
             continue
 
         holdings = set(long_weights.loc[long_weights > 1e-15].index.astype(str))
-        ranked = _ranked_weakest_top20(
-            prices,
-            universe,
+        ranked = prepared_prices.ranked_weakest(
+            prepared_universe,
             date,
             eligible=eligible,
             exclude=holdings,
@@ -2166,8 +2746,23 @@ def build_cross_sectional_weak_short_schedule(
         for asset in ranked:
             if short_available is not None and not short_available(asset, date):
                 continue
-            if not funding_filter(
-                funding_rates,
+            if require_nonneg_funding_days is not None:
+                mean_val = prepared_funding.mean_window(
+                    asset,
+                    as_of=date,
+                    lookback_days=int(require_nonneg_funding_days),
+                )
+                if mean_val is None or mean_val < 0.0:
+                    continue
+            elif funding_lookback_days is not None:
+                mean_val = prepared_funding.mean_window(
+                    asset,
+                    as_of=date,
+                    lookback_days=int(funding_lookback_days),
+                )
+                if mean_val is None or not (mean_val > float(funding_threshold)):
+                    continue
+            elif not prepared_funding.filter_ok(
                 asset,
                 as_of=date,
                 threshold=funding_threshold,
@@ -2250,8 +2845,9 @@ def build_cross_sectional_funding_carry_schedule(
         normalized_h5[date] = target.astype(float).sort_index()
     h5_dates = sorted(normalized_h5)
 
+    prepared_universe = _PreparedUniverse(universe)
     funding = funding_rates.copy()
-    funding.index = pd.DatetimeIndex([_as_utc(value) for value in funding.index])
+    funding.index = _as_utc_index(funding.index)
     funding = funding[~funding.index.duplicated(keep="last")].sort_index()
     funding_columns = {str(column).casefold(): str(column) for column in funding.columns}
     eligible_folded = (
@@ -2279,7 +2875,7 @@ def build_cross_sectional_funding_carry_schedule(
             for asset, weight in long_weights.items()
             if float(weight) > 1e-15
         }
-        members = _members_at(universe, date) - holdings
+        members = prepared_universe.members_at(date) - holdings
         scores: dict[str, float] = {}
         window_start = date - pd.Timedelta(days=lookback_days)
         for asset in members:
@@ -2402,6 +2998,7 @@ def route_signed_sleeve_with_long_exclusions(
     previous: pd.Series | None = None
     routed: dict[pd.Timestamp, pd.Series] = {}
     has_universe = not universe.empty
+    prepared_universe = _PreparedUniverse(universe) if has_universe else None
     for date in dates:
         while sleeve_cursor < len(sleeve_dates) and sleeve_dates[sleeve_cursor] <= date:
             sleeve_state = normalized[sleeve_dates[sleeve_cursor]].copy()
@@ -2414,7 +3011,11 @@ def route_signed_sleeve_with_long_exclusions(
             for asset, weight in long_state.items()
             if float(weight) > 1e-15
         }
-        members = _members_at(universe, date) if has_universe else None
+        members = (
+            prepared_universe.members_at(date)
+            if prepared_universe is not None
+            else None
+        )
         keep = sleeve_state.index.difference(pd.Index(sorted(holdings)))
         if members is not None:
             eligible_folded = {str(value).casefold() for value in members}
@@ -2480,6 +3081,7 @@ def route_short_schedule_with_long_exclusions(
     previous: pd.Series | None = None
     routed: dict[pd.Timestamp, pd.Series] = {}
     has_universe = not universe.empty
+    prepared_universe = _PreparedUniverse(universe) if has_universe else None
 
     for date in dates:
         while short_cursor < len(short_dates) and short_dates[short_cursor] <= date:
@@ -2494,7 +3096,11 @@ def route_short_schedule_with_long_exclusions(
             for asset, weight in long_state.items()
             if float(weight) > 1e-15
         }
-        members = _members_at(universe, date) if has_universe else None
+        members = (
+            prepared_universe.members_at(date)
+            if prepared_universe is not None
+            else None
+        )
         keep = short_state.index.difference(pd.Index(sorted(holdings)))
         if members is not None:
             eligible_folded = {str(value).casefold() for value in members}
@@ -3041,6 +3647,10 @@ def build_derivative_targets(
         else evaluation_dates[0]
     )
 
+    prepared_universe = _PreparedUniverse(universe)
+    prepared_prices = _PreparedPrices(prices)
+    prepared_funding = _PreparedFunding(funding_rates)
+
     # H5 targets are event-driven. Forward-fill them across the daily calendar
     # before evaluating the short regime, otherwise a short entry or exit is
     # delayed until the next unrelated H5 rebalance event.
@@ -3066,7 +3676,7 @@ def build_derivative_targets(
                 for asset, weight in long_weights.items()
                 if abs(float(weight)) > 1e-12
             }
-            members = _members_at(universe, date)
+            members = prepared_universe.members_at(date)
             if long_cursor == 0:
                 active_cross_sectional_shorts = []
             else:
@@ -3088,9 +3698,8 @@ def build_derivative_targets(
                         if eligible is not None
                         else None
                     )
-                    ranked = _ranked_weakest_top20(
-                        prices,
-                        universe,
+                    ranked = prepared_prices.ranked_weakest(
+                        prepared_universe,
                         date,
                         eligible=eligible,
                         exclude=set(long_members),
@@ -3102,8 +3711,7 @@ def build_derivative_targets(
                             continue
                         if short_available is not None and not short_available(chosen, date):
                             continue
-                        if not funding_filter(
-                            funding_rates,
+                        if not prepared_funding.filter_ok(
                             chosen,
                             as_of=date,
                             threshold=short_funding_threshold,
@@ -3148,42 +3756,49 @@ def build_derivative_targets(
             and bool(regime.get(date, False))
         ):
             long_gross = float(long_weights.abs().sum())
+            selected_short: str | None = None
             if short_mode == "flat-only" and long_gross > 1e-12:
-                chosen = None
+                selected_short = None
             elif short_asset == "weakest":
-                chosen = weakest_top20(
-                    prices,
-                    universe,
+                ranked_w = prepared_prices.ranked_weakest(
+                    prepared_universe,
                     date,
                     eligible=eligible,
                     lookback=30,
                 )
+                selected_short = ranked_w[0] if ranked_w else None
             else:
-                chosen = _member_name(_members_at(universe, date), str(short_asset))
-            if chosen is not None:
+                selected_short = _member_name(
+                    prepared_universe.members_at(date), str(short_asset)
+                )
+            if selected_short is not None:
                 if eligible is not None:
                     eligible_folded = {str(value).casefold() for value in eligible}
-                    if chosen.casefold() not in eligible_folded:
-                        chosen = None
-            if chosen is not None and short_available is not None and not short_available(chosen, date):
-                chosen = None
-            if chosen is not None:
-                btc_ok = funding_filter(
-                    funding_rates,
+                    if selected_short.casefold() not in eligible_folded:
+                        selected_short = None
+            if (
+                selected_short is not None
+                and short_available is not None
+                and not short_available(selected_short, date)
+            ):
+                selected_short = None
+            if selected_short is not None:
+                btc_ok = prepared_funding.filter_ok(
                     btc_asset,
                     as_of=date,
                     threshold=btc_funding_threshold,
                 )
-                weak_ok = funding_filter(
-                    funding_rates,
-                    chosen,
+                weak_ok = prepared_funding.filter_ok(
+                    selected_short,
                     as_of=date,
                     threshold=short_funding_threshold,
                 )
                 if btc_ok and weak_ok:
                     if short_mode == "replace":
                         combined = pd.Series(dtype=float)
-                    combined.loc[chosen] = float(combined.get(chosen, 0.0)) - float(short_weight)
+                    combined.loc[selected_short] = (
+                        float(combined.get(selected_short, 0.0)) - float(short_weight)
+                    )
         gross = float(combined.abs().sum())
         if gross > max_gross:
             combined = combined * (max_gross / gross)
@@ -3198,6 +3813,7 @@ __all__ = [
     "build_cross_sectional_funding_carry_schedule",
     "build_cross_sectional_residual_momentum_schedule",
     "build_cross_sectional_weak_short_schedule",
+    "build_short_episode_block_windows",
     "route_short_schedule_with_long_exclusions",
     "route_signed_sleeve_with_long_exclusions",
     "build_exit_short_schedule",
@@ -3219,7 +3835,9 @@ __all__ = [
     "bear_regime",
     "build_derivative_targets",
     "funding_filter",
+    "funding_mean",
     "funding_rank_percentile",
+    "normalize_funding_rates_to_daily_carry",
     "scale_long_targets",
     "trim_extreme_run_single_leader_stateful",
     "weakest_top20",

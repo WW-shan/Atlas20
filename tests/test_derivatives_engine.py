@@ -764,7 +764,7 @@ def test_daily_margin_normalization_adds_and_removes_without_changing_equity() -
     )
 
     assert list(result.margin_events["operation"]) == ["add", "remove"]
-    assert result.margin_events["amount"].tolist() == pytest.approx([51.5, 103.0])
+    assert result.margin_events["amount"].tolist() == pytest.approx([51.5, 3.0])
     for row in result.margin_events.itertuples(index=False):
         assert row.equity_before == pytest.approx(row.equity_after)
         expected_cash_delta = -row.amount if row.operation == "add" else row.amount

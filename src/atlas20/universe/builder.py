@@ -6,6 +6,7 @@ import ast
 from dataclasses import dataclass, field
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 from atlas20.config import ResearchConfig
@@ -226,8 +227,10 @@ def build_rebalance_universe(
     output_path: Path | None = None,
 ) -> pd.DataFrame:
     """Build the top-20 eligible universe at each rebalance date using point-in-time data."""
+    if not rebalance_dates:
+        raise ValueError("No rebalance universes could be built")
+
     metadata = market.metadata.copy()
-    rows: list[pd.DataFrame] = []
     metadata_columns = [
         column
         for column in ("symbol", "name", "sector", "category_list")
@@ -241,7 +244,11 @@ def build_rebalance_universe(
     ]
     coins = pd.DataFrame(index=pd.Index(market.price.columns, name="coin_id"))
     coins = coins.join(metadata[exclusion_columns], how="left").reset_index()
-    eligible_coins = set(_apply_universe_exclusions(coins, config)["coin_id"])
+    eligible_coins_set = set(_apply_universe_exclusions(coins, config)["coin_id"])
+    # Ordering eligible coins ascending by coin_id ensures stable mergesort on
+    # -market_cap breaks exact market_cap ties deterministically by coin_id ascending.
+    ordered_coins = sorted((c for c in market.price.columns if c in eligible_coins_set), key=str)
+
     # CMC is the ranking authority. On a day it has no market cap for a coin
     # the builder carries the last one (so prices and signals stay defined),
     # but ranking on it would rank on stale data: AGENTS.md makes an asset
@@ -255,67 +262,110 @@ def build_rebalance_universe(
         for date, coin in zip(pd.to_datetime(capped["date"]), capped["coin_id"].astype(str)):
             carried_caps.setdefault(pd.Timestamp(date), set()).add(coin)
 
-    for rebalance_date in rebalance_dates:
-        snapshot = pd.DataFrame(
-            {
-                "price": market.price.loc[rebalance_date],
-                "market_cap": market.market_cap.loc[rebalance_date],
-                "volume_usd": market.volume.loc[rebalance_date],
-                "history_days": market.history_count.loc[rebalance_date],
-            }
-        )
-        snapshot.index.name = "coin_id"
-        snapshot = snapshot.join(metadata[metadata_columns], how="left")
-        snapshot = snapshot.reset_index()
-        snapshot = snapshot[snapshot["coin_id"].isin(eligible_coins)]
-        stale = carried_caps.get(pd.Timestamp(rebalance_date), set()) & set(snapshot["coin_id"])
+    if not ordered_coins:
+        for rebalance_date in rebalance_dates:
+            LOGGER.warning("No eligible assets on rebalance date %s", pd.Timestamp(rebalance_date).date())
+        raise ValueError("No rebalance universes could be built")
+
+    dates_idx = pd.DatetimeIndex(rebalance_dates)
+    p_mat = market.price.loc[dates_idx, ordered_coins].to_numpy(dtype=float)
+    m_mat = market.market_cap.loc[dates_idx, ordered_coins].to_numpy(dtype=float)
+    v_mat = market.volume.loc[dates_idx, ordered_coins].to_numpy(dtype=float)
+    h_df = market.history_count.loc[dates_idx, ordered_coins]
+    h_dtype = market.history_count.dtypes.iloc[0] if not market.history_count.empty else np.dtype("int64")
+    h_mat = h_df.to_numpy(dtype=float)
+
+    not_carried = np.ones_like(m_mat, dtype=bool)
+    coin_pos = {str(c): j for j, c in enumerate(ordered_coins)}
+    eligible_str_set = set(coin_pos)
+    for i, rebalance_date in enumerate(rebalance_dates):
+        stale = carried_caps.get(pd.Timestamp(rebalance_date), set()) & eligible_str_set
         if stale:
             LOGGER.warning(
                 "Not ranking %s on %s: no same-day market cap from CMC (carried from an earlier print)",
                 ", ".join(sorted(stale)),
                 pd.Timestamp(rebalance_date).date(),
             )
-            snapshot = snapshot[~snapshot["coin_id"].isin(stale)]
-        snapshot = snapshot[
-            snapshot["price"].notna()
-            & (snapshot["price"] > 0)
-            # A zero or negative market cap means the provider has no supply
-            # data for that asset (CMC returns marketCap: 0 for e.g. WhiteBIT).
-            # Treating it as valid would let the asset rank inside the Top-N
-            # and displace a genuine constituent.
-            & snapshot["market_cap"].notna()
-            & (snapshot["market_cap"] > 0)
-            & (snapshot["price"] >= config.universe.min_price)
-            & (snapshot["volume_usd"] >= config.universe.min_daily_dollar_volume)
-            & (snapshot["history_days"] >= config.universe.min_history_days)
-        ].copy()
+            for coin_name in stale:
+                not_carried[i, coin_pos[coin_name]] = False
 
-        if snapshot.empty:
-            LOGGER.warning("No eligible assets on rebalance date %s", rebalance_date.date())
+    # A zero or negative market cap means the provider has no supply
+    # data for that asset (CMC returns marketCap: 0 for e.g. WhiteBIT).
+    # Treating it as valid would let the asset rank inside the Top-N
+    # and displace a genuine constituent.
+    pre_liq_valid = (
+        not_carried
+        & np.isfinite(p_mat)
+        & (p_mat > 0.0)
+        & np.isfinite(m_mat)
+        & (m_mat > 0.0)
+        & (p_mat >= config.universe.min_price)
+        & (v_mat >= config.universe.min_daily_dollar_volume)
+        & np.isfinite(h_mat)
+        & (h_mat >= config.universe.min_history_days)
+    )
+
+    # Liquidity gate: an inflated-supply / thin-float asset can rank highly
+    # on market cap while being untradeable in size. Require either a
+    # meaningful turnover ratio or a large absolute dollar volume.
+    if config.universe.min_turnover_ratio > 0:
+        with np.errstate(divide="ignore", invalid="ignore"):
+            turnover = np.where(m_mat > 0.0, v_mat / m_mat, 0.0)
+        valid = pre_liq_valid & (
+            (turnover >= config.universe.min_turnover_ratio)
+            | (v_mat >= config.universe.min_turnover_volume_usd)
+        )
+    else:
+        valid = pre_liq_valid
+
+    top_k = int(config.universe.universe_size)
+    out_date_idx: list[np.ndarray] = []
+    out_coin_idx: list[np.ndarray] = []
+    out_ranks: list[np.ndarray] = []
+    for i, rebalance_date in enumerate(rebalance_dates):
+        if not pre_liq_valid[i].any():
+            LOGGER.warning("No eligible assets on rebalance date %s", pd.Timestamp(rebalance_date).date())
             continue
+        cols = np.flatnonzero(valid[i])
+        if cols.size == 0:
+            LOGGER.warning("No liquid assets on rebalance date %s", pd.Timestamp(rebalance_date).date())
+            continue
+        # Equivalent to sort_values(["market_cap", "coin_id"], ascending=[False, True], kind="mergesort")
+        # because ordered_coins[cols] is already strictly ascending in coin_id.
+        order = np.argsort(-m_mat[i, cols], kind="mergesort")[:top_k]
+        chosen = cols[order]
+        n = chosen.size
+        out_date_idx.append(np.full(n, i, dtype=np.int64))
+        out_coin_idx.append(chosen)
+        out_ranks.append(np.arange(1, n + 1, dtype=np.int64))
 
-        # Liquidity gate: an inflated-supply / thin-float asset can rank highly
-        # on market cap while being untradeable in size. Require either a
-        # meaningful turnover ratio or a large absolute dollar volume.
-        if config.universe.min_turnover_ratio > 0:
-            turnover = snapshot["volume_usd"] / snapshot["market_cap"]
-            liquid = (turnover >= config.universe.min_turnover_ratio) | (
-                snapshot["volume_usd"] >= config.universe.min_turnover_volume_usd
-            )
-            snapshot = snapshot[liquid].copy()
-            if snapshot.empty:
-                LOGGER.warning("No liquid assets on rebalance date %s", rebalance_date.date())
-                continue
-
-        snapshot = snapshot.sort_values("market_cap", ascending=False).head(config.universe.universe_size).copy()
-        snapshot["rebalance_date"] = rebalance_date
-        snapshot["universe_rank"] = range(1, len(snapshot) + 1)
-        rows.append(snapshot)
-
-    if not rows:
+    if not out_date_idx:
         raise ValueError("No rebalance universes could be built")
 
-    universe = pd.concat(rows, ignore_index=True)
+    di_all = np.concatenate(out_date_idx)
+    cj_all = np.concatenate(out_coin_idx)
+    rk_all = np.concatenate(out_ranks)
+
+    coins_arr = np.asarray(ordered_coins, dtype=object)
+    h_raw_np = h_df.to_numpy()
+    meta_reindexed = metadata.reindex(ordered_coins)[metadata_columns]
+    universe = pd.DataFrame(
+        {
+            "coin_id": pd.Series(coins_arr[cj_all], dtype=market.price.columns.dtype),
+            "price": p_mat[di_all, cj_all],
+            "market_cap": m_mat[di_all, cj_all],
+            "volume_usd": v_mat[di_all, cj_all],
+            "history_days": pd.Series(h_raw_np[di_all, cj_all]).astype(h_dtype),
+        }
+    )
+    for col in metadata_columns:
+        universe[col] = pd.Series(
+            meta_reindexed[col].iloc[cj_all].to_numpy(),
+            dtype=meta_reindexed[col].dtype,
+        )
+    universe["rebalance_date"] = [rebalance_dates[int(idx)] for idx in di_all]
+    universe["universe_rank"] = rk_all
+
     if output_path is not None:
         output_path.parent.mkdir(parents=True, exist_ok=True)
         universe.to_csv(output_path, index=False)

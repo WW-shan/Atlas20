@@ -10,6 +10,7 @@ champion while keeping the portfolio inside the point-in-time Top20.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
 import numpy as np
 import pandas as pd
@@ -226,35 +227,53 @@ def build_signal_panel(
     if universe.empty:
         return pd.DataFrame(dtype=float)
 
-    universe = universe.copy()
-    universe["rebalance_date"] = pd.to_datetime(universe["rebalance_date"]).dt.normalize()
-    rows: list[pd.Series] = []
-    index: list[pd.Timestamp] = []
+    u = universe[["rebalance_date", "coin_id"]].copy()
+    u["rebalance_date"] = pd.to_datetime(u["rebalance_date"]).dt.normalize()
+    u["coin_id"] = u["coin_id"].astype(str)
+    if not include_btc:
+        u = u[u["coin_id"] != "bitcoin"]
+    if u.empty:
+        return pd.DataFrame(dtype=float)
 
-    for signal_date, snapshot in universe.groupby("rebalance_date", sort=True):
-        coin_ids = list(dict.fromkeys(snapshot["coin_id"].astype(str).tolist()))
-        if not include_btc:
-            coin_ids = [coin_id for coin_id in coin_ids if coin_id != "bitcoin"]
-        if not coin_ids:
-            continue
+    u = u.sort_values("rebalance_date", kind="mergesort")
+    u = u.drop_duplicates(["rebalance_date", "coin_id"], keep="first")
 
-        score = pd.Series(0.0, index=coin_ids, dtype=float)
-        valid = pd.Series(True, index=coin_ids, dtype=bool)
+    all_dates = pd.DatetimeIndex(u["rebalance_date"].unique())
+    seen_coins: list[str] = list(dict.fromkeys(u["coin_id"].tolist()))
+    if not seen_coins:
+        return pd.DataFrame(dtype=float)
+
+    price_frame = market.price.reindex(columns=seen_coins)
+    p_np = price_frame.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+
+    score_mat = np.zeros_like(p_np, dtype=float)
+    valid_mat = np.ones_like(p_np, dtype=bool)
+    with np.errstate(divide="ignore", invalid="ignore"):
         for window, weight in signal_spec.window_weights:
-            trailing = _trailing_return(market.price, pd.Timestamp(signal_date), coin_ids, int(window))
-            score = score.add(trailing.fillna(0.0) * float(weight), fill_value=0.0)
+            w = int(window)
+            tr = np.full_like(p_np, np.nan)
+            if w < len(p_np):
+                tr[w:] = p_np[w:] / p_np[:-w] - 1.0
+            fin = np.isfinite(tr)
+            score_mat += np.where(fin, tr, 0.0) * float(weight)
             # A new entrant must have every signal window available.  Using a
             # partial history would let a just-listed coin rank on a shorter
             # horizon alone and would violate the point-in-time completeness
             # requirement for newly admitted Top20 members.
-            valid &= trailing.notna()
-        score = score.where(valid)
-        rows.append(score.rename(pd.Timestamp(signal_date)))
-        index.append(pd.Timestamp(signal_date))
+            valid_mat &= fin
 
-    if not rows:
-        return pd.DataFrame(dtype=float)
-    return pd.DataFrame(rows, index=pd.DatetimeIndex(index)).sort_index()
+    score_mat = np.where(valid_mat, score_mat, np.nan)
+    score_df = pd.DataFrame(score_mat, index=price_frame.index, columns=seen_coins).reindex(all_dates)
+
+    date_map = {d: i for i, d in enumerate(all_dates)}
+    coin_map = {c: j for j, c in enumerate(seen_coins)}
+    in_univ = np.zeros((len(all_dates), len(seen_coins)), dtype=bool)
+    di = np.fromiter((date_map[d] for d in u["rebalance_date"]), dtype=np.int64, count=len(u))
+    cj = np.fromiter((coin_map[c] for c in u["coin_id"]), dtype=np.int64, count=len(u))
+    in_univ[di, cj] = True
+
+    masked = np.where(in_univ, score_df.to_numpy(dtype=float), np.nan)
+    return pd.DataFrame(masked, index=all_dates, columns=seen_coins).sort_index()
 
 
 def _desired_exposure(
@@ -298,18 +317,26 @@ def top20_breadth(
     if ma_window < 2:
         raise ValueError("ma_window must be at least 2")
     moving_average = market.price.rolling(ma_window, min_periods=ma_window).mean()
-    above = market.price > moving_average
-    by_date = {pd.Timestamp(date): group for date, group in universe.groupby("rebalance_date")}
-    values: dict[pd.Timestamp, float] = {}
-    for date in index:
-        snapshot = by_date.get(pd.Timestamp(date))
-        if snapshot is None or snapshot.empty:
-            values[pd.Timestamp(date)] = float("nan")
-            continue
-        coin_ids = snapshot["coin_id"].astype(str).tolist()
-        usable = above.loc[pd.Timestamp(date), coin_ids].dropna()
-        values[pd.Timestamp(date)] = float(usable.mean()) if not usable.empty else float("nan")
-    return pd.Series(values, dtype=float).sort_index()
+    above = (market.price > moving_average).reindex(index)
+    cols = [str(c) for c in above.columns]
+    col_pos = {c: j for j, c in enumerate(cols)}
+    date_pos = {pd.Timestamp(d): i for i, d in enumerate(index)}
+    above_np = above.to_numpy(dtype=float)
+
+    out = np.full(len(index), np.nan, dtype=float)
+    if not universe.empty:
+        for date, snapshot in universe.groupby("rebalance_date"):
+            di = date_pos.get(pd.Timestamp(date))
+            if di is None or snapshot.empty:
+                continue
+            cjs = [col_pos[c] for c in snapshot["coin_id"].astype(str) if c in col_pos]
+            if not cjs:
+                continue
+            vals = above_np[di, cjs]
+            fin = vals[np.isfinite(vals)]
+            if fin.size > 0:
+                out[di] = float(np.mean(fin))
+    return pd.Series(out, index=index, dtype=float).sort_index()
 
 
 def top20_dispersion(
@@ -328,22 +355,30 @@ def top20_dispersion(
     """
     if window < 2:
         raise ValueError("window must be at least 2")
-    trailing = market.price / market.price.shift(window) - 1.0
-    by_date = {pd.Timestamp(date): group for date, group in universe.groupby("rebalance_date")}
-    values: dict[pd.Timestamp, float] = {}
-    for date in index:
-        snapshot = by_date.get(pd.Timestamp(date))
-        if snapshot is None or snapshot.empty:
-            values[pd.Timestamp(date)] = float("nan")
-            continue
-        coin_ids = snapshot["coin_id"].astype(str).tolist()
-        row = (
-            pd.to_numeric(trailing.loc[pd.Timestamp(date), coin_ids], errors="coerce")
-            .replace([np.inf, -np.inf], np.nan)
-            .dropna()
+    with np.errstate(divide="ignore", invalid="ignore"):
+        trailing = (market.price / market.price.shift(window) - 1.0).replace(
+            [np.inf, -np.inf], np.nan
         )
-        values[pd.Timestamp(date)] = float(row.std(ddof=1)) if len(row) >= 5 else float("nan")
-    return pd.Series(values, dtype=float).sort_index()
+    trailing_aligned = trailing.reindex(index)
+    cols = [str(c) for c in trailing_aligned.columns]
+    col_pos = {c: j for j, c in enumerate(cols)}
+    date_pos = {pd.Timestamp(d): i for i, d in enumerate(index)}
+    tr_np = trailing_aligned.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+
+    out = np.full(len(index), np.nan, dtype=float)
+    if not universe.empty:
+        for date, snapshot in universe.groupby("rebalance_date"):
+            di = date_pos.get(pd.Timestamp(date))
+            if di is None or snapshot.empty:
+                continue
+            cjs = [col_pos[c] for c in snapshot["coin_id"].astype(str) if c in col_pos]
+            if not cjs:
+                continue
+            vals = tr_np[di, cjs]
+            fin = vals[np.isfinite(vals)]
+            if fin.size >= 5:
+                out[di] = float(np.std(fin, ddof=1))
+    return pd.Series(out, index=index, dtype=float).sort_index()
 
 
 def dispersion_exposure(
@@ -452,6 +487,33 @@ def _risk_gate(
     return gate, gate_exposure
 
 
+def _preextract_panel_rankings(
+    signal_panel: pd.DataFrame,
+    index: pd.DatetimeIndex,
+) -> tuple[list[list[str]], list[dict[str, float]]]:
+    """Pre-rank finite score columns per date in pure NumPy once per panel."""
+    if signal_panel.empty or index.empty:
+        return [[] for _ in range(len(index))], [{} for _ in range(len(index))]
+    aligned = signal_panel.reindex(index)
+    mat = aligned.apply(pd.to_numeric, errors="coerce").to_numpy(dtype=np.float64)
+    cols = [str(c) for c in aligned.columns]
+    ranked_list: list[list[str]] = []
+    score_maps: list[dict[str, float]] = []
+    for i in range(len(index)):
+        row = mat[i]
+        fin = np.flatnonzero(np.isfinite(row))
+        if fin.size == 0:
+            ranked_list.append([])
+            score_maps.append({})
+        else:
+            order = np.argsort(-row[fin], kind="mergesort")
+            rk = [cols[int(fin[k])] for k in order]
+            smap = {cols[int(j)]: float(row[int(j)]) for j in fin}
+            ranked_list.append(rk)
+            score_maps.append(smap)
+    return ranked_list, score_maps
+
+
 def _build_multi_asset_sleeve_targets(
     signal_panel: pd.DataFrame,
     index: pd.DatetimeIndex,
@@ -465,44 +527,74 @@ def _build_multi_asset_sleeve_targets(
     volatility: pd.DataFrame | None,
     dispersion_multiplier: pd.Series | None = None,
     exposure_multiplier: pd.Series | None = None,
+    _precomputed_rankings: tuple[list[list[str]], list[dict[str, float]]] | None = None,
 ) -> SleeveTargets:
-    """H4: hold the top ``holdings_per_sleeve`` coins of one signal and phase.
-
-    Incumbents are kept while they rank inside ``hold_rank`` at a scheduled
-    check.  A holding that leaves the day's Top20 (no score today) is sold at
-    once.  Empty slots - at entry, after a risk-off reset or after an exit -
-    are filled at once from the best-ranked coins not already held, as the
-    champion fills an empty sleeve.  Each coin gets 1/N of the sleeve's
-    capital times min(1, target / its realized volatility); the champion's
-    weight tolerance applies to each coin's share of the sleeve's capital.
-    """
+    """H4: hold the top ``holdings_per_sleeve`` coins of one signal and phase."""
     count = spec.holdings_per_sleeve
     start = pd.Timestamp(index[0]).normalize()
-    assets = pd.Series(pd.NA, index=index, dtype="object")
-    weights = pd.Series(np.nan, index=index, dtype=float)
+    days_mod = (((index - start).days.to_numpy() % spec.rebalance_days) == phase_offset)
+    ranked_by_i, scores_by_i = (
+        _precomputed_rankings
+        if _precomputed_rankings is not None
+        else _preextract_panel_rankings(signal_panel, index)
+    )
+
+    gate_arr = gate.reindex(index, fill_value=False).to_numpy(dtype=bool)
+    gate_exp_arr = (
+        gate_exposure.reindex(index, fill_value=0.0).to_numpy(dtype=np.float64)
+        if gate_exposure is not None
+        else None
+    )
+    breadth_arr = (
+        pd.to_numeric(breadth, errors="coerce").reindex(index).to_numpy(dtype=np.float64)
+        if breadth is not None and spec.breadth_threshold is not None
+        else None
+    )
+    disp_arr = (
+        dispersion_multiplier.reindex(index, fill_value=1.0).to_numpy(dtype=np.float64)
+        if dispersion_multiplier is not None
+        else None
+    )
+    exp_arr = (
+        exposure_multiplier.reindex(index, fill_value=1.0).to_numpy(dtype=np.float64)
+        if exposure_multiplier is not None
+        else None
+    )
+    if spec.use_volatility_target and volatility is not None:
+        vol_aligned = volatility.reindex(index)
+        vol_np: np.ndarray | None = vol_aligned.to_numpy(dtype=np.float64)
+        vol_col_pos = {str(c): j for j, c in enumerate(vol_aligned.columns)}
+    else:
+        vol_np = None
+        vol_col_pos = {}
+
+    n_dates = len(index)
+    assets_list: list[object] = [pd.NA] * n_dates
+    weights_arr = np.full(n_dates, np.nan, dtype=np.float64)
     event_holdings: dict[pd.Timestamp, dict[str, float]] = {}
-    history: list[dict[str, object]] = []
+
+    hist_selected_asset: list[str] = []
+    hist_risk_on: list[bool] = []
+    hist_target_weight: list[float] = []
+    hist_event: list[bool] = []
+    hist_selected_ranks: list[str] = []
+
     held: list[str] = []
     previous: dict[str, float] = {}
 
-    for signal_date in index:
-        signal_date = pd.Timestamp(signal_date)
-        scores = (
-            pd.to_numeric(signal_panel.loc[signal_date], errors="coerce")
-            .replace([np.inf, -np.inf], np.nan)
-            .dropna()
-            if signal_date in signal_panel.index
-            else pd.Series(dtype=float)
-        )
-        risk_on = bool(gate.get(signal_date, False))
-        ranked: list[str] = []
-        scheduled = ((signal_date - start).days % spec.rebalance_days) == phase_offset
-        if scores.empty or not risk_on:
+    for i in range(n_dates):
+        signal_date = pd.Timestamp(index[i])
+        ranked = ranked_by_i[i]
+        smap = scores_by_i[i]
+        risk_on = bool(gate_arr[i])
+        scheduled = bool(days_mod[i])
+        if not ranked or not risk_on:
             held = []
+            active_ranked: list[str] = []
         else:
-            ranked = [str(asset) for asset in scores.sort_values(ascending=False, kind="mergesort").index]
+            active_ranked = ranked
             # Strict point-in-time membership: sold the day it leaves the Top20.
-            held = [asset for asset in held if asset in scores.index]
+            held = [asset for asset in held if asset in smap]
             if scheduled:
                 band = set(ranked[: spec.hold_rank])
                 held = [asset for asset in held if asset in band]
@@ -512,56 +604,67 @@ def _build_multi_asset_sleeve_targets(
                 if asset not in held:
                     held.append(asset)
 
-        scale = 1.0 if gate_exposure is None else float(gate_exposure.get(signal_date, 0.0))
-        if dispersion_multiplier is not None:
-            factor = float(dispersion_multiplier.get(signal_date, 1.0))
-            scale *= factor if np.isfinite(factor) else 1.0
-        if exposure_multiplier is not None:
-            factor = float(exposure_multiplier.get(signal_date, 1.0))
-            scale *= factor if np.isfinite(factor) else 1.0
+        scale = 1.0 if gate_exp_arr is None else float(gate_exp_arr[i])
+        if disp_arr is not None:
+            factor = float(disp_arr[i])
+            scale *= factor if math.isfinite(factor) else 1.0
+        if exp_arr is not None:
+            factor = float(exp_arr[i])
+            scale *= factor if math.isfinite(factor) else 1.0
+
         desired: dict[str, float] = {}
         for asset in held:
             if not spec.use_volatility_target:
                 exposure = 1.0
+            elif vol_np is None or asset not in vol_col_pos:
+                exposure = 0.0
             else:
-                assert volatility is not None
-                exposure = _desired_exposure(
-                    volatility,
-                    signal_date,
-                    asset,
-                    target_volatility=spec.target_volatility,
-                )
+                dv = float(vol_np[i, vol_col_pos[asset]])
+                if not math.isfinite(dv):
+                    exposure = 0.0
+                elif dv <= 0.0:
+                    exposure = 1.0
+                else:
+                    exposure = min(1.0, float(spec.target_volatility) / dv)
             desired[asset] = exposure * scale / count
+
+        total_w = float(sum(desired.values()))
         event = set(desired) != set(previous) or any(
             abs(desired[asset] - previous[asset]) > spec.weight_tolerance for asset in desired
         )
         if event:
-            assets.loc[signal_date] = "__multi__" if desired else "__cash__"
-            weights.loc[signal_date] = float(sum(desired.values()))
+            assets_list[i] = "__multi__" if desired else "__cash__"
+            weights_arr[i] = total_w
             event_holdings[signal_date] = dict(desired)
             previous = dict(desired)
 
-        row: dict[str, object] = {
-            "signal_date": signal_date,
-            "signal_name": signal_name,
-            "phase_offset": phase_offset,
-            "selected_asset": "|".join(held),
-            "selected_rank": None,
-            "selected_score": None,
-            "risk_on": risk_on,
-            "target_weight": float(sum(desired.values())),
-            "event": event,
-            "selected_ranks": "|".join(str(ranked.index(asset) + 1) for asset in held if asset in ranked),
-        }
-        if gate_exposure is not None:
-            row["gate_exposure"] = float(gate_exposure.get(signal_date, 0.0))
-        if breadth is not None and spec.breadth_threshold is not None:
-            row["breadth"] = float(pd.to_numeric(breadth, errors="coerce").get(signal_date, np.nan))
-        if dispersion_multiplier is not None:
-            row["dispersion_multiplier"] = float(dispersion_multiplier.get(signal_date, 1.0))
-        if exposure_multiplier is not None:
-            row["exposure_multiplier"] = float(exposure_multiplier.get(signal_date, 1.0))
-        history.append(row)
+        rank_pos = {a: r_idx + 1 for r_idx, a in enumerate(active_ranked)} if active_ranked else {}
+        hist_selected_asset.append("|".join(held))
+        hist_risk_on.append(risk_on)
+        hist_target_weight.append(total_w)
+        hist_event.append(event)
+        hist_selected_ranks.append("|".join(str(rank_pos[a]) for a in held if a in rank_pos))
+
+    hist_cols: dict[str, object] = {
+        "signal_date": [pd.Timestamp(d) for d in index],
+        "signal_name": [signal_name] * n_dates,
+        "phase_offset": [phase_offset] * n_dates,
+        "selected_asset": hist_selected_asset,
+        "selected_rank": [None] * n_dates,
+        "selected_score": [None] * n_dates,
+        "risk_on": hist_risk_on,
+        "target_weight": hist_target_weight,
+        "event": hist_event,
+        "selected_ranks": hist_selected_ranks,
+    }
+    if gate_exp_arr is not None:
+        hist_cols["gate_exposure"] = gate_exp_arr.tolist()
+    if breadth_arr is not None:
+        hist_cols["breadth"] = breadth_arr.tolist()
+    if disp_arr is not None:
+        hist_cols["dispersion_multiplier"] = disp_arr.tolist()
+    if exp_arr is not None:
+        hist_cols["exposure_multiplier"] = exp_arr.tolist()
 
     holdings = pd.Series(
         list(event_holdings.values()),
@@ -571,9 +674,9 @@ def _build_multi_asset_sleeve_targets(
     return SleeveTargets(
         signal_name=signal_name,
         phase_offset=phase_offset,
-        assets=assets,
-        weights=weights,
-        selection_history=pd.DataFrame(history),
+        assets=pd.Series(assets_list, index=index, dtype="object"),
+        weights=pd.Series(weights_arr, index=index, dtype=float),
+        selection_history=pd.DataFrame(hist_cols),
         holdings=holdings,
     )
 
@@ -589,17 +692,12 @@ def build_sleeve_targets(
     breadth: pd.Series | None = None,
     dispersion_multiplier: pd.Series | None = None,
     exposure_multiplier: pd.Series | None = None,
+    _precomputed_volatility: pd.DataFrame | None = None,
+    _precomputed_rankings: tuple[list[list[str]], list[dict[str, float]]] | None = None,
+    _precomputed_gate: tuple[pd.Series, pd.Series | None] | None = None,
+    _precomputed_trend: pd.DataFrame | None = None,
 ) -> SleeveTargets:
-    """Build sparse target events for one signal and one phase offset.
-
-    ``breadth`` (from ``top20_breadth``) is required when the spec sets
-    ``breadth_threshold`` and ignored otherwise.  ``dispersion_multiplier``
-    (from ``dispersion_exposure``) scales every sleeve weight when the spec
-    sets ``dispersion_target_percentile`` and is ignored otherwise.
-    ``exposure_multiplier`` is an independent book-level de-risking overlay
-    (e.g. from ``exposure_multiplier``) that is multiplied on top of the
-    dispersion factor and ignored when ``None``.
-    """
+    """Build sparse target events for one signal and one phase offset."""
     if phase_offset not in spec.phase_offsets:
         raise ValueError("phase_offset must be present in spec.phase_offsets")
     if spec.breadth_threshold is not None and breadth is None:
@@ -609,11 +707,19 @@ def build_sleeve_targets(
         return SleeveTargets(signal_name, phase_offset, empty, empty, pd.DataFrame())
 
     start = pd.Timestamp(index[0]).normalize()
-    gate, gate_exposure = _risk_gate(market, index, spec, breadth)
+    gate, gate_exposure = (
+        _precomputed_gate
+        if _precomputed_gate is not None
+        else _risk_gate(market, index, spec, breadth)
+    )
     volatility = (
-        realized_volatility(market.price, window=spec.vol_window).reindex(index)
-        if spec.use_volatility_target
-        else None
+        _precomputed_volatility
+        if _precomputed_volatility is not None
+        else (
+            realized_volatility(market.price, window=spec.vol_window).reindex(index)
+            if spec.use_volatility_target
+            else None
+        )
     )
     if spec.holdings_per_sleeve > 1:
         return _build_multi_asset_sleeve_targets(
@@ -628,18 +734,75 @@ def build_sleeve_targets(
             volatility=volatility,
             dispersion_multiplier=dispersion_multiplier,
             exposure_multiplier=exposure_multiplier,
+            _precomputed_rankings=_precomputed_rankings,
         )
+
     if spec.use_asset_trend_filter:
-        asset_ma = market.price.rolling(
-            spec.asset_ma_window,
-            min_periods=spec.asset_ma_window,
-        ).mean()
-        asset_trend = (market.price > asset_ma).reindex(index, fill_value=False).astype(bool)
+        if _precomputed_trend is not None:
+            asset_trend = _precomputed_trend
+        else:
+            asset_ma = market.price.rolling(
+                spec.asset_ma_window,
+                min_periods=spec.asset_ma_window,
+            ).mean()
+            asset_trend = (market.price > asset_ma).reindex(index, fill_value=False).astype(bool)
+        trend_np: np.ndarray | None = asset_trend.to_numpy(dtype=bool)
+        trend_col_pos = {str(c): j for j, c in enumerate(asset_trend.columns)}
     else:
-        asset_trend = None
-    assets = pd.Series(pd.NA, index=index, dtype="object")
-    weights = pd.Series(np.nan, index=index, dtype=float)
-    history: list[dict[str, object]] = []
+        trend_np = None
+        trend_col_pos = {}
+
+    ranked_by_i, scores_by_i = (
+        _precomputed_rankings
+        if _precomputed_rankings is not None
+        else _preextract_panel_rankings(signal_panel, index)
+    )
+    days_mod = (((index - start).days.to_numpy() % spec.rebalance_days) == phase_offset)
+    gate_arr = gate.reindex(index, fill_value=False).to_numpy(dtype=bool)
+    gate_exp_arr = (
+        gate_exposure.reindex(index, fill_value=0.0).to_numpy(dtype=np.float64)
+        if gate_exposure is not None
+        else None
+    )
+    breadth_arr = (
+        pd.to_numeric(breadth, errors="coerce").reindex(index).to_numpy(dtype=np.float64)
+        if breadth is not None and spec.breadth_threshold is not None
+        else None
+    )
+    disp_arr = (
+        dispersion_multiplier.reindex(index, fill_value=1.0).to_numpy(dtype=np.float64)
+        if dispersion_multiplier is not None
+        else None
+    )
+    exp_arr = (
+        exposure_multiplier.reindex(index, fill_value=1.0).to_numpy(dtype=np.float64)
+        if exposure_multiplier is not None
+        else None
+    )
+
+    if spec.use_volatility_target and volatility is not None:
+        vol_aligned = volatility.reindex(index)
+        vol_np: np.ndarray | None = vol_aligned.to_numpy(dtype=np.float64)
+        vol_col_pos = {str(c): j for j, c in enumerate(vol_aligned.columns)}
+    else:
+        vol_np = None
+        vol_col_pos = {}
+
+    price_aligned = market.price.reindex(index)
+    price_np = price_aligned.to_numpy(dtype=np.float64)
+    price_col_pos = {str(c): j for j, c in enumerate(price_aligned.columns)}
+
+    n_dates = len(index)
+    assets_list: list[object] = [pd.NA] * n_dates
+    weights_arr = np.full(n_dates, np.nan, dtype=np.float64)
+
+    hist_selected_asset: list[str] = []
+    hist_selected_rank: list[int | None] = []
+    hist_selected_score: list[float | None] = []
+    hist_risk_on: list[bool] = []
+    hist_target_weight: list[float] = []
+    hist_event: list[bool] = []
+
     selected: str | None = None
     previous_asset: str | None = None
     previous_weight = 0.0
@@ -648,47 +811,44 @@ def build_sleeve_targets(
     entry_price: float | None = None
     high_watermark: float | None = None
 
-    def _price(asset: str, date: pd.Timestamp) -> float | None:
-        if asset not in market.price.columns or date not in market.price.index:
+    def _price(i: int, asset: str) -> float | None:
+        pj = price_col_pos.get(asset)
+        if pj is None:
             return None
-        value = float(market.price.at[date, asset])
-        return value if np.isfinite(value) and value > 0.0 else None
+        value = float(price_np[i, pj])
+        return value if math.isfinite(value) and value > 0.0 else None
 
-    for signal_date in index:
-        signal_date = pd.Timestamp(signal_date)
+    def _trend_ok(i: int, asset: str) -> bool:
+        if trend_np is None:
+            return True
+        tj = trend_col_pos.get(asset)
+        return bool(tj is not None and trend_np[i, tj])
+
+    for i in range(n_dates):
         stopped_today = False
-        scores = (
-            pd.to_numeric(signal_panel.loc[signal_date], errors="coerce")
-            .replace([np.inf, -np.inf], np.nan)
-            .dropna()
-            if signal_date in signal_panel.index
-            else pd.Series(dtype=float)
-        )
-        risk_on = bool(gate.get(signal_date, False))
+        base_ranked = ranked_by_i[i]
+        smap = scores_by_i[i]
+        risk_on = bool(gate_arr[i])
         ranked: list[str] = []
         selected_rank: int | None = None
         selected_score: float | None = None
 
-        scheduled = ((signal_date - start).days % spec.rebalance_days) == phase_offset
-        if scores.empty or not risk_on:
+        scheduled = bool(days_mod[i])
+        if not base_ranked or not risk_on:
             selected = None
             stop_active = False
             tracked_asset = None
             entry_price = None
             high_watermark = None
         else:
-            ranked = scores.sort_values(ascending=False, kind="mergesort").index.tolist()
-            if asset_trend is not None and signal_date in asset_trend.index:
-                eligible = asset_trend.loc[signal_date].reindex(ranked).fillna(False).astype(bool)
-                ranked = [asset for asset in ranked if bool(eligible.get(asset, False))]
+            ranked = (
+                [asset for asset in base_ranked if _trend_ok(i, asset)]
+                if trend_np is not None
+                else base_ranked
+            )
 
-            # Stop-loss evaluation happens before selection changes, using the
-            # current close.  The resulting target is still executed T+1 by
-            # the production engine.  A stopped-out sleeve waits until its next
-            # scheduled check before re-entering, otherwise the stop would be
-            # immediately reversed on the following day.
             if selected is not None and spec.stop_loss_kind != "none":
-                current_price = _price(selected, signal_date)
+                current_price = _price(i, selected)
                 if current_price is not None:
                     if tracked_asset != selected:
                         tracked_asset = selected
@@ -707,15 +867,9 @@ def build_sleeve_targets(
                         high_watermark = None
 
             if selected is not None and (
-                selected not in scores.index
-                or (
-                    asset_trend is not None
-                    # Row lookup: ``DataFrame.get(date)`` would look up a
-                    # column and always report the holding as below trend.
-                    and not bool(asset_trend.loc[signal_date].get(selected, False))
-                )
+                selected not in smap
+                or (trend_np is not None and not _trend_ok(i, selected))
             ):
-                # Strict point-in-time membership and absolute-trend exit.
                 selected = None
                 tracked_asset = None
                 entry_price = None
@@ -732,9 +886,6 @@ def build_sleeve_targets(
                         stop_active = False
                         selected = str(ranked[0])
                 else:
-                    # Re-entry follows the already-confirmed risk gate.  The
-                    # phase offsets diversify ranking switches, but adding an
-                    # extra cash delay after risk-on has no external evidence.
                     selected = str(ranked[0])
             elif scheduled and selected not in ranked[: spec.hold_rank]:
                 selected = str(ranked[0])
@@ -744,73 +895,77 @@ def build_sleeve_targets(
 
             if selected is not None and tracked_asset != selected:
                 tracked_asset = selected
-                entry_price = _price(selected, signal_date)
+                entry_price = _price(i, selected)
                 high_watermark = entry_price
 
         if selected is None:
             desired_weight = 0.0
         elif not spec.use_volatility_target:
             desired_weight = 1.0
+        elif vol_np is None or selected not in vol_col_pos:
+            desired_weight = 0.0
         else:
-            assert volatility is not None
-            desired_weight = _desired_exposure(
-                volatility,
-                signal_date,
-                selected,
-                target_volatility=spec.target_volatility,
-            )
-        if gate_exposure is not None:
-            # H2: the sleeve holds g(D) of its volatility-scaled weight.
-            desired_weight *= float(gate_exposure.get(signal_date, 0.0))
-        if dispersion_multiplier is not None:
-            # H5: scale by the point-in-time dispersion-targeting factor.
-            factor = float(dispersion_multiplier.get(signal_date, 1.0))
-            desired_weight *= factor if np.isfinite(factor) else 1.0
-        if exposure_multiplier is not None:
-            # Book-level de-risking overlay (e.g. H6 funding state).
-            factor = float(exposure_multiplier.get(signal_date, 1.0))
-            desired_weight *= factor if np.isfinite(factor) else 1.0
+            dv = float(vol_np[i, vol_col_pos[selected]])
+            if not math.isfinite(dv):
+                desired_weight = 0.0
+            elif dv <= 0.0:
+                desired_weight = 1.0
+            else:
+                desired_weight = min(1.0, float(spec.target_volatility) / dv)
+
+        if gate_exp_arr is not None:
+            desired_weight *= float(gate_exp_arr[i])
+        if disp_arr is not None:
+            factor = float(disp_arr[i])
+            desired_weight *= factor if math.isfinite(factor) else 1.0
+        if exp_arr is not None:
+            factor = float(exp_arr[i])
+            desired_weight *= factor if math.isfinite(factor) else 1.0
+
         event = selected != previous_asset or abs(desired_weight - previous_weight) > spec.weight_tolerance
         if event:
-            assets.loc[signal_date] = selected if selected is not None else "__cash__"
-            weights.loc[signal_date] = desired_weight
+            assets_list[i] = selected if selected is not None else "__cash__"
+            weights_arr[i] = desired_weight
             previous_asset = selected
             previous_weight = desired_weight
 
         if selected is not None and selected in ranked:
-            # Rank within the score ordering the hold rule compares against
-            # (after the optional absolute-trend filter), not the column order
-            # of the signal panel.
             selected_rank = ranked.index(selected) + 1
-            selected_score = float(scores.loc[selected])
-        row: dict[str, object] = {
-            "signal_date": signal_date,
-            "signal_name": signal_name,
-            "phase_offset": phase_offset,
-            "selected_asset": selected or "",
-            "selected_rank": selected_rank,
-            "selected_score": selected_score,
-            "risk_on": risk_on,
-            "target_weight": desired_weight,
-            "event": event,
-        }
-        # Opt-in audit columns; the champion's history keeps its columns.
-        if gate_exposure is not None:
-            row["gate_exposure"] = float(gate_exposure.get(signal_date, 0.0))
-        if breadth is not None and spec.breadth_threshold is not None:
-            row["breadth"] = float(pd.to_numeric(breadth, errors="coerce").get(signal_date, np.nan))
-        if dispersion_multiplier is not None:
-            row["dispersion_multiplier"] = float(dispersion_multiplier.get(signal_date, 1.0))
-        if exposure_multiplier is not None:
-            row["exposure_multiplier"] = float(exposure_multiplier.get(signal_date, 1.0))
-        history.append(row)
+            selected_score = smap[selected]
+
+        hist_selected_asset.append(selected or "")
+        hist_selected_rank.append(selected_rank)
+        hist_selected_score.append(selected_score)
+        hist_risk_on.append(risk_on)
+        hist_target_weight.append(desired_weight)
+        hist_event.append(event)
+
+    hist_cols: dict[str, object] = {
+        "signal_date": [pd.Timestamp(d) for d in index],
+        "signal_name": [signal_name] * n_dates,
+        "phase_offset": [phase_offset] * n_dates,
+        "selected_asset": hist_selected_asset,
+        "selected_rank": hist_selected_rank,
+        "selected_score": hist_selected_score,
+        "risk_on": hist_risk_on,
+        "target_weight": hist_target_weight,
+        "event": hist_event,
+    }
+    if gate_exp_arr is not None:
+        hist_cols["gate_exposure"] = gate_exp_arr.tolist()
+    if breadth_arr is not None:
+        hist_cols["breadth"] = breadth_arr.tolist()
+    if disp_arr is not None:
+        hist_cols["dispersion_multiplier"] = disp_arr.tolist()
+    if exp_arr is not None:
+        hist_cols["exposure_multiplier"] = exp_arr.tolist()
 
     return SleeveTargets(
         signal_name=signal_name,
         phase_offset=phase_offset,
-        assets=assets,
-        weights=weights,
-        selection_history=pd.DataFrame(history),
+        assets=pd.Series(assets_list, index=index, dtype="object"),
+        weights=pd.Series(weights_arr, index=index, dtype=float),
+        selection_history=pd.DataFrame(hist_cols),
     )
 
 
@@ -907,9 +1062,26 @@ def build_phase_momentum_targets(
         if spec.dispersion_target_percentile is not None
         else None
     )
+    gate_pair = _risk_gate(market, index, spec, breadth)
+    volatility = (
+        realized_volatility(market.price, window=spec.vol_window).reindex(index)
+        if spec.use_volatility_target
+        else None
+    )
+    asset_trend = (
+        (
+            market.price
+            > market.price.rolling(spec.asset_ma_window, min_periods=spec.asset_ma_window).mean()
+        )
+        .reindex(index, fill_value=False)
+        .astype(bool)
+        if spec.use_asset_trend_filter
+        else None
+    )
     sleeve_targets: list[SleeveTargets] = []
     for signal_spec in signal_specs:
         panel = build_signal_panel(market, universe, signal_spec, include_btc=include_btc)
+        pre_rankings = _preextract_panel_rankings(panel, index)
         for offset in spec.phase_offsets:
             sleeve_targets.append(
                 build_sleeve_targets(
@@ -922,6 +1094,10 @@ def build_phase_momentum_targets(
                     breadth=breadth,
                     dispersion_multiplier=dispersion_multiplier,
                     exposure_multiplier=exposure_multiplier,
+                    _precomputed_volatility=volatility,
+                    _precomputed_rankings=pre_rankings,
+                    _precomputed_gate=gate_pair,
+                    _precomputed_trend=asset_trend,
                 )
             )
 
@@ -986,29 +1162,66 @@ def build_parameter_ensemble_targets(
         )
         for signal_spec in signal_specs
     }
+    pre_rankings_by_signal = {
+        signal_spec.name: _preextract_panel_rankings(signal_panels[signal_spec.name], index)
+        for signal_spec in signal_specs
+    }
     breadth_by_window = {
         spec.breadth_ma_window: top20_breadth(market, universe, index, ma_window=spec.breadth_ma_window)
         for spec in parameter_specs
         if spec.breadth_threshold is not None
     }
+    dispersion_series_cache: dict[int, pd.Series] = {}
     dispersion_cache: dict[tuple[int, float, int], pd.Series] = {}
     dispersion_by_spec: dict[int, pd.Series | None] = {}
     for position, spec in enumerate(parameter_specs):
         if spec.dispersion_target_percentile is None:
             dispersion_by_spec[position] = None
             continue
+        if spec.dispersion_window not in dispersion_series_cache:
+            dispersion_series_cache[spec.dispersion_window] = top20_dispersion(
+                market, universe, index, window=spec.dispersion_window
+            )
         key = (spec.dispersion_window, spec.dispersion_target_percentile, spec.dispersion_lookback)
         if key not in dispersion_cache:
             dispersion_cache[key] = dispersion_exposure(
-                top20_dispersion(market, universe, index, window=spec.dispersion_window),
+                dispersion_series_cache[spec.dispersion_window],
                 percentile=spec.dispersion_target_percentile,
                 lookback=spec.dispersion_lookback,
             )
         dispersion_by_spec[position] = dispersion_cache[key]
+    volatility_cache: dict[int, pd.DataFrame] = {}
+    trend_cache: dict[int, pd.DataFrame] = {}
     sleeve_targets: list[SleeveTargets] = []
     for position, spec in enumerate(parameter_specs):
+        breadth = (
+            breadth_by_window.get(spec.breadth_ma_window)
+            if spec.breadth_threshold is not None
+            else None
+        )
+        gate_pair = _risk_gate(market, index, spec, breadth)
+        if spec.use_volatility_target:
+            if spec.vol_window not in volatility_cache:
+                volatility_cache[spec.vol_window] = realized_volatility(
+                    market.price, window=spec.vol_window
+                ).reindex(index)
+            vol_df: pd.DataFrame | None = volatility_cache[spec.vol_window]
+        else:
+            vol_df = None
+        if spec.use_asset_trend_filter:
+            if spec.asset_ma_window not in trend_cache:
+                asset_ma = market.price.rolling(
+                    spec.asset_ma_window, min_periods=spec.asset_ma_window
+                ).mean()
+                trend_cache[spec.asset_ma_window] = (
+                    (market.price > asset_ma).reindex(index, fill_value=False).astype(bool)
+                )
+            trend_df: pd.DataFrame | None = trend_cache[spec.asset_ma_window]
+        else:
+            trend_df = None
         for signal_spec in signal_specs:
             panel = signal_panels[signal_spec.name]
+            pre_rankings = pre_rankings_by_signal[signal_spec.name]
             for offset in spec.phase_offsets:
                 sleeve_targets.append(
                     build_sleeve_targets(
@@ -1018,11 +1231,13 @@ def build_parameter_ensemble_targets(
                         spec,
                         signal_name=signal_spec.name,
                         phase_offset=offset,
-                        breadth=breadth_by_window.get(spec.breadth_ma_window)
-                        if spec.breadth_threshold is not None
-                        else None,
+                        breadth=breadth,
                         dispersion_multiplier=dispersion_by_spec[position],
                         exposure_multiplier=exposure_multiplier,
+                        _precomputed_volatility=vol_df,
+                        _precomputed_rankings=pre_rankings,
+                        _precomputed_gate=gate_pair,
+                        _precomputed_trend=trend_df,
                     )
                 )
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import pytest
@@ -109,8 +110,12 @@ def _write_fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
             "entry_price": [10.0, 160.0 / 15.0, 20.0],
             "notional": [100.0, 180.0, 80.0],
             "margin": [20.0, 31.9, 16.0],
-            "margin_ratio": [0.2, 31.9 / 180.0, 0.2],
-            "liquidation_price": [2.0, 2.0, 36.0],
+            "margin_ratio": [0.2, 31.9 / 160.0, 0.2],
+            "liquidation_price": [
+                10.0 * (1.0 - 0.2) / 0.99,
+                (160.0 / 15.0) * (1.0 - 31.9 / 160.0) / 0.99,
+                20.0 * (1.0 + 0.2) / 1.01,
+            ],
         }
     ).to_csv(output / "oos_positions.csv", index=False)
 
@@ -171,7 +176,7 @@ def _write_fixture(tmp_path: Path) -> tuple[Path, Path, Path]:
     return output, raw, raw / "symbol_map.csv"
 
 
-def _audit(output: Path, raw: Path, symbol_map: Path) -> dict:
+def _audit(output: Path, raw: Path, symbol_map: Path) -> dict[str, Any]:
     return audit_artifacts(
         output_dir=output,
         raw_dir=raw,
@@ -182,8 +187,8 @@ def _audit(output: Path, raw: Path, symbol_map: Path) -> dict:
     )
 
 
-def _failed_names(result: dict) -> set[str]:
-    return {item["name"] for item in result["hard_failures"]}
+def _failed_names(result: dict[str, Any]) -> set[str]:
+    return {str(item["name"]) for item in result["hard_failures"]}
 
 
 def test_declared_funding_hour_mark_carry_is_replayed_and_verified(tmp_path: Path) -> None:

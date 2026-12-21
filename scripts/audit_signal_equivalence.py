@@ -22,7 +22,7 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
-from typing import Mapping
+from typing import Any, Mapping
 
 import pandas as pd
 
@@ -33,7 +33,7 @@ for path in (PROJECT_ROOT, SRC_DIR):
         sys.path.insert(0, str(path))
 
 from atlas20.derivatives.live_chain import live_track_profile  # noqa: E402
-from atlas20.logging_utils import ensure_dir  # noqa: E402
+from atlas20.logging_utils import atomic_write_text, ensure_dir  # noqa: E402
 
 from scripts.audit_live_track import (  # noqa: E402
     _load_acknowledged_restatements,
@@ -435,7 +435,7 @@ def _manifest_execution_model_issues(manifest: Mapping[str, object]) -> list[str
             f"{manifest.get('execution_price_model')!r}"
         )
     try:
-        downgrade_count = int(manifest.get("fill_downgrade_count") or 0)
+        downgrade_count = int(str(manifest.get("fill_downgrade_count") or 0))
     except (TypeError, ValueError):
         downgrade_count = -1
     if downgrade_count != 0:
@@ -446,7 +446,7 @@ def _manifest_execution_model_issues(manifest: Mapping[str, object]) -> list[str
     if not str(manifest.get("market_fill_fingerprint") or "").startswith("sha256:"):
         issues.append("manifest has no market_fill_fingerprint")
     try:
-        stop_count = int(manifest.get("stop_event_count") or 0)
+        stop_count = int(str(manifest.get("stop_event_count") or 0))
     except (TypeError, ValueError):
         stop_count = -1
     if stop_count < 0:
@@ -540,7 +540,7 @@ def main(argv: list[str] | None = None) -> int:
     comparison = _compare_target_ledgers(frozen, replay)
     execution_passed = execution_issues is not None and not execution_issues
 
-    state_payload: object | None = None
+    state_payload: Any = None
     state_read_issue: str | None = None
     if args.execution_state_file is not None:
         try:
@@ -549,7 +549,7 @@ def main(argv: list[str] | None = None) -> int:
             )
         except (OSError, json.JSONDecodeError) as exc:
             state_read_issue = f"执行状态不可读：{exc}"
-    acknowledged_payload: object | None = None
+    acknowledged_payload: Any = None
     if args.acknowledged_restatements is not None:
         try:
             acknowledged_payload = json.loads(
@@ -581,7 +581,7 @@ def main(argv: list[str] | None = None) -> int:
         and not execution_model_issues
         and not restatement_issues
     )
-    payload = {
+    payload: dict[str, Any] = {
         "spec": spec,
         "expected_spec": expected_spec,
         "end_date": end_date,
@@ -600,8 +600,9 @@ def main(argv: list[str] | None = None) -> int:
         "passed": passed,
     }
     output = ensure_dir(args.json_out.parent)
-    (output / args.json_out.name).write_text(
-        json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False),
+    atomic_write_text(
+        output / args.json_out.name,
+        json.dumps(payload, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
 

@@ -17,12 +17,13 @@ day rather than silently carrying the last settlement forever.
 from __future__ import annotations
 
 import argparse
+import copy
 import hashlib
 import json
 from pathlib import Path
 import sys
 from datetime import date, datetime, timezone
-from typing import Iterable, Mapping
+from typing import Any, Iterable, Mapping
 
 import numpy as np
 import pandas as pd
@@ -45,7 +46,9 @@ from atlas20.derivatives.live_chain import (  # noqa: E402
     file_sha256,
 )
 from atlas20.derivatives.signals import (  # noqa: E402
+    build_short_episode_block_windows,
     combine_long_with_cash_budgeted_short,
+    normalize_funding_rates_to_daily_carry,
     scale_long_targets,
 )
 from atlas20.derivatives.top50_readiness import (
@@ -155,6 +158,16 @@ def _as_utc(value: object) -> pd.Timestamp:
     if stamp.tzinfo is None:
         return stamp.tz_localize("UTC")
     return stamp.tz_convert("UTC")
+
+
+def _as_utc_index(index: pd.Index) -> pd.DatetimeIndex:
+    if isinstance(index, pd.DatetimeIndex):
+        if index.tz is None:
+            return index.tz_localize("UTC")
+        if str(index.tz) == "UTC":
+            return index
+        return index.tz_convert("UTC")
+    return pd.DatetimeIndex([_as_utc(value) for value in index])
 
 
 def _execution_hint(
@@ -300,6 +313,26 @@ def _shadow_targets(
             )
         previous = target
 
+    if not rows and targets:
+        latest_signal = max(_as_utc(raw_signal) for raw_signal in targets)
+        rows.append(
+            {
+                "signal_date": latest_signal,
+                "execution_hint": _execution_hint(
+                    latest_signal,
+                    execution_hour=execution_hour,
+                    execution_minute=execution_minute,
+                ),
+                "asset": "bitcoin",
+                "side": "flat",
+                "target_weight": 0.0,
+                "target_notional_per_1k": 0.0,
+                "change_weight": 0.0,
+                "change_notional_per_1k": 0.0,
+                "action": "HOLD",
+            }
+        )
+
     return pd.DataFrame(rows, columns=_TARGET_COLUMNS)
 
 
@@ -309,7 +342,7 @@ def _mark_coverage(
     *,
     start: pd.Timestamp,
     end: pd.Timestamp,
-) -> dict[str, object]:
+) -> dict[str, Any]:
     """Measure hourly mark coverage over each asset's available history.
 
     Assets enter the point-in-time universe at different times.  Counting the
@@ -329,8 +362,13 @@ def _mark_coverage(
     gap_event_count = 0
     two_hour_gap_count = 0
     for frame in marks.values():
-        index = pd.DatetimeIndex([_as_utc(value) for value in frame.index])
-        index = index[(index >= start) & (index < end)].drop_duplicates().sort_values()
+        idx = _as_utc_index(frame.index)
+        if idx.is_monotonic_increasing and not idx.has_duplicates:
+            lo = int(idx.searchsorted(start, side="left"))
+            hi = int(idx.searchsorted(end, side="left"))
+            index = idx[lo:hi]
+        else:
+            index = idx[(idx >= start) & (idx < end)].drop_duplicates().sort_values()
         if index.empty:
             continue
         assets_with_observations += 1
@@ -338,8 +376,8 @@ def _mark_coverage(
         # last observed mark.  Count only the interval in which it actually
         # has observations; otherwise a normal end-of-series is misreported as
         # thousands of provider gap hours.
-        observed_end = min(end, index.max() + pd.Timedelta(hours=1))
-        expected = pd.date_range(index.min(), observed_end, freq="h", inclusive="left")
+        observed_end = min(end, index[-1] + pd.Timedelta(hours=1))
+        expected = pd.date_range(index[0], observed_end, freq="h", inclusive="left")
         expected_hours = max(expected_hours, len(expected))
         expected_asset_hours_sum += len(expected)
         missing = expected.difference(index)
@@ -347,7 +385,7 @@ def _mark_coverage(
             assets_with_gaps += 1
             missing_hours += len(missing)
         if len(index) > 1:
-            gaps = index.to_series().diff().dropna().dt.total_seconds() / 3600.0
+            gaps = np.diff(index.as_unit("ns").asi8) / 3_600_000_000_000.0
             max_gap_hours = max(max_gap_hours, float(gaps.max()))
             material_gaps = gaps[gaps > 1.0]
             gap_event_count += int(len(material_gaps))
@@ -372,7 +410,7 @@ def _candle_tree_provenance(
     symbol_map: pd.DataFrame,
     *,
     candle_type: str,
-) -> dict[str, object]:
+) -> dict[str, Any]:
     """Hash every mapped candle file and report symbols without a local file.
 
     The live data audit fingerprints the *current* raw tree.  Historical
@@ -421,7 +459,7 @@ def _candle_tree_provenance(
 def _mark_tree_provenance(
     raw_dir: Path,
     symbol_map: pd.DataFrame,
-) -> dict[str, object]:
+) -> dict[str, Any]:
     """Backward-compatible mark-candle provenance record."""
 
     payload = _candle_tree_provenance(raw_dir, symbol_map, candle_type="mark")
@@ -438,7 +476,7 @@ def _load_market_fill_candles(
     symbol_map: pd.DataFrame,
     required_assets: Iterable[str] | None = None,
     require_all_mapped: bool = False,
-) -> tuple[dict[str, pd.DataFrame], dict[str, object]]:
+) -> tuple[dict[str, pd.DataFrame], dict[str, Any]]:
     """Load last-price candles for scheduled fills and fingerprint both trees."""
 
     execution = (
@@ -505,7 +543,7 @@ def _execution_mark_audit(
     execution_price_snap: str = "floor",
     max_lag_minutes: float = 60.0,
     start: pd.Timestamp | None = None,
-) -> dict[str, object]:
+) -> dict[str, Any]:
     """Check that every target change has a usable execution bar.
 
     ``_restrict_targets`` removes an asset when its own mark frame has no bar
@@ -522,6 +560,15 @@ def _execution_mark_audit(
     required_pair_count = 0
     missing: list[dict[str, str]] = []
     previous_assets: set[str] = set()
+    mark_indices: dict[str, pd.DatetimeIndex] = {
+        asset: (
+            idx if idx.is_monotonic_increasing else idx.sort_values()
+        )
+        for asset, frame in mark_candles.items()
+        for idx in (_as_utc_index(frame.index),)
+    }
+    empty_dt_index = pd.DatetimeIndex([], tz="UTC")
+    max_lag = pd.Timedelta(minutes=float(max_lag_minutes))
     for signal_time in sorted(targets):
         signal = _as_utc(signal_time)
         execution_time = _execution_hint(
@@ -542,26 +589,21 @@ def _execution_mark_audit(
         previous_assets = current_assets
         for asset in sorted(required_assets):
             required_pair_count += 1
-            frame = mark_candles.get(asset)
-            index = (
-                pd.DatetimeIndex([])
-                if frame is None
-                else pd.DatetimeIndex([_as_utc(value) for value in frame.index]).sort_values()
-            )
-            if execution_time in index:
+            index = mark_indices.get(asset, empty_dt_index)
+            pos = int(index.searchsorted(execution_time))
+            if pos < len(index) and index[pos] == execution_time:
                 exact_bar_count += 1
                 continue
-            max_lag = pd.Timedelta(minutes=float(max_lag_minutes))
             lag = None
             if execution_price_snap == "floor":
-                earlier = index[index <= execution_time]
-                if len(earlier):
-                    lag = execution_time - earlier[-1]
+                fpos = int(index.searchsorted(execution_time, side="right")) - 1
+                if fpos >= 0:
+                    lag = execution_time - index[fpos]
                 resolved = lag is not None and lag <= max_lag
             elif execution_price_snap == "ceil":
-                later = index[index >= execution_time]
-                if len(later):
-                    lag = later[0] - execution_time
+                cpos = int(index.searchsorted(execution_time, side="left"))
+                if cpos < len(index):
+                    lag = index[cpos] - execution_time
                 resolved = lag is not None and lag <= max_lag
             elif execution_price_snap == "exact":
                 resolved = False
@@ -638,12 +680,40 @@ def _merge_mark_maps(
     """Merge warmup history with OOS marks; execution marks win on overlap."""
     merged: dict[str, pd.DataFrame] = {}
     for asset in sorted(set(warmup) | set(execution)):
-        frames = [frame for frame in (warmup.get(asset), execution.get(asset)) if frame is not None]
-        if not frames:
+        raw_frames = [
+            frame
+            for frame in (warmup.get(asset), execution.get(asset))
+            if frame is not None
+        ]
+        if not raw_frames:
             continue
-        frame = pd.concat(frames)
-        frame.index = pd.DatetimeIndex([_as_utc(value) for value in frame.index])
-        frame = frame[~frame.index.duplicated(keep="last")].sort_index()
+        if len(raw_frames) == 1:
+            single = raw_frames[0]
+            idx = _as_utc_index(single.index)
+            if (
+                idx is single.index
+                and idx.is_monotonic_increasing
+                and not idx.has_duplicates
+            ):
+                merged[asset] = single.copy()
+            else:
+                frame = single.copy()
+                frame.index = idx
+                frame = frame[~frame.index.duplicated(keep="last")].sort_index()
+                merged[asset] = frame
+            continue
+        prepared_frames: list[pd.DataFrame] = []
+        for part in raw_frames:
+            idx = _as_utc_index(part.index)
+            if idx is part.index:
+                prepared_frames.append(part)
+            else:
+                part_copy = part.copy()
+                part_copy.index = idx
+                prepared_frames.append(part_copy)
+        frame = pd.concat(prepared_frames)
+        if frame.index.has_duplicates or not frame.index.is_monotonic_increasing:
+            frame = frame[~frame.index.duplicated(keep="last")].sort_index()
         merged[asset] = frame
     return merged
 
@@ -651,7 +721,7 @@ def _funding_last_timestamp(funding: pd.DataFrame) -> pd.Timestamp | None:
     """Latest settlement timestamp available in a funding panel, if any."""
     if funding.empty:
         return None
-    index = pd.DatetimeIndex([_as_utc(value) for value in funding.index])
+    index = _as_utc_index(funding.index)
     if index.empty:
         return None
     return pd.Timestamp(index.max())
@@ -682,8 +752,8 @@ def _cap_short_schedule_at_funding_end(
             kept[date] = target.astype(float)
         return dict(sorted(kept.items()))
     cutoff = funding_last.normalize()
-    dates = pd.DatetimeIndex([_as_utc(value) for value in calendar]).sort_values()
-    kept: dict[pd.Timestamp, pd.Series] = {}
+    dates = _as_utc_index(calendar).sort_values()
+    capped_kept: dict[pd.Timestamp, pd.Series] = {}
     for raw_date, raw_target in schedule.items():
         date = _as_utc(raw_date)
         if date <= cutoff:
@@ -691,17 +761,17 @@ def _cap_short_schedule_at_funding_end(
             target.index = target.index.astype(str)
             if target.isna().any() or not np.isfinite(target.to_numpy(dtype=float)).all():
                 raise ValueError("short targets must be finite")
-            kept[date] = target.astype(float)
+            capped_kept[date] = target.astype(float)
     flatten_dates = dates[dates > cutoff]
     if len(flatten_dates):
         flatten_date = pd.Timestamp(flatten_dates[0])
-        if flatten_date not in kept:
-            kept[flatten_date] = pd.Series(dtype=float)
-    return dict(sorted(kept.items()))
+        if flatten_date not in capped_kept:
+            capped_kept[flatten_date] = pd.Series(dtype=float)
+    return dict(sorted(capped_kept.items()))
 
 
 def _daily_frame(
-    result,
+    result: Any,
     *,
     start: pd.Timestamp,
     end_date: pd.Timestamp,
@@ -802,6 +872,26 @@ def _preserve_existing_target_events(
 
     existing_normalized = _normalized_target_event_frame(existing)
     rebuilt_normalized = _normalized_target_event_frame(rebuilt)
+    existing_is_cash_placeholder = bool(
+        not existing_normalized.empty
+        and (existing_normalized["side"] == "flat").all()
+        and (existing_normalized["action"] == "HOLD").all()
+        and (existing_normalized["target_weight"].abs() <= 1e-12).all()
+        and (existing_normalized["change_weight"].abs() <= 1e-12).all()
+    )
+    rebuilt_is_cash_placeholder = bool(
+        not rebuilt_normalized.empty
+        and (rebuilt_normalized["side"] == "flat").all()
+        and (rebuilt_normalized["action"] == "HOLD").all()
+        and (rebuilt_normalized["target_weight"].abs() <= 1e-12).all()
+        and (rebuilt_normalized["change_weight"].abs() <= 1e-12).all()
+    )
+    if existing_is_cash_placeholder and rebuilt_is_cash_placeholder:
+        if existing_normalized.equals(rebuilt_normalized):
+            return existing.copy(), False
+        return rebuilt.copy(), True
+    if existing_is_cash_placeholder and not rebuilt_normalized.empty:
+        return rebuilt.copy(), True
     existing_days = set(existing_normalized["signal_date"])
     rebuilt_days = set(rebuilt_normalized["signal_date"])
     missing = sorted(existing_days.difference(rebuilt_days))
@@ -914,8 +1004,8 @@ def _executable_universe_evidence(ready: ReadyTop20) -> dict[str, object]:
 
 
 def _executable_universe_history_evidence(
-    ready_by_date: Mapping[object, ReadyTop20],
-) -> dict[str, object]:
+    ready_by_date: Mapping[Any, ReadyTop20],
+) -> dict[str, Any]:
     """Serialize the complete archived READY membership used by the replay."""
 
     ordered = sorted(ready_by_date.values(), key=lambda ready: ready.as_of)
@@ -959,7 +1049,7 @@ def _resolve_venue_leverage(value: float) -> float:
     return resolved
 
 
-def _scale_short_config(config: Mapping[str, object], scale: float) -> dict[str, object]:
+def _scale_short_config(config: Mapping[str, Any], scale: float) -> dict[str, Any]:
     """Return a copy with only the short request weights scaled."""
 
     resolved = _resolve_short_scale(scale)
@@ -974,7 +1064,7 @@ def _scale_short_config(config: Mapping[str, object], scale: float) -> dict[str,
     return scaled
 
 
-def _apply_short_scale_in_place(config: dict[str, object], scale: float) -> None:
+def _apply_short_scale_in_place(config: dict[str, Any], scale: float) -> None:
     """Scale the two short weights without clearing the config prematurely."""
 
     scaled = _scale_short_config(config, scale)
@@ -1018,8 +1108,58 @@ def _contract_spec_provenance(contract_specs_from_symbol_map: bool) -> dict[str,
     }
 
 
-def _contract_specs_from_symbol_map(symbol_map: pd.DataFrame) -> dict[str, ContractSpec]:
-    """Build current-snapshot venue specs from the frozen symbol map."""
+def _contract_specs_from_symbol_map(
+    symbol_map: pd.DataFrame,
+    raw_dir: Path | None = None,
+) -> dict[str, ContractSpec]:
+    """Build current-snapshot venue specs from symbol_map and contracts.json."""
+
+    contracts_by_symbol: dict[str, Mapping[str, Any]] = {}
+    if raw_dir is not None:
+        contracts_path = Path(raw_dir) / "contracts.json"
+        if contracts_path.is_file():
+            try:
+                payload = json.loads(contracts_path.read_text(encoding="utf-8"))
+                rows = (
+                    payload.get("data", [])
+                    if isinstance(payload, Mapping)
+                    else payload
+                    if isinstance(payload, list)
+                    else []
+                )
+                for item in rows:
+                    if isinstance(item, Mapping):
+                        sym = str(item.get("symbol") or "").strip().upper()
+                        if sym:
+                            contracts_by_symbol[sym] = item
+            except (OSError, json.JSONDecodeError):
+                contracts_by_symbol = {}
+
+    def _opt_float(row: Mapping[str, Any], *keys: str) -> float:
+        for key in keys:
+            val = row.get(key)
+            if val in (None, ""):
+                continue
+            try:
+                num = float(val)
+            except (TypeError, ValueError):
+                continue
+            if np.isfinite(num) and num > 0.0:
+                return num
+        return 0.0
+
+    def _opt_int(row: Mapping[str, Any], *keys: str) -> int | None:
+        for key in keys:
+            val = row.get(key)
+            if val in (None, ""):
+                continue
+            try:
+                parsed = int(val)
+            except (TypeError, ValueError):
+                continue
+            if parsed >= 0:
+                return parsed
+        return None
 
     specs: dict[str, ContractSpec] = {}
     for record in symbol_map.to_dict("records"):
@@ -1039,10 +1179,23 @@ def _contract_specs_from_symbol_map(symbol_map: pd.DataFrame) -> dict[str, Contr
             continue
         if not np.isfinite(min_usdt) or min_usdt <= 0.0:
             continue
+        raw_contract = contracts_by_symbol.get(symbol.upper(), {})
+        min_order_qty = _opt_float(raw_contract, "minTradeNum", "minOrderQty")
+        quantity_precision = _opt_int(raw_contract, "volumePlace", "quantityPrecision")
+        price_precision = _opt_int(raw_contract, "pricePlace", "pricePrecision")
+        end_step = _opt_float(raw_contract, "priceEndStep")
+        if end_step > 0.0 and price_precision is not None:
+            price_multiplier = end_step * (10.0 ** (-int(price_precision)))
+        else:
+            price_multiplier = _opt_float(raw_contract, "priceMultiplier")
         specs[asset] = ContractSpec(
             symbol=symbol,
+            min_order_qty=min_order_qty,
             quantity_multiplier=step,
             min_order_usdt=min_usdt,
+            quantity_precision=quantity_precision,
+            price_multiplier=price_multiplier,
+            price_precision=price_precision,
         )
     return specs
 
@@ -1228,6 +1381,27 @@ def main() -> None:
             "completed signal dates; intended for the live signal wrapper"
         ),
     )
+    parser.add_argument(
+        "--normalize-funding-cadence",
+        action="store_true",
+        help="opt-in Tier 1C: normalize signal funding to 24h daily carry and use a uniform 24h bear window",
+    )
+    parser.add_argument(
+        "--short-stop-episode-block",
+        action="store_true",
+        help="opt-in Tier 1B: block re-opening a stopped short within the same 7D/21D episode",
+    )
+    parser.add_argument(
+        "--short-same-side-deadband",
+        type=float,
+        default=0.0,
+        help="opt-in Tier 2A: same-side short no-trade jump deadband fraction of NAV (e.g. 0.05)",
+    )
+    parser.add_argument(
+        "--bear-short-7d-nonneg-funding",
+        action="store_true",
+        help="opt-in Tier 2B: require 7D mean funding >= 0 on bear weak-four short candidates",
+    )
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     args = parser.parse_args()
 
@@ -1248,6 +1422,10 @@ def main() -> None:
         parser.error("--execution-minute must be in [0, 59]")
     if args.min_rebalance_usdt < 0.0:
         parser.error("--min-rebalance-usdt must be non-negative")
+    if not np.isfinite(float(args.short_same_side_deadband)) or not (
+        0.0 <= float(args.short_same_side_deadband) < 1.0
+    ):
+        parser.error("--short-same-side-deadband must be in [0, 1)")
     if args.require_market_fills and args.market_raw_dir is None:
         parser.error("--require-market-fills requires --market-raw-dir")
     try:
@@ -1277,16 +1455,16 @@ def main() -> None:
         )
     if args.expected_top50_fingerprint is not None and args.top50_readiness is None:
         parser.error("--expected-top50-fingerprint requires --top50-readiness")
-    # The signal builders read this module-level frozen config.  The script is
-    # intentionally single-run, so applying the explicit short scale here
-    # keeps LS45's default byte-for-byte behavior while allowing LS104 to
-    # request twice the short gross without a second strategy implementation.
-    _apply_short_scale_in_place(FROZEN_CONFIG, short_scale)
+    # Build an isolated per-run copy of FROZEN_CONFIG rather than mutating the
+    # imported module dictionary in place across in-process invocations.
+    run_frozen_config = _scale_short_config(
+        copy.deepcopy(FROZEN_CONFIG), short_scale
+    )
     configure_logging("ERROR")
 
     symbol_map = load_symbol_map(args.raw_dir)
     contract_specs = (
-        _contract_specs_from_symbol_map(symbol_map)
+        _contract_specs_from_symbol_map(symbol_map, raw_dir=args.raw_dir)
         if args.contract_specs_from_symbol_map
         else None
     )
@@ -1333,19 +1511,22 @@ def main() -> None:
     coverage_end = min(engine_end, last_mark + pd.Timedelta(hours=1))
 
     warmup_marks: dict[str, pd.DataFrame] = {}
-    warmup_mark_provenance: dict[str, object] = {
+    warmup_mark_provenance: dict[str, Any] = {
         "raw_dir": None,
         "files": {},
         "mark_file_count": 0,
         "missing_symbols": [],
         "fingerprint": None,
     }
-    warmup_mark_coverage: dict[str, object] = {
+    warmup_mark_coverage: dict[str, Any] = {
         "assets": 0,
         "expected_hours": 0,
+        "expected_asset_hours_sum": 0,
         "missing_hours": 0,
         "assets_with_gaps": 0,
         "max_gap_hours": 0.0,
+        "gap_event_count": 0,
+        "two_hour_gap_count": 0,
     }
     if args.warmup_raw_dir is not None:
         if not args.warmup_raw_dir.is_dir():
@@ -1468,8 +1649,8 @@ def main() -> None:
     )
     long_base = scale_long_targets(
         restricted,
-        leverage=float(FROZEN_CONFIG["h5_leverage"]),
-        max_gross=float(FROZEN_CONFIG["h5_leverage"]),
+        leverage=float(run_frozen_config["h5_leverage"]),
+        max_gross=float(run_frozen_config["h5_leverage"]),
     )
     funding = _funding_for_source(
         args.funding_source,
@@ -1486,12 +1667,23 @@ def main() -> None:
     if not funding.empty:
         funding = funding.dropna(how="all").loc[:, funding.notna().any(axis=0)]
     funding_last = _funding_last_timestamp(funding)
+    funding_intervals: dict[str, float] = {}
+    if "fund_interval" in symbol_map.columns:
+        for record in symbol_map.to_dict("records"):
+            interval = pd.to_numeric(record.get("fund_interval"), errors="coerce")
+            if pd.notna(interval) and float(interval) > 0.0:
+                funding_intervals[str(record["coin_id"])] = float(interval)
+    signal_funding = (
+        normalize_funding_rates_to_daily_carry(funding, funding_intervals)
+        if args.normalize_funding_cadence and not funding.empty
+        else funding
+    )
 
     long_targets, profit_lock_audit = build_long_targets_for_trial(
         trial_id=args.trial_id,
         long_targets=long_base,
-        funding_rates=funding,
-        universe=universe,
+        funding_rates=signal_funding,
+        universe=long_universe,
         available=available,
         prices=market.price,
     )
@@ -1499,23 +1691,34 @@ def main() -> None:
     sleeve_audit = pd.DataFrame()
     bear_schedule: dict[pd.Timestamp, pd.Series] = {}
     exit_schedule: dict[pd.Timestamp, pd.Series] = {}
+    opt_bear_threshold = (
+        float(run_frozen_config["bear_funding_threshold"]) * 3.0
+        if args.normalize_funding_cadence
+        else None
+    )
+    opt_bear_funding_lookback_days = 1 if args.normalize_funding_cadence else None
+    opt_nonneg_days = 7 if args.bear_short_7d_nonneg_funding else None
     if args.trial_id in SHORT_CANDIDATES:
         short_targets, sleeve_audit, bear_schedule, exit_schedule = build_short_targets_for_trial(
             trial_id=args.trial_id,
             market=market,
-            universe=universe,
+            universe=long_universe,
             short_universe_frame=short_pool,
             index=index,
             long_raw=long_raw,
             long_targets=long_targets,
-            funding=funding,
+            funding=signal_funding,
             available=available,
             mark_candles=marks,
             start_date=str(warmup_start.date()),
-            short_funding=funding,
+            short_funding=signal_funding,
             profit_lock_audit=profit_lock_audit,
             short_universe=short_universe,
             bear_lookback_days=bear_lookback,
+            bear_funding_threshold=opt_bear_threshold,
+            bear_funding_lookback_days=opt_bear_funding_lookback_days,
+            bear_require_nonneg_funding_days=opt_nonneg_days,
+            frozen_config=run_frozen_config,
         )
         short_targets = _cap_short_schedule(
             short_targets,
@@ -1535,15 +1738,19 @@ def main() -> None:
             base_short_targets, _, _, _ = build_short_targets_for_trial(
                 trial_id=LS23_CANDIDATE_ID,
                 market=market,
-                universe=universe,
+                universe=long_universe,
                 index=index,
                 long_raw=long_raw,
                 long_targets=long_targets,
-                funding=funding,
+                funding=signal_funding,
                 available=available,
                 mark_candles=marks,
                 start_date=str(warmup_start.date()),
-                short_funding=funding,
+                short_funding=signal_funding,
+                bear_funding_threshold=opt_bear_threshold,
+                bear_funding_lookback_days=opt_bear_funding_lookback_days,
+                bear_require_nonneg_funding_days=opt_nonneg_days,
+                frozen_config=run_frozen_config,
             )
             base_short_targets = _cap_short_schedule_at_funding_end(
                 base_short_targets,
@@ -1638,7 +1845,7 @@ def main() -> None:
         execution_minute=int(args.execution_minute),
     )
     market_fill_candles: dict[str, pd.DataFrame] = {}
-    market_fill_provenance: dict[str, object] = {
+    market_fill_provenance: dict[str, Any] = {
         "source": None,
         "assets": [],
         "missing_required_assets": [],
@@ -1681,12 +1888,42 @@ def main() -> None:
             "historical diagnostic"
         )
     data_fingerprint = data_audit.provenance.get("fingerprint")
-    funding_intervals: dict[str, float] = {}
-    if "fund_interval" in symbol_map.columns:
-        for record in symbol_map.to_dict("records"):
-            interval = pd.to_numeric(record.get("fund_interval"), errors="coerce")
-            if pd.notna(interval) and float(interval) > 0.0:
-                funding_intervals[str(record["coin_id"])] = float(interval)
+    reversal_block_windows = (
+        build_reversal_short_block_windows(
+            profit_lock_audit,
+            hold_days=int(REVERSAL_SHORT_CONFIG_BY_TRIAL[args.trial_id]["hold_days"]),
+            execution_hour=int(args.execution_hour),
+            execution_minute=(
+                0
+                if str(args.execution_price_snap) == "floor"
+                else int(args.execution_minute)
+            ),
+        )
+        if args.trial_id in STOP_STATE_REVERSAL_SHORT_TRIALS
+        else ()
+    )
+    episode_block_windows = (
+        build_short_episode_block_windows(
+            bear_schedule,
+            exit_schedule,
+            execution_hour=int(args.execution_hour),
+            execution_minute=(
+                0
+                if str(args.execution_price_snap) == "floor"
+                else int(args.execution_minute)
+            ),
+            bear_rebalance_days=int(run_frozen_config["bear_rebalance_days"]),
+            exit_holding_days=int(run_frozen_config["exit_holding_days"]),
+        )
+        if args.short_stop_episode_block
+        else ()
+    )
+    short_deadband = float(args.short_same_side_deadband)
+    effective_no_trade_band = (
+        short_deadband
+        if short_deadband > 0.0
+        else float(SHORT_CANDIDATES.get(args.trial_id, 0.0))
+    )
 
     # Evaluate through the last signal's next-day execution, but not through
     # newer warmup marks.  The daily performance frame is still cut at
@@ -1703,18 +1940,14 @@ def main() -> None:
             taker_fee_bps=float(args.cost_bps),
             slippage_bps=0.0,
             liquidation_slippage_bps=5.0,
-            long_buffer=float(FROZEN_CONFIG["long_buffer"]),
-            short_buffer=float(FROZEN_CONFIG["short_buffer"]),
-            short_stop_loss_pct=float(FROZEN_CONFIG["short_stop_loss_pct"]),
-            short_stop_reentry_block_windows=(
-                build_reversal_short_block_windows(
-                    profit_lock_audit,
-                    hold_days=int(
-                        REVERSAL_SHORT_CONFIG_BY_TRIAL[args.trial_id]["hold_days"]
-                    ),
+            long_buffer=float(run_frozen_config["long_buffer"]),
+            short_buffer=float(run_frozen_config["short_buffer"]),
+            short_stop_loss_pct=float(run_frozen_config["short_stop_loss_pct"]),
+            short_stop_reentry_block_windows=tuple(
+                sorted(
+                    set(reversal_block_windows) | set(episode_block_windows),
+                    key=lambda item: (item[0], item[1], item[2]),
                 )
-                if args.trial_id in STOP_STATE_REVERSAL_SHORT_TRIALS
-                else ()
             ),
             short_stop_reentry_rearm_ma_days=(
                 int(REVERSAL_SHORT_CONFIG_BY_TRIAL[args.trial_id]["rearm_ma_days"])
@@ -1737,7 +1970,11 @@ def main() -> None:
             # the live maintenance planner reduces.
             hard_gross_exposure=max_total_gross,
             max_margin_utilization=max_margin_utilization,
-            rebalance_no_trade_band=float(SHORT_CANDIDATES.get(args.trial_id, 0.0)),
+            rebalance_no_trade_band=effective_no_trade_band,
+            rebalance_no_trade_band_sides=(
+                "short_only" if short_deadband > 0.0 else "both"
+            ),
+            rebalance_no_trade_band_jump_to_target=bool(short_deadband > 0.0),
             execution_hour=int(args.execution_hour),
             execution_minute=int(args.execution_minute),
             execution_price_snap=str(args.execution_price_snap),
@@ -1935,7 +2172,7 @@ def main() -> None:
             }
         ]
     ).to_csv(output_dir / "signal_receipt.csv", index=False)
-    summary = {
+    summary: dict[str, Any] = {
         "tracked_spec": tracked_spec,
         "signal_trial_id": args.trial_id,
         **(
@@ -1951,7 +2188,8 @@ def main() -> None:
         "research_only": True,
         "live_execution": False,
         "short_universe": short_universe,
-        "bear_lookback_days": bear_lookback or int(FROZEN_CONFIG["bear_lookback_days"]),
+        "bear_lookback_days": bear_lookback
+        or int(run_frozen_config["bear_lookback_days"]),
         "research_track": tracked_spec,
         "research_universe_history": research_short_universe,
         "start": str(start),
@@ -2025,9 +2263,29 @@ def main() -> None:
         "mark_source": "bitget_mark",
         "missing_mark_policy": args.missing_mark_policy,
         "missing_mark_max_carry_hours": int(args.missing_mark_max_carry_hours),
-        "h5_leverage": float(FROZEN_CONFIG["h5_leverage"]),
+        "h5_leverage": float(run_frozen_config["h5_leverage"]),
         "max_total_gross": float(max_total_gross),
-        "rebalance_no_trade_band": float(SHORT_CANDIDATES.get(args.trial_id, 0.0)),
+        "rebalance_no_trade_band": effective_no_trade_band,
+        **(
+            {"normalize_funding_cadence": True}
+            if args.normalize_funding_cadence
+            else {}
+        ),
+        **(
+            {"short_stop_episode_block": True}
+            if args.short_stop_episode_block
+            else {}
+        ),
+        **(
+            {"short_same_side_deadband": short_deadband}
+            if short_deadband > 0.0
+            else {}
+        ),
+        **(
+            {"bear_short_7d_nonneg_funding": True}
+            if args.bear_short_7d_nonneg_funding
+            else {}
+        ),
         "max_target_total_gross": (
             float(target_audit_oos["total_gross"].max())
             if not target_audit_oos.empty
@@ -2127,11 +2385,29 @@ def main() -> None:
                 "max_margin_utilization": float(max_margin_utilization),
                 "venue_leverage": float(venue_leverage),
                 "frozen_config": {
-                    **FROZEN_CONFIG,
-                    "rebalance_no_trade_band": float(
-                        SHORT_CANDIDATES.get(args.trial_id, 0.0)
-                    ),
+                    **run_frozen_config,
+                    "rebalance_no_trade_band": effective_no_trade_band,
                     "max_total_gross": float(max_total_gross),
+                    **(
+                        {"normalize_funding_cadence": True}
+                        if args.normalize_funding_cadence
+                        else {}
+                    ),
+                    **(
+                        {"short_stop_episode_block": True}
+                        if args.short_stop_episode_block
+                        else {}
+                    ),
+                    **(
+                        {"short_same_side_deadband": short_deadband}
+                        if short_deadband > 0.0
+                        else {}
+                    ),
+                    **(
+                        {"bear_short_7d_nonneg_funding": True}
+                        if args.bear_short_7d_nonneg_funding
+                        else {}
+                    ),
                     **(
                         {
                             "profit_lock_redistribution": PROFIT_LOCK_REDISTRIBUTE_CONFIG_BY_TRIAL[

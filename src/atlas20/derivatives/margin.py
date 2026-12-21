@@ -8,6 +8,7 @@ backtest and a live risk calculation.
 
 from __future__ import annotations
 
+import math
 from typing import Literal
 
 Side = Literal["long", "short"]
@@ -21,15 +22,18 @@ def _validate_side(side: str) -> Side:
 
 def _validate_price_and_rates(
     *,
+    side: Side,
     entry_price: float,
     margin_ratio: float,
     maintenance_margin_rate: float,
 ) -> None:
-    if not entry_price > 0.0:
+    if not math.isfinite(entry_price) or not entry_price > 0.0:
         raise ValueError("entry_price must be positive")
-    if not 0.0 < margin_ratio < 1.0:
-        raise ValueError("margin_ratio must be in (0, 1)")
-    if not 0.0 <= maintenance_margin_rate < 1.0:
+    if not math.isfinite(margin_ratio) or margin_ratio <= 0.0:
+        raise ValueError("margin_ratio must be positive and finite")
+    if side == "long" and margin_ratio >= 1.0:
+        raise ValueError("margin_ratio must be in (0, 1) for long positions")
+    if not math.isfinite(maintenance_margin_rate) or not 0.0 <= maintenance_margin_rate < 1.0:
         raise ValueError("maintenance_margin_rate must be in [0, 1)")
 
 
@@ -75,13 +79,14 @@ def liquidation_price(
     formulas assume no funding PnL; callers that have already applied funding
     should update the effective margin ratio before calling this helper.
     """
-    side = _validate_side(side)
+    side_checked = _validate_side(side)
     _validate_price_and_rates(
+        side=side_checked,
         entry_price=entry_price,
         margin_ratio=margin_ratio,
         maintenance_margin_rate=maintenance_margin_rate,
     )
-    if side == "long":
+    if side_checked == "long":
         return entry_price * (1.0 - margin_ratio) / (1.0 - maintenance_margin_rate)
     return entry_price * (1.0 + margin_ratio) / (1.0 + maintenance_margin_rate)
 

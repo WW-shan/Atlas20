@@ -18,10 +18,19 @@ from dataclasses import dataclass
 import json
 import math
 from pathlib import Path
+import sys
 from typing import Any
 
 import numpy as np
 import pandas as pd
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+SRC_DIR = PROJECT_ROOT / "src"
+for _path in (PROJECT_ROOT, SRC_DIR):
+    if str(_path) not in sys.path:
+        sys.path.insert(0, str(_path))
+
+from atlas20.derivatives.margin import liquidation_price  # noqa: E402
 
 DEFAULT_COST_BPS = 20.0
 DEFAULT_MAX_GROSS = 1.75
@@ -43,7 +52,7 @@ class Check:
         }
 
 
-def _num(value: object) -> float:
+def _num(value: Any) -> float:
     try:
         return float(value or 0.0)
     except (TypeError, ValueError):
@@ -78,14 +87,17 @@ def _replay_position_states(
     for row in frame.itertuples(index=False):
         asset = str(row.asset)
         action = str(row.action)
+        reason = str(getattr(row, "reason", "rebalance"))
         price = float(row.price)
         quantity = float(row.quantity)
+        stamp = pd.Timestamp(row.timestamp)
         if action == "open":
             positions[asset] = {
                 "side": 1.0 if str(row.side) == "long" else -1.0,
                 "quantity": quantity,
                 "entry_price": price,
             }
+            states[(stamp, asset)] = (quantity, price)
         elif action == "increase":
             position = positions[asset]
             old_quantity = position["quantity"]
@@ -94,18 +106,138 @@ def _replay_position_states(
                 old_quantity * position["entry_price"] + quantity * price
             ) / new_quantity
             position["quantity"] = new_quantity
+            states[(stamp, asset)] = (
+                position["quantity"],
+                position["entry_price"],
+            )
         elif action in {"reduce", "close"}:
             position = positions[asset]
             position["quantity"] -= quantity
             if action == "close" or position["quantity"] <= 1e-12:
                 del positions[asset]
+            # An intra-bar stop_loss/liquidation close after a bar-open
+            # rebalance open/increase must not clobber the entry snapshot.
+            if (stamp, asset) not in states or reason not in {"stop_loss", "liquidation"}:
+                current = positions.get(asset)
+                if reason not in {"stop_loss", "liquidation"}:
+                    states[(stamp, asset)] = (
+                        None
+                        if current is None
+                        else (current["quantity"], current["entry_price"])
+                    )
         else:
             raise ValueError(f"unknown trade action {action!r}")
-        current = positions.get(asset)
-        states[(pd.Timestamp(row.timestamp), asset)] = (
-            None if current is None else (current["quantity"], current["entry_price"])
-        )
     return states
+
+
+def _replay_position_margin_snapshots(
+    *,
+    trades: pd.DataFrame,
+    funding: pd.DataFrame,
+    margin_events: pd.DataFrame,
+) -> dict[tuple[pd.Timestamp, str], tuple[str, float, float, float]]:
+    """Replay exact post-fill (side, quantity, entry_price, margin) on OPEN/INCREASE."""
+
+    positions: dict[str, dict[str, float]] = {}
+    snapshots: dict[tuple[pd.Timestamp, str], tuple[str, float, float, float]] = {}
+
+    funding_df = funding.copy()
+    trades_df = trades.copy()
+    margin_df = margin_events.copy()
+    for frame in (funding_df, trades_df, margin_df):
+        frame["__ts"] = pd.to_datetime(
+            frame["timestamp"], utc=True, format="mixed", errors="coerce"
+        )
+    funding_df = funding_df.loc[funding_df["__ts"].notna()]
+    trades_df = trades_df.loc[trades_df["__ts"].notna()]
+    margin_df = margin_df.loc[margin_df["__ts"].notna()]
+    times = sorted(
+        set(funding_df["__ts"]) | set(trades_df["__ts"]) | set(margin_df["__ts"])
+    )
+    funding_by_ts: dict[pd.Timestamp, pd.DataFrame] = {
+        stamp: group for stamp, group in funding_df.groupby("__ts", sort=True)
+    }
+    trades_by_ts: dict[pd.Timestamp, pd.DataFrame] = {
+        stamp: group for stamp, group in trades_df.groupby("__ts", sort=True)
+    }
+    margin_by_ts: dict[pd.Timestamp, pd.DataFrame] = {
+        stamp: group for stamp, group in margin_df.groupby("__ts", sort=True)
+    }
+
+    def _apply_trade(row: Any) -> None:
+        asset = str(row.asset)
+        side_str = str(row.side)
+        side = 1.0 if side_str == "long" else -1.0
+        quantity = float(row.quantity)
+        price = float(row.price)
+        action = str(row.action)
+        stamp = pd.Timestamp(row.timestamp)
+        if action == "open":
+            positions[asset] = {
+                "side": side,
+                "quantity": quantity,
+                "entry_price": price,
+                "margin": float(row.margin),
+            }
+            snapshots[(stamp, asset)] = (
+                side_str,
+                quantity,
+                price,
+                float(row.margin),
+            )
+        elif action == "increase":
+            position = positions[asset]
+            old_qty = position["quantity"]
+            new_qty = old_qty + quantity
+            position["entry_price"] = (
+                old_qty * position["entry_price"] + quantity * price
+            ) / new_qty
+            position["quantity"] = new_qty
+            position["margin"] += float(row.margin)
+            snapshots[(stamp, asset)] = (
+                side_str,
+                position["quantity"],
+                position["entry_price"],
+                position["margin"],
+            )
+        elif action == "reduce":
+            position = positions[asset]
+            position["quantity"] -= quantity
+            position["margin"] -= float(row.margin)
+        elif action == "close":
+            del positions[asset]
+        else:
+            raise ValueError(f"unknown trade action {action!r}")
+
+    for timestamp in times:
+        for row in funding_by_ts.get(timestamp, pd.DataFrame()).itertuples(index=False):
+            position = positions.get(str(row.asset))
+            if position is not None:
+                position["margin"] += float(row.amount)
+        ts_trades = trades_by_ts.get(timestamp)
+        forced_mask = (
+            ts_trades["reason"].astype(str).isin(["stop_loss", "liquidation"])
+            if ts_trades is not None and not ts_trades.empty
+            else None
+        )
+        if ts_trades is not None and forced_mask is not None:
+            for row in ts_trades.loc[~forced_mask].itertuples(index=False):
+                _apply_trade(row)
+        for row in margin_by_ts.get(timestamp, pd.DataFrame()).itertuples(index=False):
+            position = positions.get(str(row.asset))
+            if position is None:
+                continue
+            amount = float(row.amount)
+            if str(row.operation) == "add":
+                position["margin"] += amount
+            elif str(row.operation) == "remove":
+                position["margin"] -= amount
+            else:
+                raise ValueError(f"unknown margin operation {row.operation!r}")
+        if ts_trades is not None and forced_mask is not None:
+            for row in ts_trades.loc[forced_mask].itertuples(index=False):
+                _apply_trade(row)
+    return snapshots
 
 
 def _load_mark_series(raw_dir: Path, symbols: dict[str, str]) -> dict[str, pd.Series]:
@@ -179,7 +311,7 @@ def _replay_equity_path(
             hours = float(row.hours)
             price = float(row.price)
             if (
-                stamp in carry_index
+                (stamp, asset) in carry_index
                 or last is pd.NaT
                 or pd.isna(hours)
                 or pd.isna(price)
@@ -197,7 +329,7 @@ def _replay_equity_path(
                 if carried is None:
                     raise ValueError(f"no mark for open position {asset} at {timestamp}")
                 last, hours, value = carried
-                if last not in series.index:
+                if series is None or last not in series.index:
                     raise ValueError(f"mark carry source for {asset} at {timestamp} is absent from raw marks")
                 raw_value = float(series.loc[last])
                 if hours < 0.0 or hours > float(carry_limit):
@@ -221,6 +353,52 @@ def _replay_equity_path(
     funding_by_ts: dict[pd.Timestamp, pd.DataFrame] = {
         stamp: group for stamp, group in funding.groupby("__ts", sort=True)
     }
+    trades_by_ts: dict[pd.Timestamp, pd.DataFrame] = {
+        stamp: group for stamp, group in trades.groupby("__ts", sort=True)
+    }
+    margin_by_ts: dict[pd.Timestamp, pd.DataFrame] = {
+        stamp: group for stamp, group in margin_events.groupby("__ts", sort=True)
+    }
+
+    def _apply_trade_row(row: Any) -> None:
+        nonlocal cash
+        asset = str(row.asset)
+        side = 1.0 if str(row.side) == "long" else -1.0
+        quantity = float(row.quantity)
+        price = float(row.price)
+        fee = float(row.fee)
+        action = str(row.action)
+        if action == "open":
+            positions[asset] = {
+                "side": side,
+                "quantity": quantity,
+                "entry_price": price,
+                "margin": float(row.margin),
+            }
+            cash -= float(row.margin) + fee
+        elif action == "increase":
+            position = positions[asset]
+            old_qty = position["quantity"]
+            new_qty = old_qty + quantity
+            position["entry_price"] = (
+                old_qty * position["entry_price"] + quantity * price
+            ) / new_qty
+            position["quantity"] = new_qty
+            position["margin"] += float(row.margin)
+            cash -= float(row.margin) + fee
+        elif action == "reduce":
+            position = positions[asset]
+            cash += float(row.margin) + realised_pnl(position, quantity, price) - fee
+            position["quantity"] -= quantity
+            position["margin"] -= float(row.margin)
+        elif action == "close":
+            position = positions[asset]
+            settlement = position["margin"] + realised_pnl(position, quantity, price) - fee
+            cash += max(0.0, settlement)
+            del positions[asset]
+        else:
+            raise ValueError(f"unknown trade action {action!r}")
+
     for raw_cutoff in sorted(pd.Timestamp(item) for item in cutoffs):
         while event_index < len(times) and times[event_index] <= raw_cutoff:
             timestamp = times[event_index]
@@ -228,44 +406,16 @@ def _replay_equity_path(
                 position = positions.get(str(row.asset))
                 if position is not None:
                     position["margin"] += float(row.amount)
-            for row in trades.loc[trades["__ts"] == timestamp].itertuples(index=False):
-                asset = str(row.asset)
-                side = 1.0 if str(row.side) == "long" else -1.0
-                quantity = float(row.quantity)
-                price = float(row.price)
-                fee = float(row.fee)
-                action = str(row.action)
-                if action == "open":
-                    positions[asset] = {
-                        "side": side,
-                        "quantity": quantity,
-                        "entry_price": price,
-                        "margin": float(row.margin),
-                    }
-                    cash -= float(row.margin) + fee
-                elif action == "increase":
-                    position = positions[asset]
-                    old_qty = position["quantity"]
-                    new_qty = old_qty + quantity
-                    position["entry_price"] = (
-                        old_qty * position["entry_price"] + quantity * price
-                    ) / new_qty
-                    position["quantity"] = new_qty
-                    position["margin"] += float(row.margin)
-                    cash -= float(row.margin) + fee
-                elif action == "reduce":
-                    position = positions[asset]
-                    cash += float(row.margin) + realised_pnl(position, quantity, price) - fee
-                    position["quantity"] -= quantity
-                    position["margin"] -= float(row.margin)
-                elif action == "close":
-                    position = positions[asset]
-                    settlement = position["margin"] + realised_pnl(position, quantity, price) - fee
-                    cash += max(0.0, settlement)
-                    del positions[asset]
-                else:
-                    raise ValueError(f"unknown trade action {action!r}")
-            for row in margin_events.loc[margin_events["__ts"] == timestamp].itertuples(index=False):
+            ts_trades = trades_by_ts.get(timestamp)
+            forced_mask = (
+                ts_trades["reason"].astype(str).isin(["stop_loss", "liquidation"])
+                if ts_trades is not None and not ts_trades.empty
+                else None
+            )
+            if ts_trades is not None and forced_mask is not None:
+                for row in ts_trades.loc[~forced_mask].itertuples(index=False):
+                    _apply_trade_row(row)
+            for row in margin_by_ts.get(timestamp, pd.DataFrame()).itertuples(index=False):
                 position = positions.get(str(row.asset))
                 if position is None:
                     continue
@@ -278,6 +428,9 @@ def _replay_equity_path(
                     cash += amount
                 else:
                     raise ValueError(f"unknown margin operation {row.operation!r}")
+            if ts_trades is not None and forced_mask is not None:
+                for row in ts_trades.loc[forced_mask].itertuples(index=False):
+                    _apply_trade_row(row)
             event_index += 1
 
         equity = cash
@@ -631,6 +784,77 @@ def audit_artifacts(
                 bool(np.allclose(margin, open_notional * ratio, rtol=1e-10, atol=1e-8)),
                 f"{len(open_positions)} OPEN snapshot(s)",
             )
+        summary_for_mmr_path = output_dir / "summary.json"
+        mmr = 0.01
+        if summary_for_mmr_path.is_file():
+            try:
+                mmr_raw = json.loads(
+                    summary_for_mmr_path.read_text(encoding="utf-8")
+                ).get("maintenance_margin_rate")
+                if mmr_raw is not None and np.isfinite(float(mmr_raw)):
+                    mmr = float(mmr_raw)
+            except (OSError, ValueError, json.JSONDecodeError):
+                mmr = 0.01
+        replayed_margins = _replay_position_margin_snapshots(
+            trades=trades,
+            funding=funding,
+            margin_events=margin_events,
+        )
+        margin_ratio_issues: list[str] = []
+        liq_price_issues: list[str] = []
+        for row in positions.itertuples(index=False):
+            key = (pd.Timestamp(row.timestamp), str(row.asset))
+            snap = replayed_margins.get(key)
+            reported_qty = float(row.quantity)
+            reported_entry = float(row.entry_price)
+            reported_margin = float(row.margin)
+            reported_ratio = float(row.margin_ratio)
+            reported_liq = float(row.liquidation_price)
+            if snap is None:
+                margin_ratio_issues.append(f"{row.timestamp}:{row.asset} missing margin replay")
+                continue
+            side_str, _, _, expected_margin = snap
+            if abs(reported_margin - expected_margin) > max(1e-8, abs(expected_margin) * 1e-8):
+                margin_ratio_issues.append(
+                    f"{row.timestamp}:{row.asset} margin {reported_margin} != {expected_margin}"
+                )
+            cost_basis = reported_qty * reported_entry
+            expected_ratio = (
+                reported_margin / cost_basis if cost_basis > 0.0 else float("nan")
+            )
+            if not np.isfinite(reported_ratio) or abs(reported_ratio - expected_ratio) > max(
+                1e-9, abs(expected_ratio) * 1e-8
+            ):
+                margin_ratio_issues.append(
+                    f"{row.timestamp}:{row.asset} margin_ratio {reported_ratio} != {expected_ratio}"
+                )
+            if expected_ratio <= 0.0:
+                expected_liq = reported_entry
+            elif side_str == "long" and expected_ratio >= 1.0:
+                expected_liq = 0.0
+            else:
+                expected_liq = liquidation_price(
+                    side=side_str,
+                    entry_price=reported_entry,
+                    margin_ratio=expected_ratio,
+                    maintenance_margin_rate=mmr,
+                )
+            if not np.isfinite(reported_liq) or abs(reported_liq - expected_liq) > max(
+                1e-8, abs(expected_liq) * 1e-8
+            ):
+                liq_price_issues.append(
+                    f"{row.timestamp}:{row.asset} liq {reported_liq} != {expected_liq}"
+                )
+        check(
+            "position snapshots (OPEN and INCREASE) match effective margin and margin_ratio",
+            not margin_ratio_issues,
+            ", ".join(margin_ratio_issues[:5]) or f"{len(positions)} snapshot(s)",
+        )
+        check(
+            "position snapshots (OPEN and INCREASE) match theoretical liquidation_price",
+            not liq_price_issues,
+            ", ".join(liq_price_issues[:5]) or f"{len(positions)} snapshot(s)",
+        )
         check(
             "position quantities and entry prices are positive",
             bool(
@@ -826,11 +1050,11 @@ def audit_artifacts(
     computed_metrics = _metrics_from_daily(daily, float(initial_capital))
     summary_path = output_dir / "summary.json"
     summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.is_file() else {}
-    for key in ("multiple", "cagr", "sharpe", "max_drawdown"):
-        reported = _num(summary.get(key))
-        actual = computed_metrics[key]
+    for metric_key in ("multiple", "cagr", "sharpe", "max_drawdown"):
+        reported = _num(summary.get(metric_key))
+        actual = computed_metrics[metric_key]
         check(
-            f"summary {key} = independent daily-return calculation",
+            f"summary {metric_key} = independent daily-return calculation",
             bool(np.isfinite(reported) and abs(reported - actual) <= max(1e-10, abs(actual) * 1e-10)),
             f"summary={reported:.12g}, replay={actual:.12g}",
         )

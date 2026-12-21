@@ -312,7 +312,7 @@ def test_max_total_gross_override_is_validated() -> None:
         _resolve_max_total_gross(0.0)
 
 
-def test_mark_tree_provenance_hashes_each_symbol_file(tmp_path) -> None:
+def test_mark_tree_provenance_hashes_each_symbol_file(tmp_path: Path) -> None:
     from scripts.run_derivatives_shadow import _mark_tree_provenance
 
     candles = tmp_path / "candles"
@@ -340,7 +340,7 @@ def test_mark_tree_provenance_hashes_each_symbol_file(tmp_path) -> None:
     assert provenance["fingerprint"].startswith("sha256:")
 
 
-def test_market_fill_candles_merge_warmup_and_oos_trees(tmp_path) -> None:
+def test_market_fill_candles_merge_warmup_and_oos_trees(tmp_path: Path) -> None:
     from scripts.run_derivatives_shadow import _load_market_fill_candles
 
     symbol_map = pd.DataFrame(
@@ -378,7 +378,7 @@ def test_market_fill_candles_merge_warmup_and_oos_trees(tmp_path) -> None:
     assert str(provenance["fingerprint"]).startswith("sha256:")
 
 
-def test_market_fill_candles_fail_closed_for_a_mapped_asset(tmp_path) -> None:
+def test_market_fill_candles_fail_closed_for_a_mapped_asset(tmp_path: Path) -> None:
     from scripts.run_derivatives_shadow import _load_market_fill_candles
 
     symbol_map = pd.DataFrame(
