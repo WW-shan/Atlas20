@@ -32,6 +32,7 @@ import os
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
+import math
 from typing import Any
 from urllib.parse import urlencode
 
@@ -130,6 +131,102 @@ def _format_order_number(value: float) -> str:
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return text or "0"
+
+
+def _strict_uta_float(value: Any, field: str) -> float:
+    if value is None or value == "":
+        raise ValueError(f"{field} is missing")
+    try:
+        number = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{field} is not numeric: {value!r}") from exc
+    if not math.isfinite(number):
+        raise ValueError(f"{field} is not finite: {value!r}")
+    return number
+
+
+def parse_uta_order_fee(payload: Mapping[str, Any]) -> tuple[float, str]:
+    """Null/empty-string-safe UTA v3 fee parser.
+
+    Bitget UTA v3 returns ``feeDetail=[{"fee": "", "feeCoin": ""}]`` on
+    zero-fill cancelled limit/post_only orders instead of ``[]``.  Skip those
+    empty placeholder entries iff ``cumExecQty == 0``, while keeping missing
+    fee evidence on any filled order (``cumExecQty > 0``) a hard ``ValueError``.
+    """
+
+    executed_raw = payload.get("cumExecQty")
+    executed_qty = 0.0
+    if executed_raw not in (None, ""):
+        executed_qty = _strict_uta_float(executed_raw, "order cumExecQty for fee")
+        if executed_qty < 0.0:
+            raise ValueError("order cumExecQty for fee must be non-negative")
+    details_raw = payload.get("feeDetail")
+    if details_raw in (None, ""):
+        details: list[Any] = []
+    elif not isinstance(details_raw, list):
+        raise ValueError("feeDetail must be an array")
+    else:
+        details = list(details_raw)
+    if executed_qty <= 1e-12 and details:
+        filtered: list[Any] = []
+        for item in details:
+            if (
+                isinstance(item, Mapping)
+                and item.get("fee") in (None, "")
+                and str(item.get("feeCoin") or "").strip().upper() in {"", "USDT"}
+            ):
+                continue
+            filtered.append(item)
+        details = filtered
+    top_level_fee_raw = payload.get("fee")
+    if not details:
+        if top_level_fee_raw in (None, ""):
+            if executed_qty > 0.0:
+                raise ValueError("filled order has no fee evidence")
+            return 0.0, ""
+        top_level_fee = _strict_uta_float(top_level_fee_raw, "order fee")
+        top_level_coin = str(payload.get("feeCoin") or "").strip().upper()
+        if not top_level_coin:
+            raise ValueError("top-level order fee has no feeCoin")
+        if top_level_coin != "USDT":
+            raise ValueError(
+                f"top-level order fee uses unsupported feeCoin {top_level_coin!r}; "
+                "USDT-M fee totals require USDT"
+            )
+        return top_level_fee, top_level_coin
+    total = 0.0
+    fee_coin = ""
+    for index, row in enumerate(details):
+        if not isinstance(row, Mapping):
+            raise ValueError(f"feeDetail row {index} must be an object")
+        fee = _strict_uta_float(row.get("fee"), f"feeDetail row {index} fee")
+        coin = str(row.get("feeCoin") or "").strip().upper()
+        if not coin:
+            raise ValueError(f"feeDetail row {index} has no feeCoin")
+        if coin != "USDT":
+            raise ValueError(
+                f"feeDetail row {index} uses unsupported feeCoin {coin!r}; "
+                "USDT-M fee totals require USDT"
+            )
+        if fee_coin and coin != fee_coin:
+            raise ValueError("feeDetail mixes multiple fee coins")
+        fee_coin = coin
+        total += fee
+    if top_level_fee_raw not in (None, ""):
+        top_level_fee = _strict_uta_float(top_level_fee_raw, "order fee")
+        top_level_coin = str(payload.get("feeCoin") or "").strip().upper()
+        if not top_level_coin:
+            raise ValueError("top-level order fee has no feeCoin")
+        if top_level_coin != "USDT":
+            raise ValueError(
+                f"top-level order fee uses unsupported feeCoin {top_level_coin!r}; "
+                "USDT-M fee totals require USDT"
+            )
+        if abs(top_level_fee - total) > max(1e-9, abs(total) * 1e-8):
+            raise ValueError(
+                "top-level order fee conflicts with the feeDetail total"
+            )
+    return total, fee_coin
 
 
 class BitgetCredentialsError(RuntimeError):
@@ -316,6 +413,23 @@ class BitgetPrivateClient:
         data = self._request("GET", "/api/v3/account/assets")
         if not isinstance(data, dict):
             raise BitgetAPIError("Bitget account assets payload is not an object")
+        return dict(data)
+
+    def fee_rate(
+        self,
+        *,
+        symbol: str = "BTCUSDT",
+        category: str = UTA_CATEGORY,
+    ) -> dict[str, Any]:
+        """Effective maker/taker fee rates on this UTA v3 account."""
+
+        data = self._request(
+            "GET",
+            "/api/v3/account/fee-rate",
+            params={"category": category, "symbol": symbol},
+        )
+        if not isinstance(data, dict):
+            raise BitgetAPIError("Bitget fee-rate payload is not an object")
         return dict(data)
 
     def current_positions(
@@ -896,6 +1010,7 @@ __all__ = [
     "account_fingerprint",
     "account_state_binding_issue",
     "isolated_margin_capability_error",
+    "parse_uta_order_fee",
     "UTA_CATEGORY",
     "_format_leverage",
     "sign_request",

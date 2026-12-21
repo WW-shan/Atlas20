@@ -78,11 +78,14 @@ from atlas20.derivatives.live_chain import (  # noqa: E402
 )
 from atlas20.derivatives.live_executor import (  # noqa: E402
     ExecutionReport,
+    MakerExecutionConfig,
     OrderFill,
     _fee_from_detail,
     _positions_funding_signature,
     execute_plan,
+    fetch_single_execution_quote,
     format_execution_report,
+    known_order_identities,
     match_venue_stop_fills,
 )
 from atlas20.derivatives.live_journal import (  # noqa: E402
@@ -109,7 +112,10 @@ from atlas20.derivatives.quotes import (  # noqa: E402
 )
 from atlas20.logging_utils import atomic_write_text, ensure_dir  # noqa: E402
 
-from scripts.live_execution_preparation import require_preparation  # noqa: E402
+from scripts.live_execution_preparation import (  # noqa: E402
+    publish_capital_handoff,
+    require_preparation,
+)
 from scripts.plan_live_execution import (  # noqa: E402
     DEFAULT_SYMBOL_MAP,
     DEFAULT_TARGETS_FILE,
@@ -319,6 +325,33 @@ def _resolve_default_short_stop_loss_pct(spec: object) -> float | None:
     return 0.20
 
 
+def _resolve_execution_mode(execution_mode: str, spec: object) -> str:
+    mode = str(execution_mode or "auto").strip().lower()
+    if mode in {"ioc_collar", "maker_first"}:
+        return mode
+    spec_text = str(spec or "").strip()
+    if spec_text.upper().startswith("PR2026-12-L106-") or spec_text.lower().startswith(
+        "l106-"
+    ):
+        return "maker_first"
+    return "ioc_collar"
+
+
+def _maker_config_from_args(args: argparse.Namespace) -> MakerExecutionConfig:
+    resolved_mode = _resolve_execution_mode(
+        str(getattr(args, "execution_mode", "auto") or "auto"),
+        getattr(args, "spec", ""),
+    )
+    return MakerExecutionConfig(
+        mode=resolved_mode,
+        chase_seconds=float(getattr(args, "maker_chase_seconds", 30.0)),
+        poll_seconds=float(getattr(args, "maker_poll_seconds", 6.0)),
+        max_reprices=int(getattr(args, "maker_max_reprices", 4)),
+        adverse_drift_bps=float(getattr(args, "maker_adverse_drift_bps", 25.0)),
+        max_spread_bps=float(getattr(args, "spread_warning_bps", 50.0)),
+    )
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -414,6 +447,40 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         type=float,
         default=15.0,
         help="marketable IOC limit collar in bps around live bid/ask (0 disables)",
+    )
+    parser.add_argument(
+        "--execution-mode",
+        choices=("auto", "ioc_collar", "maker_first"),
+        default="auto",
+        help="auto = maker_first on L106 (2.0 bps Maker -> IOC collar -> market), ioc_collar on legacy tracks",
+    )
+    parser.add_argument(
+        "--maker-chase-seconds",
+        "--maker-max-chase-seconds",
+        dest="maker_chase_seconds",
+        type=float,
+        default=30.0,
+        help="maximum passive post_only chase window per order in seconds",
+    )
+    parser.add_argument(
+        "--maker-poll-seconds",
+        "--maker-reprice-interval-seconds",
+        dest="maker_poll_seconds",
+        type=float,
+        default=6.0,
+        help="BBO reprice check interval in seconds (preserves FIFO queue when BBO unchanged)",
+    )
+    parser.add_argument(
+        "--maker-max-reprices",
+        type=int,
+        default=4,
+        help="maximum passive post_only reprices before sweeping remainder via IOC collar",
+    )
+    parser.add_argument(
+        "--maker-adverse-drift-bps",
+        type=float,
+        default=25.0,
+        help="abort passive Maker chase early if mid-price moves adversely beyond this threshold",
     )
     parser.add_argument(
         "--max-quote-age-seconds",
@@ -1162,6 +1229,41 @@ def _profile_argument_issues(
                 issues.append(
                     f"live ioc_collar_bps={collar_val!r}, expected >= 0"
                 )
+    raw_exec_mode = getattr(args, "execution_mode", "auto")
+    if str(raw_exec_mode or "auto") not in {"auto", "ioc_collar", "maker_first"}:
+        issues.append(
+            f"live execution_mode={raw_exec_mode!r}, expected auto|ioc_collar|maker_first"
+        )
+    for float_attr in (
+        "maker_chase_seconds",
+        "maker_poll_seconds",
+        "maker_adverse_drift_bps",
+    ):
+        raw_val = getattr(args, float_attr, None)
+        if raw_val is None:
+            continue
+        try:
+            num_val = float(raw_val)
+        except (TypeError, ValueError):
+            issues.append(
+                f"live {float_attr}={raw_val!r}, expected non-negative number"
+            )
+        else:
+            if not isfinite(num_val) or num_val < 0.0:
+                issues.append(f"live {float_attr}={num_val!r}, expected >= 0")
+    raw_reprices = getattr(args, "maker_max_reprices", None)
+    if raw_reprices is not None:
+        try:
+            rep_val = int(raw_reprices)
+        except (TypeError, ValueError):
+            issues.append(
+                f"live maker_max_reprices={raw_reprices!r}, expected non-negative integer"
+            )
+        else:
+            if rep_val < 0:
+                issues.append(
+                    f"live maker_max_reprices={rep_val!r}, expected >= 0"
+                )
     return issues
 
 
@@ -1676,18 +1778,7 @@ def _recover_venue_stop_fills(
         end_time_ms=end_ms,
         limit=100,
     )
-    known_order_ids: set[str] = set()
-    if not journal.empty:
-        for raw in journal["trades"]:
-            try:
-                trades = json.loads(raw or "[]")
-            except (TypeError, json.JSONDecodeError):
-                continue
-            if not isinstance(trades, list):
-                continue
-            for trade in trades:
-                if isinstance(trade, dict) and trade.get("order_id"):
-                    known_order_ids.add(str(trade["order_id"]))
+    known_order_ids, known_client_oids = known_order_identities(journal)
     fills, errors = match_venue_stop_fills(
         strategy_rows,
         order_rows,
@@ -1700,7 +1791,8 @@ def _recover_venue_stop_fills(
             known_order_ids=known_order_ids,
             matched_order_ids={
                 str(getattr(fill, "order_id", "") or "") for fill in fills
-            },
+            }
+            | known_client_oids,
             symbol_assets=symbol_assets,
             errors=errors,
         )
@@ -2027,6 +2119,10 @@ def _reconcile_live_stops_from_context(
             if args.notify and (stop_fills or stop_errors)
             else None
         ),
+        targets_file=args.targets_file,
+        manifest_file=args.manifest_file,
+        panel_file=args.panel,
+        prepared_receipt=args.prepared_receipt,
     )
     if stop_fills or stop_errors:
         print(message)
@@ -2330,6 +2426,12 @@ def _journal_entry(
                 "reason": fill.reason,
                 "strategy_order_id": fill.strategy_order_id,
                 "triggered_at": fill.triggered_at,
+                "execution_mode": fill.execution_mode,
+                "maker_filled_qty": fill.maker_filled_qty,
+                "taker_filled_qty": fill.taker_filled_qty,
+                "child_order_ids": list(fill.child_order_ids),
+                "child_client_oids": list(fill.child_client_oids),
+                "child_fills": [dict(c) for c in fill.child_fills],
             }
             for fill in report.fills
         ],
@@ -2481,7 +2583,22 @@ def _merge_same_day_entry(previous: dict[str, Any], current: JournalEntry) -> Jo
             merged[("client", client_oid)] = trade
         else:
             anonymous.append(trade)
-    trades = [*merged.values(), *anonymous]
+    trades_all = [*merged.values(), *anonymous]
+    covered_child_ids: set[str] = set()
+    for trade in trades_all:
+        parent_oid = str(trade.get("order_id") or "")
+        for cid in trade.get("child_order_ids") or []:
+            cid_str = str(cid or "")
+            if cid_str and cid_str != parent_oid:
+                covered_child_ids.add(cid_str)
+    trades = [
+        trade
+        for trade in trades_all
+        if not (
+            str(trade.get("order_id") or "") in covered_child_ids
+            and not (trade.get("child_order_ids") or [])
+        )
+    ]
     fees = 0.0
     for trade in trades:
         try:
@@ -2601,6 +2718,10 @@ def _persist_run_result(
     track_bootstrapped_at: str | None = None,
     mode: str = "execution",
     notify: Callable[[], None] | None = None,
+    targets_file: Path | None = None,
+    manifest_file: Path | None = None,
+    panel_file: Path | None = None,
+    prepared_receipt: Path | None = None,
 ) -> None:
     """Persist artifacts before notification so a Telegram error never split-brains state."""
 
@@ -2634,6 +2755,18 @@ def _persist_run_result(
         mode=mode,
         telegram_sent_key=None,
     )
+    with suppress(Exception):
+        publish_capital_handoff(
+            handoff_path=json_out.with_name("capital_handoff.json"),
+            track=os.environ.get("ATLAS20_TRACK_PROFILE", "").strip() or None,
+            spec=str(payload.get("spec") or key.split("|", 1)[0]),
+            as_of_utc=entry.run_at_utc,
+            targets_file=targets_file,
+            manifest_file=manifest_file,
+            panel_path=panel_file,
+            prepared_receipt_path=prepared_receipt,
+            active_latest_doc=payload,
+        )
     if notify is not None:
         try:
             notify()
@@ -2895,6 +3028,11 @@ def _protect_only_main(args: argparse.Namespace) -> int:
     for fill in stop_fills:
         journal_stops.pop(fill.symbol.upper(), None)
     collar_bps = float(getattr(args, "ioc_collar_bps", 0.0) or 0.0)
+    protect_maker_cfg = _maker_config_from_args(args)
+    protect_fresh_quotes = _fresh_collar_quotes(
+        quotes,
+        max_age_seconds=float(args.max_quote_age_seconds),
+    )
     report = execute_plan(
         client,
         plan,
@@ -2912,11 +3050,13 @@ def _protect_only_main(args: argparse.Namespace) -> int:
         contract_specs_by_symbol={
             spec.symbol.upper(): spec for spec in specs.values()
         },
-        quotes_by_symbol=_fresh_collar_quotes(
-            quotes,
-            max_age_seconds=float(args.max_quote_age_seconds),
-        ),
+        quotes_by_symbol=protect_fresh_quotes,
         marketable_limit_collar_bps=collar_bps if collar_bps > 0.0 else None,
+        maker_config=protect_maker_cfg,
+        quote_fetcher=(
+            lambda sym: fetch_single_execution_quote(session, sym)
+            or protect_fresh_quotes.get(str(sym).upper())
+        ),
         hold_mode=hold_mode,
         client_oid_prefix=_attempt_client_oid_prefix(
             key,
@@ -3085,6 +3225,10 @@ def _protect_only_main(args: argparse.Namespace) -> int:
             if args.notify and (report.fills or report.failures)
             else None
         ),
+        targets_file=args.targets_file,
+        manifest_file=args.manifest_file,
+        panel_file=args.panel,
+        prepared_receipt=args.prepared_receipt,
     )
     if report.fills or report.failures:
         print(message)
@@ -3705,6 +3849,15 @@ def _main(args: argparse.Namespace) -> int:
         for fill in stop_fills:
             journal_stops.pop(fill.symbol.upper(), None)
         collar_bps = float(getattr(args, "ioc_collar_bps", 0.0) or 0.0)
+        exec_maker_cfg = _maker_config_from_args(args)
+        fresh_exec_quotes = (
+            _fresh_collar_quotes(
+                quotes,
+                max_age_seconds=float(args.max_quote_age_seconds),
+            )
+            if args.prices_file is None
+            else None
+        )
         report = execute_plan(
             client,
             plan,
@@ -3722,15 +3875,17 @@ def _main(args: argparse.Namespace) -> int:
             contract_specs_by_symbol={
                 spec.symbol.upper(): spec for spec in specs.values()
             },
-            quotes_by_symbol=(
-                _fresh_collar_quotes(
-                    quotes,
-                    max_age_seconds=float(args.max_quote_age_seconds),
+            quotes_by_symbol=fresh_exec_quotes,
+            marketable_limit_collar_bps=collar_bps if collar_bps > 0.0 else None,
+            maker_config=exec_maker_cfg,
+            quote_fetcher=(
+                (
+                    lambda sym: fetch_single_execution_quote(session, sym)
+                    or (fresh_exec_quotes or {}).get(str(sym).upper())
                 )
                 if args.prices_file is None
                 else None
             ),
-            marketable_limit_collar_bps=collar_bps if collar_bps > 0.0 else None,
             hold_mode=hold_mode,
             client_oid_prefix=client_oid_prefix,
         )
@@ -3928,6 +4083,10 @@ def _main(args: argparse.Namespace) -> int:
             payload={
                 "spec": args.spec,
                 "mode": "execution",
+                "execution_mode": _resolve_execution_mode(
+                    str(getattr(args, "execution_mode", "auto") or "auto"),
+                    args.spec,
+                ),
                 "signal_date": str(signal_date.date()),
                 "execution_hint": str(execution_hint),
                 "live_execution_hint": str(execution_hint),
@@ -3955,6 +4114,10 @@ def _main(args: argparse.Namespace) -> int:
                 run_at.isoformat() if bootstrap_track else None
             ),
             notify=notify_report if args.notify else None,
+            targets_file=args.targets_file,
+            manifest_file=args.manifest_file,
+            panel_file=args.panel,
+            prepared_receipt=args.prepared_receipt,
         )
         print(f"journal updated: {args.journal_file} ({entry.date})")
     elif args.notify:

@@ -930,6 +930,12 @@ def main() -> None:
     )
     parser.add_argument("--cost-bps", type=float, default=20.0, help="for reporting only")
     parser.add_argument("--min-rebalance-usdt", type=float, default=LIVE_MIN_REBALANCE_USDT)
+    parser.add_argument(
+        "--execution-mode",
+        choices=("auto", "ioc_collar", "maker_first"),
+        default="auto",
+        help="execution routing mode preview (auto = maker_first on L106, ioc_collar on legacy tracks)",
+    )
     parser.add_argument("--instruments-file", type=Path, default=None)
     parser.add_argument("--prices-file", type=Path, default=None)
     parser.add_argument("--json-out", type=Path, default=None)
@@ -1201,12 +1207,26 @@ def main() -> None:
     print(message)
 
     if args.json_out is not None:
+        resolved_mode = (
+            "maker_first"
+            if str(args.execution_mode) == "auto"
+            and (
+                str(args.spec).upper().startswith("PR2026-12-L106-")
+                or str(args.spec).lower().startswith("l106-")
+            )
+            else (
+                "ioc_collar"
+                if str(args.execution_mode) == "auto"
+                else str(args.execution_mode)
+            )
+        )
         ensure_dir(Path(args.json_out).parent)
         atomic_write_text(
             args.json_out,
             json.dumps(
                 {
                     "spec": args.spec,
+                    "execution_mode": resolved_mode,
                     "signal_date": str(signal_date.date()),
                     "execution_hint": str(execution_hint),
                     "ledger_execution_hint": str(ledger_execution_hint),

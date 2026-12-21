@@ -48,6 +48,7 @@ from atlas20.derivatives.account import (
     account_fingerprint,
     account_state_binding_issue,
     isolated_margin_capability_error,
+    parse_uta_order_fee,
 )  # noqa: E402
 from atlas20.derivatives.bitget import BitgetAPIError  # noqa: E402
 from atlas20.derivatives.data_audit import audit_derivatives_data  # noqa: E402
@@ -60,7 +61,10 @@ from atlas20.derivatives.live_chain import (  # noqa: E402
     manifest_staleness_hours,
     manifest_targets_hash_issue,
 )
-from atlas20.derivatives.live_executor import short_stop_symbol_issue  # noqa: E402
+from atlas20.derivatives.live_executor import (  # noqa: E402
+    known_order_identities,
+    short_stop_symbol_issue,
+)
 from atlas20.derivatives.live_journal import (  # noqa: E402
     DEFAULT_CAPITAL_FLOWS_FILE,
     effective_event_target_quantities,
@@ -396,71 +400,8 @@ def _position_side_issues(positions: list[dict[str, Any]]) -> list[str]:
 
 
 def _fees(row: dict[str, Any]) -> float:
-    executed_raw = row.get("cumExecQty")
-    executed_qty = 0.0
-    if executed_raw not in (None, ""):
-        issue = _finite_number_issue(executed_raw, "order cumExecQty for fee")
-        if issue is not None:
-            raise ValueError(issue)
-        executed_qty = float(executed_raw)
-        if executed_qty < 0.0:
-            raise ValueError("order cumExecQty for fee must be non-negative")
-    detail = row.get("feeDetail")
-    if detail in (None, ""):
-        detail = []
-    if not isinstance(detail, list):
-        raise ValueError("feeDetail is not an array")
-    top_level_fee = row.get("fee")
-    if not detail:
-        if top_level_fee in (None, ""):
-            if executed_qty > 0.0:
-                raise ValueError("filled order has no fee evidence")
-            return 0.0
-        issue = _finite_number_issue(top_level_fee, "order fee")
-        if issue is not None:
-            raise ValueError(issue)
-        coin = str(row.get("feeCoin") or "").strip().upper()
-        if not coin:
-            raise ValueError("top-level order fee has no feeCoin")
-        if coin != "USDT":
-            raise ValueError(
-                f"top-level order fee uses unsupported feeCoin {coin!r}"
-            )
-        return float(top_level_fee)
-    total = 0.0
-    fee_coin = ""
-    for index, item in enumerate(detail):
-        if not isinstance(item, dict):
-            raise ValueError(f"feeDetail row {index} is not an object")
-        issue = _finite_number_issue(item.get("fee"), f"feeDetail row {index} fee")
-        if issue is not None:
-            raise ValueError(issue)
-        coin = str(item.get("feeCoin") or "").strip().upper()
-        if not coin:
-            raise ValueError(f"feeDetail row {index} has no feeCoin")
-        if coin != "USDT":
-            raise ValueError(
-                f"feeDetail row {index} uses unsupported feeCoin {coin!r}"
-            )
-        if fee_coin and coin != fee_coin:
-            raise ValueError("feeDetail mixes multiple fee coins")
-        fee_coin = coin
-        total += float(item["fee"])
-    if top_level_fee not in (None, ""):
-        issue = _finite_number_issue(top_level_fee, "order fee")
-        if issue is not None:
-            raise ValueError(issue)
-        coin = str(row.get("feeCoin") or "").strip().upper()
-        if not coin:
-            raise ValueError("top-level order fee has no feeCoin")
-        if coin != "USDT":
-            raise ValueError(
-                f"top-level order fee uses unsupported feeCoin {coin!r}"
-            )
-        observed = float(top_level_fee)
-        if abs(observed - total) > max(1e-9, abs(total) * 1e-8):
-            raise ValueError("top-level order fee conflicts with feeDetail total")
-    return total
+    fee, _ = parse_uta_order_fee(row)
+    return fee
 
 
 def _journal_trade_rows(raw: object) -> list[dict[str, Any]]:
@@ -1636,18 +1577,7 @@ def _unjournaled_order_ids(
     registry exception for known drill / pre-migration orders.
     """
 
-    journaled: set[str] = set()
-    if not journal.empty:
-        for value in journal["trades"]:
-            try:
-                trades = json.loads(value or "[]")
-            except (TypeError, json.JSONDecodeError):
-                continue
-            if not isinstance(trades, list):
-                continue
-            for trade in trades:
-                if isinstance(trade, dict) and trade.get("order_id"):
-                    journaled.add(str(trade["order_id"]))
+    journaled, journaled_client_oids = known_order_identities(journal)
     ignored = {str(value) for value in (ignored_order_ids or set())}
     tracked = (
         {str(value).upper() for value in tracked_symbols}
@@ -1663,9 +1593,160 @@ def _unjournaled_order_ids(
         if qty <= 1e-12:
             continue
         order_id = str(row.get("orderId") or "")
-        if order_id and order_id not in journaled and order_id not in ignored:
+        client_oid = str(row.get("clientOid") or "").strip()
+        if (
+            order_id
+            and order_id not in journaled
+            and order_id not in ignored
+            and (not client_oid or client_oid not in journaled_client_oids)
+        ):
             missing.append(order_id)
     return sorted(set(missing))
+
+
+def _venue_order_reconciliation(
+    trade: dict[str, Any],
+    by_id: Mapping[str, dict[str, Any]],
+    *,
+    specs_by_symbol: Mapping[str, ContractSpec],
+    flag_missing_recent: bool,
+) -> tuple[list[str], list[str], list[str]]:
+    """Reconcile one journal trade (single-leg or Maker/IOC multi-child) vs venue."""
+
+    missing_ids: list[str] = []
+    mismatches: list[str] = []
+    conservation_issues: list[str] = []
+
+    parent_id = str(trade.get("order_id") or "")
+    raw_children = trade.get("child_fills")
+    raw_child_ids = trade.get("child_order_ids")
+
+    has_multi_children = (
+        isinstance(raw_children, list) and len(raw_children) > 0
+    ) or (isinstance(raw_child_ids, list) and len(raw_child_ids) > 1)
+
+    if has_multi_children:
+        if not isinstance(raw_children, list) or not raw_children:
+            conservation_issues.append(
+                f"{parent_id or '<missing>'}: child_order_ids 存在但缺少 child_fills 明细"
+            )
+            return missing_ids, mismatches, conservation_issues
+        child_qtys: list[float] = []
+        child_prices: list[float] = []
+        child_fees: list[float] = []
+        seen_child_ids: set[str] = set()
+        for idx, child in enumerate(raw_children):
+            if not isinstance(child, dict):
+                conservation_issues.append(
+                    f"{parent_id}: child_fills[{idx}] 不是对象"
+                )
+                return missing_ids, mismatches, conservation_issues
+            c_id = str(child.get("order_id") or "").strip()
+            if not c_id or c_id in seen_child_ids:
+                conservation_issues.append(
+                    f"{parent_id}: child_fills[{idx}] order_id 缺失或重复 ({c_id!r})"
+                )
+                return missing_ids, mismatches, conservation_issues
+            seen_child_ids.add(c_id)
+            if (
+                _finite_number_issue(child.get("qty"), "child qty") is not None
+                or float(child["qty"]) <= 0.0
+                or _finite_number_issue(child.get("avg_price"), "child avg_price")
+                is not None
+                or float(child["avg_price"]) <= 0.0
+                or _finite_number_issue(child.get("fee"), "child fee") is not None
+            ):
+                conservation_issues.append(
+                    f"{parent_id}[child {c_id}]: 子单 qty/avg_price/fee 非法"
+                )
+                return missing_ids, mismatches, conservation_issues
+            child_qtys.append(float(child["qty"]))
+            child_prices.append(float(child["avg_price"]))
+            child_fees.append(float(child["fee"]))
+
+        if isinstance(raw_child_ids, list) and raw_child_ids:
+            declared_ids = [str(item or "").strip() for item in raw_child_ids]
+            if set(declared_ids) != seen_child_ids or len(declared_ids) != len(
+                seen_child_ids
+            ):
+                conservation_issues.append(
+                    f"{parent_id}: child_order_ids 与 child_fills order_id 不一致"
+                )
+
+        if (
+            _finite_number_issue(trade.get("qty"), "trade qty") is not None
+            or float(trade["qty"]) <= 0.0
+            or _finite_number_issue(trade.get("avg_price"), "trade avg_price")
+            is not None
+            or float(trade["avg_price"]) <= 0.0
+            or _finite_number_issue(trade.get("fee"), "trade fee") is not None
+        ):
+            conservation_issues.append(f"{parent_id}: 母单 qty/avg_price/fee 非法")
+            return missing_ids, mismatches, conservation_issues
+
+        parent_qty = float(trade["qty"])
+        parent_price = float(trade["avg_price"])
+        parent_fee = float(trade["fee"])
+        sum_qty = sum(child_qtys)
+        weighted_price = (
+            sum(q * p for q, p in zip(child_qtys, child_prices)) / sum_qty
+        )
+        sum_fee = sum(child_fees)
+        symbol = str(trade.get("symbol") or "").upper()
+        spec = specs_by_symbol.get(symbol)
+        price_tol = (
+            max(1e-9, abs(float(spec.price_multiplier)) + 1e-12)
+            if spec is not None and float(spec.price_multiplier) > 0.0
+            else max(1e-9, abs(parent_price) * 1e-6)
+        )
+        if abs(sum_qty - parent_qty) > 1e-9:
+            conservation_issues.append(
+                f"{parent_id}: 子单数量和 {sum_qty:.8g} != 母单 {parent_qty:.8g}"
+            )
+        if abs(weighted_price - parent_price) > price_tol:
+            conservation_issues.append(
+                f"{parent_id}: 子单加权均价 {weighted_price:.8g} != 母单 {parent_price:.8g}"
+            )
+        if abs(sum_fee - parent_fee) > 1e-6:
+            conservation_issues.append(
+                f"{parent_id}: 子单手续费和 {sum_fee:.8f} != 母单 {parent_fee:.8f}"
+            )
+
+        for child in raw_children:
+            c_id = str(child["order_id"]).strip()
+            venue_child = by_id.get(c_id)
+            if venue_child is None:
+                if flag_missing_recent:
+                    missing_ids.append(c_id)
+                continue
+            c_sym = str(venue_child.get("symbol") or symbol).upper()
+            c_spec = specs_by_symbol.get(c_sym)
+            c_mismatch = _trade_mismatch(
+                child,
+                venue_child,
+                price_multiplier=(
+                    c_spec.price_multiplier if c_spec is not None else None
+                ),
+            )
+            if c_mismatch is not None:
+                mismatches.append(f"{parent_id}[child {c_id}]: {c_mismatch}")
+        return missing_ids, mismatches, conservation_issues
+
+    venue = by_id.get(parent_id)
+    if venue is None:
+        if flag_missing_recent:
+            missing_ids.append(parent_id)
+        return missing_ids, mismatches, conservation_issues
+    symbol = str(venue.get("symbol") or trade.get("symbol") or "").upper()
+    spec = specs_by_symbol.get(symbol)
+    mismatch = _trade_mismatch(
+        trade,
+        venue,
+        price_multiplier=spec.price_multiplier if spec is not None else None,
+    )
+    if mismatch is not None:
+        mismatches.append(f"{parent_id}: {mismatch}")
+    return missing_ids, mismatches, conservation_issues
 
 
 def _ledger_expected_equity(
@@ -2353,6 +2434,12 @@ def main(argv: list[str] | None = None) -> int:
     by_id = {str(row.get("orderId")): row for row in history}
     missing: list[str] = []
     mismatched: list[str] = []
+    conservation_issues: list[str] = []
+    multi_child_count = 0
+    specs_by_symbol_map = {spec.symbol.upper(): spec for spec in specs.values()}
+    recent_cutoff = (checked_at - timedelta(days=args.history_days - 1)).strftime(
+        "%Y-%m-%d"
+    )
     if not journal.empty:
         for _, row in journal.iterrows():
             try:
@@ -2360,37 +2447,39 @@ def main(argv: list[str] | None = None) -> int:
             except ValueError as exc:
                 mismatched.append(f"{row['date']}: 台账 trades JSON 无效（{exc}）")
                 continue
+            is_recent_row = str(row["date"]) >= recent_cutoff
             for trade in trades:
                 status = str(trade.get("status") or "filled").lower()
                 if status != "filled" and _num(trade.get("qty")) <= 1e-12:
                     continue
-                order_id = str(trade.get("order_id"))
-                venue = by_id.get(order_id)
-                if venue is None:
-                    # older than the queried window is fine; only flag recent days
-                    if str(row["date"]) >= (checked_at - timedelta(days=args.history_days - 1)).strftime("%Y-%m-%d"):
-                        missing.append(order_id)
-                    continue
-                symbol = str(venue.get("symbol") or trade.get("symbol") or "").upper()
-                price_multiplier = next(
-                    (
-                        spec.price_multiplier
-                        for spec in specs.values()
-                        if spec.symbol.upper() == symbol
-                    ),
-                    None,
+                if isinstance(trade.get("child_fills"), list) and trade.get("child_fills"):
+                    multi_child_count += 1
+                row_missing, row_mismatches, row_conservation = (
+                    _venue_order_reconciliation(
+                        trade,
+                        by_id,
+                        specs_by_symbol=specs_by_symbol_map,
+                        flag_missing_recent=is_recent_row,
+                    )
                 )
-                mismatch = _trade_mismatch(
-                    trade,
-                    venue,
-                    price_multiplier=price_multiplier,
-                )
-                if mismatch is not None:
-                    mismatched.append(f"{order_id}: {mismatch}")
+                missing.extend(row_missing)
+                mismatched.extend(row_mismatches)
+                conservation_issues.extend(row_conservation)
     check(
         "台账成交都能在交易所订单历史里对上",
-        not missing and not mismatched,
-        "; ".join(missing + mismatched) or f"核对 {len(by_id)} 笔订单",
+        not missing and not mismatched and not conservation_issues,
+        "; ".join(missing + mismatched + conservation_issues)
+        or f"核对 {len(by_id)} 笔订单",
+    )
+    check(
+        "多子单成交守恒与子腿对账",
+        not conservation_issues,
+        "; ".join(conservation_issues)
+        or (
+            f"{multi_child_count} 笔 Maker/IOC 复合单数量、加权均价与手续费严格守恒"
+            if multi_child_count
+            else "0 笔多子单（全部单腿订单一致）"
+        ),
     )
     unjournaled = _unjournaled_order_ids(
         history,

@@ -26,11 +26,12 @@ Venue quirks this module absorbs (all observed live on 2026-10-10):
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 import hashlib
-from math import isfinite
+import json
+from math import ceil, isfinite
 import time
 from typing import Any, Callable, Protocol
 
@@ -40,12 +41,20 @@ from atlas20.derivatives.account import (
     MARK_PRICE_TRIGGER,
     UTA_CATEGORY,
     isolated_margin_capability_error,
+    parse_uta_order_fee,
 )
 from atlas20.derivatives.bitget import BitgetAPIError
 from atlas20.derivatives.execution import (
     ContractSpec,
     ExecutionPlan,
+    OrderIntent,
     isolated_target_margin,
+)
+from atlas20.derivatives.quotes import (
+    BITGET_TICKERS_URL,
+    ExecutionQuote,
+    _quote_from_row,
+    _timestamp_ms,
 )
 
 MARGIN_MODE_ISOLATED = "isolated"
@@ -197,6 +206,12 @@ class OrderFill:
     reason: str = ""
     strategy_order_id: str = ""
     triggered_at: str = ""
+    execution_mode: str = ""
+    maker_filled_qty: float = 0.0
+    taker_filled_qty: float = 0.0
+    child_order_ids: tuple[str, ...] = ()
+    child_client_oids: tuple[str, ...] = ()
+    child_fills: tuple[dict[str, Any], ...] = ()
 
     @property
     def is_partial(self) -> bool:
@@ -244,6 +259,12 @@ class OrderFill:
             "reason": self.reason,
             "strategy_order_id": self.strategy_order_id,
             "triggered_at": self.triggered_at,
+            "execution_mode": self.execution_mode,
+            "maker_filled_qty": self.maker_filled_qty,
+            "taker_filled_qty": self.taker_filled_qty,
+            "child_order_ids": list(self.child_order_ids),
+            "child_client_oids": list(self.child_client_oids),
+            "child_fills": [dict(item) for item in self.child_fills],
         }
 
 
@@ -313,67 +334,83 @@ def is_isolated_unsupported(error: Exception) -> bool:
     return any(marker.lower() in text for marker in _ISOLATED_UNSUPPORTED_MARKERS)
 
 
-def _fee_from_detail(payload: dict[str, Any]) -> tuple[float, str]:
-    executed_raw = payload.get("cumExecQty")
-    executed_qty = 0.0
-    if executed_raw not in (None, ""):
-        executed_qty = _required_float(executed_raw, "order cumExecQty for fee")
-        if executed_qty < 0.0:
-            raise ValueError("order cumExecQty for fee must be non-negative")
-    details = payload.get("feeDetail")
-    if details in (None, ""):
-        details = []
-    if not isinstance(details, list):
-        raise ValueError("feeDetail must be an array")
-    top_level_fee_raw = payload.get("fee")
-    if not details:
-        if top_level_fee_raw in (None, ""):
-            if executed_qty > 0.0:
-                raise ValueError("filled order has no fee evidence")
-            return 0.0, ""
-        top_level_fee = _required_float(top_level_fee_raw, "order fee")
-        top_level_coin = str(payload.get("feeCoin") or "").strip().upper()
-        if not top_level_coin:
-            raise ValueError("top-level order fee has no feeCoin")
-        if top_level_coin != "USDT":
-            raise ValueError(
-                f"top-level order fee uses unsupported feeCoin {top_level_coin!r}; "
-                "USDT-M fee totals require USDT"
-            )
-        return top_level_fee, top_level_coin
-    total = 0.0
-    fee_coin = ""
-    for index, row in enumerate(details):
-        if not isinstance(row, dict):
-            raise ValueError(f"feeDetail row {index} must be an object")
-        fee = _required_float(row.get("fee"), f"feeDetail row {index} fee")
-        coin = str(row.get("feeCoin") or "").strip().upper()
-        if not coin:
-            raise ValueError(f"feeDetail row {index} has no feeCoin")
-        if coin != "USDT":
-            raise ValueError(
-                f"feeDetail row {index} uses unsupported feeCoin {coin!r}; "
-                "USDT-M fee totals require USDT"
-            )
-        if fee_coin and coin != fee_coin:
-            raise ValueError("feeDetail mixes multiple fee coins")
-        fee_coin = coin
-        total += fee
-    if top_level_fee_raw not in (None, ""):
-        top_level_fee = _required_float(top_level_fee_raw, "order fee")
-        top_level_coin = str(payload.get("feeCoin") or "").strip().upper()
-        if not top_level_coin:
-            raise ValueError("top-level order fee has no feeCoin")
-        if top_level_coin != "USDT":
-            raise ValueError(
-                f"top-level order fee uses unsupported feeCoin {top_level_coin!r}; "
-                "USDT-M fee totals require USDT"
-            )
-        if abs(top_level_fee - total) > max(1e-9, abs(total) * 1e-8):
-            raise ValueError(
-                "top-level order fee conflicts with the feeDetail total"
-            )
-    return total, fee_coin
+def _fee_from_detail(payload: Mapping[str, Any]) -> tuple[float, str]:
+    return parse_uta_order_fee(payload)
+
+
+def known_order_identities(source: Any) -> tuple[set[str], set[str]]:
+    """Collect every recorded parent and child venue order_id / client_oid.
+
+    Accepts a journal ``DataFrame`` (with a ``trades`` JSON column) or an
+    iterable of :class:`OrderFill` / trade mapping objects.
+    """
+
+    order_ids: set[str] = set()
+    client_oids: set[str] = set()
+
+    def _collect_one(item: Any) -> None:
+        if isinstance(item, OrderFill):
+            raw: Mapping[str, Any] = item.as_dict()
+        elif isinstance(item, Mapping):
+            raw = item
+        else:
+            return
+        oid = str(raw.get("order_id") or "").strip()
+        if oid:
+            order_ids.add(oid)
+        coid = str(raw.get("client_oid") or "").strip()
+        if coid:
+            client_oids.add(coid)
+        raw_child_ids = raw.get("child_order_ids")
+        if isinstance(raw_child_ids, Iterable) and not isinstance(
+            raw_child_ids, (str, bytes)
+        ):
+            for entry in raw_child_ids:
+                text = str(entry or "").strip()
+                if text:
+                    order_ids.add(text)
+        raw_child_coids = raw.get("child_client_oids")
+        if isinstance(raw_child_coids, Iterable) and not isinstance(
+            raw_child_coids, (str, bytes)
+        ):
+            for entry in raw_child_coids:
+                text = str(entry or "").strip()
+                if text:
+                    client_oids.add(text)
+        raw_children = raw.get("child_fills")
+        if isinstance(raw_children, Iterable) and not isinstance(
+            raw_children, (str, bytes)
+        ):
+            for child in raw_children:
+                if not isinstance(child, Mapping):
+                    continue
+                c_oid = str(child.get("order_id") or "").strip()
+                if c_oid:
+                    order_ids.add(c_oid)
+                c_coid = str(child.get("client_oid") or "").strip()
+                if c_coid:
+                    client_oids.add(c_coid)
+
+    if hasattr(source, "empty") and hasattr(source, "columns"):
+        if not source.empty and "trades" in source.columns:
+            for cell in source["trades"]:
+                if cell is None or cell == "":
+                    continue
+                try:
+                    parsed = json.loads(str(cell))
+                except (TypeError, ValueError):
+                    continue
+                if isinstance(parsed, list):
+                    for trade_obj in parsed:
+                        _collect_one(trade_obj)
+        return order_ids, client_oids
+
+    if isinstance(source, Iterable) and not isinstance(source, (str, bytes, Mapping)):
+        for elem in source:
+            _collect_one(elem)
+    elif source is not None:
+        _collect_one(source)
+    return order_ids, client_oids
 
 
 def _to_float(value: Any) -> float:
@@ -637,13 +674,13 @@ def _recover_fills_from_order_history(
         )
         return
 
-    known_order_ids = {fill.order_id for fill in report.fills if fill.order_id}
+    known_order_ids, known_client_oids = known_order_identities(report.fills)
     for row in rows:
         client_oid = str(row.get("clientOid") or "")
         if not client_oid.startswith(client_oid_prefix):
             continue
         order_id = str(row.get("orderId") or "")
-        if not order_id or order_id in known_order_ids:
+        if not order_id or order_id in known_order_ids or (client_oid and client_oid in known_client_oids):
             continue
         try:
             filled = _required_float(row.get("cumExecQty"), "recovered cumExecQty")
@@ -1692,6 +1729,1066 @@ def _is_transient_margin_error(error: Exception) -> bool:
     )
 
 
+@dataclass(frozen=True)
+class MakerExecutionConfig:
+    """Configuration for Smart Maker-First (post_only -> IOC collar -> market)."""
+
+    mode: str = "ioc_collar"
+    chase_seconds: float = 30.0
+    poll_seconds: float = 6.0
+    max_reprices: int = 4
+    order_poll_seconds: float = 1.0
+    adverse_drift_bps: float = 25.0
+    max_spread_bps: float = 50.0
+
+
+@dataclass
+class SmartOrderOutcome:
+    """Result of executing one logical OrderIntent via Maker-First + Taker sweep."""
+
+    fill: OrderFill | None = None
+    notes: list[str] = field(default_factory=list)
+    failures: list[dict[str, str]] = field(default_factory=list)
+    halt_all_orders: bool = False
+    isolated_ok: bool = True
+
+
+def fetch_single_execution_quote(
+    session: requests.Session,
+    symbol: str,
+    *,
+    url: str = BITGET_TICKERS_URL,
+    timeout_seconds: float = 5.0,
+) -> ExecutionQuote | None:
+    """Fetch a low-latency single-symbol BBO quote for Maker chase repricing."""
+
+    upper = str(symbol).strip().upper()
+    if not upper:
+        return None
+    try:
+        response = session.get(
+            url,
+            params={"category": UTA_CATEGORY, "symbol": upper},
+            timeout=timeout_seconds,
+        )
+        if not response.ok:
+            return None
+        payload = response.json()
+    except (requests.RequestException, ValueError):
+        return None
+    if not isinstance(payload, dict) or str(payload.get("code", "")) not in {"0", "00000"}:
+        return None
+    try:
+        received_at = _timestamp_ms(payload.get("requestTime"))
+    except (TypeError, ValueError, OverflowError):
+        received_at = _timestamp_ms(int(time.time() * 1000))
+    rows = payload.get("data")
+    if isinstance(rows, dict):
+        rows = [rows]
+    if not isinstance(rows, list):
+        return None
+    for row in rows:
+        if not isinstance(row, Mapping):
+            continue
+        if str(row.get("symbol", "")).strip().upper() != upper:
+            continue
+        quote = _quote_from_row(row, received_at)
+        if quote is not None:
+            return quote
+    return None
+
+
+def compute_passive_maker_price(
+    side: str,
+    bid_price: float,
+    ask_price: float,
+    spec: ContractSpec,
+) -> float:
+    """Compute grid-snapped passive post_only price without crossing the book.
+
+    * ``buy``: ``min(bid + tick, ask - tick)`` when ``ask - bid >= 2 * tick``,
+      else ``bid`` (strictly ``< ask``).
+    * ``sell``: ``max(ask - tick, bid + tick)`` when ``ask - bid >= 2 * tick``,
+      else ``ask`` (strictly ``> bid``).
+    """
+
+    side_norm = str(side).strip().lower()
+    if side_norm not in {"buy", "sell"}:
+        raise ValueError(f"side must be 'buy' or 'sell', got {side!r}")
+    if (
+        not isfinite(float(bid_price))
+        or not isfinite(float(ask_price))
+        or float(bid_price) <= 0.0
+        or float(ask_price) <= 0.0
+        or float(ask_price) < float(bid_price)
+    ):
+        return 0.0
+    tick = float(spec.price_multiplier)
+    if tick <= 0.0 and spec.price_precision is not None:
+        tick = float(10 ** (-int(spec.price_precision)))
+    if not isfinite(tick) or tick <= 0.0:
+        return 0.0
+    best_bid = spec.round_down_price(float(bid_price))
+    best_ask = spec.round_up_price(float(ask_price))
+    if best_bid <= 0.0 or best_ask <= 0.0:
+        return 0.0
+    if best_ask <= best_bid + 1e-12:
+        return best_bid if side_norm == "buy" else best_ask
+    spread = best_ask - best_bid
+    if side_norm == "buy":
+        candidate = (
+            min(best_bid + tick, best_ask - tick)
+            if spread >= 2.0 * tick - 1e-12
+            else best_bid
+        )
+        price = spec.round_down_price(candidate)
+        if price >= best_ask - 1e-12:
+            price = spec.round_down_price(best_ask - tick)
+        return max(0.0, price)
+    candidate = (
+        max(best_ask - tick, best_bid + tick)
+        if spread >= 2.0 * tick - 1e-12
+        else best_ask
+    )
+    price = spec.round_up_price(candidate)
+    if price <= best_bid + 1e-12:
+        price = spec.round_up_price(best_bid + tick)
+    return max(0.0, price)
+
+
+def _minimum_tradeable_qty(spec: ContractSpec, price: float) -> float | None:
+    """Smallest exchange-step quantity that clears Bitget's USDT notional floor."""
+
+    if not isfinite(price) or price <= 0.0:
+        return None
+    step = max(float(spec.quantity_multiplier), float(spec.min_order_qty), 0.0)
+    if not isfinite(step) or step <= 0.0:
+        return None
+    required = max(float(spec.minimum_notional()), step * price) / price
+    steps = max(1, int(ceil(required / step - 1e-12)))
+    qty = spec.round_down_qty(float(steps) * step)
+    if qty <= 0.0 or not spec.is_tradeable(qty, price):
+        qty = spec.round_down_qty(qty + step)
+    return qty if qty > 0.0 and spec.is_tradeable(qty, price) else None
+
+
+def _minimum_trade_would_improve(
+    actual_qty: float,
+    target_qty: float,
+    minimum_qty: float,
+) -> bool:
+    """Whether one venue-minimum order strictly reduces the target gap."""
+
+    actual_gap = abs(actual_qty - target_qty)
+    if target_qty > actual_qty:
+        proposed = actual_qty + minimum_qty
+    else:
+        proposed = max(0.0, actual_qty - minimum_qty)
+    return abs(proposed - target_qty) < actual_gap - 1e-12
+
+
+def _child_client_oid(
+    prefix: str,
+    *,
+    tag_char: str,
+    attempt: int,
+    symbol: str,
+    action: str,
+    side: str,
+    pos_side: str,
+    reduce_only: bool,
+) -> str:
+    identity = "|".join(
+        (
+            f"child-{tag_char}-{attempt}",
+            symbol.upper(),
+            action.upper(),
+            side.lower(),
+            pos_side.lower(),
+            "reduce" if reduce_only else "open",
+        )
+    )
+    digest = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16]
+    return f"{prefix}{tag_char}{digest}"
+
+
+def _is_post_only_reject(error: Exception) -> bool:
+    text = _error_text(error).lower()
+    return any(
+        marker in text
+        for marker in (
+            "post_only",
+            "post only",
+            "post-only",
+            "40768",
+            "45110",
+            "25204",
+            "immediately match",
+            "would match",
+            "maker only",
+        )
+    )
+
+
+def _is_benign_cancel_race_error(error: Exception) -> bool:
+    text = _error_text(error).lower()
+    return any(
+        marker in text
+        for marker in (
+            "43001",
+            "40768",
+            "25207",
+            "order does not exist",
+            "order not exist",
+            "already filled",
+            "already canceled",
+            "already cancelled",
+            "filled or cancelled",
+            "cannot cancel",
+        )
+    )
+
+
+def _extract_child_fill_record(
+    payload: Mapping[str, Any],
+    *,
+    order_id: str,
+    client_oid: str,
+    leg_type: str,
+) -> tuple[float, dict[str, Any] | None]:
+    filled = _required_float(payload.get("cumExecQty"), "order cumExecQty")
+    if filled < 0.0:
+        raise ValueError("order cumExecQty must be non-negative")
+    fee, fee_coin = _fee_from_detail(payload)
+    if filled <= 1e-12:
+        return 0.0, None
+    avg_price = _required_float(
+        payload.get("avgPrice"), "order avgPrice", positive=True
+    )
+    if payload.get("cumExecValue") not in (None, ""):
+        notional = _required_float(
+            payload.get("cumExecValue"), "order cumExecValue", positive=True
+        )
+    else:
+        notional = filled * avg_price
+    status = str(payload.get("orderStatus") or _FILLED)
+    return filled, {
+        "order_id": order_id,
+        "client_oid": client_oid,
+        "leg_type": leg_type,
+        "qty": filled,
+        "avg_price": avg_price,
+        "notional": notional,
+        "fee": fee,
+        "fee_coin": fee_coin or "USDT",
+        "status": status,
+    }
+
+
+def _size_remainder_for_sweep(
+    *,
+    symbol: str,
+    order: OrderIntent,
+    filled_so_far: float,
+    initial_leg_qty: float,
+    spec: ContractSpec | None,
+    ref_price: float,
+    notes: list[str],
+) -> tuple[float, float, str]:
+    """Resolve sub-$5 partial-fill remainder per _minimum_trade_would_improve."""
+
+    raw_remaining = max(0.0, float(order.size) - float(filled_so_far))
+    remaining_qty = (
+        spec.round_down_qty(raw_remaining)
+        if spec is not None and raw_remaining > 1e-12
+        else raw_remaining
+    )
+    if remaining_qty <= 1e-12:
+        return 0.0, float(filled_so_far), ""
+    if filled_so_far <= 1e-12 or order.action == "CLOSE" or spec is None:
+        return remaining_qty, float(order.size), ""
+    if not isfinite(ref_price) or ref_price <= 0.0 or spec.is_tradeable(remaining_qty, ref_price):
+        return remaining_qty, float(order.size), ""
+
+    min_qty = _minimum_tradeable_qty(spec, ref_price)
+    if min_qty is not None and _minimum_trade_would_improve(
+        filled_so_far, float(order.size), min_qty
+    ):
+        sweep_qty = min_qty
+        if order.reduce_only and initial_leg_qty > 0.0:
+            max_reducible = spec.round_down_qty(max(0.0, initial_leg_qty - filled_so_far))
+            if max_reducible + 1e-12 < min_qty:
+                notes.append(
+                    f"{symbol}: 部分减仓后剩余尾差 {remaining_qty:.8g} 低于最小单阈值且不足补手，保留微尘"
+                )
+                return 0.0, float(filled_so_far), "maker_sub_min_dust_skipped"
+            sweep_qty = min(min_qty, max_reducible)
+        notes.append(
+            f"{symbol}: 部分成交后尾差 {remaining_qty:.8g} 小于最小下单额，"
+            f"按最小可交易手数 {sweep_qty:.8g} 扫单对齐"
+        )
+        return sweep_qty, float(filled_so_far) + sweep_qty, "maker_sub_min_min_lot_swept"
+
+    notes.append(
+        f"{symbol}: 已成交 {filled_so_far:.8g}/{order.size:.8g}，"
+        f"剩余微尘 {remaining_qty:.8g} 低于半手最小单阈值，无需补单"
+    )
+    return 0.0, float(filled_so_far), "maker_sub_min_dust_skipped"
+
+
+def execute_smart_maker_or_ioc(
+    client: LiveTradingClient,
+    order: OrderIntent,
+    *,
+    pos_side: str,
+    hedging: bool,
+    margin_mode: str | None,
+    require_isolated: bool,
+    isolated_ok: bool,
+    spec: ContractSpec | None,
+    initial_quote: Any | None,
+    quote_fetcher: Callable[[str], Any | None] | None,
+    maker_config: MakerExecutionConfig,
+    ioc_collar_bps: float | None,
+    initial_leg_qty: float = 0.0,
+    fill_timeout_seconds: float = 20.0,
+    poll_interval_seconds: float = 1.0,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+    prefix: str = "atlas20",
+) -> SmartOrderOutcome:
+    """Execute one OrderIntent via Smart Maker-First (post_only -> IOC -> market)."""
+
+    outcome = SmartOrderOutcome(isolated_ok=isolated_ok)
+    symbol = order.symbol
+    order_pos_side = str(pos_side).lower()
+    active_margin_mode = margin_mode
+
+    def _place_with_recovery(
+        *,
+        qty: float,
+        order_type: str,
+        price: float | None,
+        time_in_force: str | None,
+        client_oid: str,
+        fallback_attempt: int,
+        allow_post_only_reject: bool = False,
+    ) -> tuple[dict[str, Any] | None, str, bool]:
+        """Place one child order; returns (placed_payload, final_coid, post_only_rejected)."""
+
+        nonlocal active_margin_mode
+        body: dict[str, Any] = {
+            "symbol": symbol,
+            "qty": qty,
+            "side": order.side,
+            "order_type": order_type,
+            "pos_side": order_pos_side if hedging else None,
+            "reduce_only": order.reduce_only and not hedging,
+            "client_oid": client_oid,
+        }
+        if active_margin_mode:
+            body["margin_mode"] = active_margin_mode
+        if order_type == "limit" and price is not None:
+            body["price"] = price
+        if time_in_force is not None:
+            body["time_in_force"] = time_in_force
+
+        try:
+            placed = client.place_order(**body)
+            return placed, str(body["client_oid"]), False
+        except (BitgetAPIError, requests.RequestException) as exc:
+            if "margin_mode" in body and is_isolated_unsupported(exc):
+                if require_isolated:
+                    raise BitgetAPIError(
+                        f"isolated margin is required but order setup failed: {exc}"
+                    ) from exc
+                outcome.isolated_ok = False
+                active_margin_mode = None
+                outcome.notes.append(
+                    "逐仓不可用（venue 拒绝 25200 fixedMargin）→ 已按全仓执行"
+                )
+                body.pop("margin_mode", None)
+                body["client_oid"] = _child_client_oid(
+                    prefix,
+                    tag_char="f",
+                    attempt=fallback_attempt,
+                    symbol=symbol,
+                    action=order.action,
+                    side=order.side,
+                    pos_side=order_pos_side,
+                    reduce_only=order.reduce_only,
+                )
+                try:
+                    placed = client.place_order(**body)
+                    return placed, str(body["client_oid"]), False
+                except (BitgetAPIError, requests.RequestException) as retry_exc:
+                    recovered = _lookup_order_by_client_oid(
+                        client, str(body["client_oid"])
+                    )
+                    if _recovered_order_matches(
+                        recovered,
+                        symbol=symbol,
+                        side=order.side,
+                        pos_side=order_pos_side,
+                    ):
+                        outcome.notes.append(
+                            f"{symbol}: 下单响应不明确，已按 clientOid 回查确认"
+                        )
+                        return recovered, str(body["client_oid"]), False
+                    if allow_post_only_reject and _is_post_only_reject(retry_exc):
+                        return None, str(body["client_oid"]), True
+                    raise retry_exc
+
+            recovered = _lookup_order_by_client_oid(client, str(body["client_oid"]))
+            if _recovered_order_matches(
+                recovered,
+                symbol=symbol,
+                side=order.side,
+                pos_side=order_pos_side,
+            ):
+                outcome.notes.append(
+                    f"{symbol}: 下单响应不明确，已按 clientOid 回查确认"
+                )
+                return recovered, str(body["client_oid"]), False
+            if allow_post_only_reject and _is_post_only_reject(exc):
+                return None, str(body["client_oid"]), True
+            raise
+
+    def _resolve_order_id(placed: dict[str, Any], coid: str) -> str:
+        oid = str(placed.get("orderId") or "")
+        if oid:
+            return oid
+        recovered = _lookup_order_by_client_oid(client, coid)
+        if _recovered_order_matches(
+            recovered,
+            symbol=symbol,
+            side=order.side,
+            pos_side=order_pos_side,
+        ):
+            resolved = str(recovered.get("orderId") or "")
+            if resolved:
+                outcome.notes.append(
+                    f"{symbol}: 下单响应缺少 orderId，已按 clientOid 回查确认"
+                )
+                return resolved
+        return ""
+
+    def _cancel_and_confirm_terminal(order_id: str) -> tuple[dict[str, Any], str]:
+        cancel_err = ""
+        try:
+            client.cancel_order(category=UTA_CATEGORY, order_id=order_id)
+        except (BitgetAPIError, ValueError, requests.RequestException) as exc:
+            if not _is_benign_cancel_race_error(exc):
+                cancel_err = _error_text(exc)
+        try:
+            after = wait_for_fill(
+                client,
+                order_id=order_id,
+                timeout_seconds=min(max(fill_timeout_seconds, 1.0), 5.0),
+                poll_interval_seconds=min(max(poll_interval_seconds, 0.2), 1.0),
+                sleep=sleep,
+                clock=clock,
+            )
+        except (BitgetAPIError, ValueError, requests.RequestException) as exc:
+            after = {}
+            cancel_err = f"{cancel_err}; {_error_text(exc)}".strip("; ")
+        final_status = str(after.get("orderStatus") or "")
+        if _is_terminal_order_status(final_status):
+            return after, ""
+        return after, cancel_err or f"non-terminal status={final_status or 'unknown'}"
+
+    filled_children: list[dict[str, Any]] = []
+    last_order_id = ""
+    last_client_oid = ""
+    last_status = ""
+    current_quote = initial_quote
+
+    def _refresh_quote() -> Any | None:
+        nonlocal current_quote
+        if quote_fetcher is not None:
+            fresh = quote_fetcher(symbol)
+            if fresh is not None:
+                current_quote = fresh
+        return current_quote
+
+    def _quote_prices(q: Any | None) -> tuple[float, float, float, float]:
+        if q is None:
+            return 0.0, 0.0, 0.0, float("inf")
+        bid_p = _to_float(getattr(q, "bid_price", None))
+        ask_p = _to_float(getattr(q, "ask_price", None))
+        if bid_p <= 0.0 or ask_p <= 0.0 or ask_p < bid_p:
+            return 0.0, 0.0, 0.0, float("inf")
+        mid_p = 0.5 * (bid_p + ask_p)
+        spread_bps = (ask_p - bid_p) / mid_p * 10_000.0 if mid_p > 0.0 else float("inf")
+        return bid_p, ask_p, mid_p, spread_bps
+
+    # -- Phase 1: Bounded Passive post_only Maker Chase --------------------
+    bid_px, ask_px, initial_mid, spread_bps = _quote_prices(current_quote)
+    maker_eligible = (
+        maker_config.mode == "maker_first"
+        and order.stop_loss is None
+        and spec is not None
+        and initial_mid > 0.0
+        and spread_bps <= float(maker_config.max_spread_bps)
+        and (
+            order.action == "CLOSE"
+            or spec.is_tradeable(float(order.size), initial_mid)
+        )
+    )
+
+    maker_attempts = 0
+    reprices = 0
+    chase_deadline = clock() + max(0.0, float(maker_config.chase_seconds))
+    slice_seconds = max(0.2, float(maker_config.poll_seconds))
+    inner_poll = min(max(0.2, float(maker_config.order_poll_seconds)), slice_seconds)
+
+    try:
+        while maker_eligible and clock() < chase_deadline:
+            filled_so_far = sum(float(c["qty"]) for c in filled_children)
+            raw_rem = max(0.0, float(order.size) - filled_so_far)
+            assert spec is not None
+            rem_qty = spec.round_down_qty(raw_rem) if raw_rem > 1e-12 else 0.0
+            if rem_qty <= 1e-12:
+                break
+            bid_px, ask_px, cur_mid, cur_spread = _quote_prices(current_quote)
+            if cur_mid <= 0.0 or cur_spread > float(maker_config.max_spread_bps):
+                break
+            adverse_bps = (
+                (cur_mid - initial_mid) / initial_mid * 10_000.0
+                if order.side == "buy"
+                else (initial_mid - cur_mid) / initial_mid * 10_000.0
+            )
+            if adverse_bps >= float(maker_config.adverse_drift_bps):
+                outcome.notes.append(
+                    f"{symbol}: 行情逆向偏移 {adverse_bps:.1f} bps >= "
+                    f"{maker_config.adverse_drift_bps:g} bps，提前转入 IOC 保护扫单"
+                )
+                break
+            if order.action != "CLOSE" and not spec.is_tradeable(rem_qty, cur_mid):
+                break
+            passive_price = compute_passive_maker_price(
+                order.side, bid_px, ask_px, spec
+            )
+            if passive_price <= 0.0:
+                break
+
+            maker_coid = _child_client_oid(
+                prefix,
+                tag_char="m",
+                attempt=maker_attempts,
+                symbol=symbol,
+                action=order.action,
+                side=order.side,
+                pos_side=order_pos_side,
+                reduce_only=order.reduce_only,
+            )
+            maker_attempts += 1
+            placed, final_coid, post_only_rejected = _place_with_recovery(
+                qty=rem_qty,
+                order_type="limit",
+                price=passive_price,
+                time_in_force="post_only",
+                client_oid=maker_coid,
+                fallback_attempt=maker_attempts,
+                allow_post_only_reject=True,
+            )
+            last_client_oid = final_coid
+            if post_only_rejected or placed is None:
+                last_status = _CANCELLED
+                if reprices >= int(maker_config.max_reprices) or clock() >= chase_deadline:
+                    break
+                reprices += 1
+                _refresh_quote()
+                sleep(min(0.2, max(0.0, chase_deadline - clock())))
+                continue
+
+            child_id = _resolve_order_id(placed, final_coid)
+            if not child_id:
+                outcome.failures.append(
+                    {
+                        "symbol": symbol,
+                        "action": order.action,
+                        "side": order.side,
+                        "size": f"{order.size:.12g}",
+                        "error": "venue did not return orderId for post_only child order",
+                    }
+                )
+                outcome.halt_all_orders = True
+                break
+            last_order_id = child_id
+            resting_price = passive_price
+            slice_deadline = min(chase_deadline, clock() + slice_seconds)
+
+            # Poll inside slice; preserve FIFO queue across slices when BBO is unchanged.
+            exit_outer_chase = False
+            while True:
+                try:
+                    info = client.order_info(order_id=child_id)
+                except (BitgetAPIError, requests.RequestException):
+                    info = {}
+                status = str(info.get("orderStatus") or "")
+                last_status = status or last_status
+                if _is_terminal_order_status(status):
+                    child_qty, child_rec = _extract_child_fill_record(
+                        info,
+                        order_id=child_id,
+                        client_oid=final_coid,
+                        leg_type="post_only",
+                    )
+                    if child_rec is not None:
+                        filled_children.append(child_rec)
+                    total_now = sum(float(c["qty"]) for c in filled_children)
+                    if status.lower() == _FILLED or total_now + 1e-12 >= float(order.size):
+                        exit_outer_chase = True
+                        break
+                    # Auto-cancelled by matching engine (e.g. post_only crossed BBO).
+                    if reprices >= int(maker_config.max_reprices) or clock() >= chase_deadline:
+                        exit_outer_chase = True
+                        break
+                    reprices += 1
+                    _refresh_quote()
+                    sleep(min(0.2, max(0.0, chase_deadline - clock())))
+                    break
+
+                now_val = clock()
+                if now_val < slice_deadline:
+                    sleep(min(inner_poll, max(0.0, slice_deadline - now_val)))
+                    continue
+
+                # Slice boundary reached while resting order is still open.
+                _refresh_quote()
+                b_px, a_px, c_mid, c_spr = _quote_prices(current_quote)
+                adv_now = (
+                    (c_mid - initial_mid) / initial_mid * 10_000.0
+                    if (c_mid > 0.0 and order.side == "buy")
+                    else (
+                        (initial_mid - c_mid) / initial_mid * 10_000.0
+                        if c_mid > 0.0
+                        else float("inf")
+                    )
+                )
+                desired_px = (
+                    compute_passive_maker_price(order.side, b_px, a_px, spec)
+                    if c_mid > 0.0 and c_spr <= float(maker_config.max_spread_bps)
+                    else 0.0
+                )
+                if (
+                    clock() < chase_deadline
+                    and adv_now < float(maker_config.adverse_drift_bps)
+                    and desired_px > 0.0
+                    and abs(desired_px - resting_price) <= 1e-12
+                ):
+                    # Preserve FIFO queue priority when BBO passive price is unchanged!
+                    slice_deadline = min(chase_deadline, clock() + slice_seconds)
+                    sleep(min(inner_poll, max(0.0, slice_deadline - clock())))
+                    continue
+
+                # Cancel unfilled remainder and verify terminal state before any new order!
+                term_info, cancel_err = _cancel_and_confirm_terminal(child_id)
+                if cancel_err:
+                    outcome.halt_all_orders = True
+                    outcome.failures.append(
+                        {
+                            "symbol": symbol,
+                            "action": order.action,
+                            "side": order.side,
+                            "size": f"{order.size:.12g}",
+                            "error": (
+                                "post_only child order could not be proven terminal "
+                                f"({cancel_err})"
+                            ),
+                        }
+                    )
+                    exit_outer_chase = True
+                    break
+
+                last_status = str(term_info.get("orderStatus") or _CANCELLED)
+                _, child_rec = _extract_child_fill_record(
+                    term_info,
+                    order_id=child_id,
+                    client_oid=final_coid,
+                    leg_type="post_only",
+                )
+                if child_rec is not None:
+                    filled_children.append(child_rec)
+                total_now = sum(float(c["qty"]) for c in filled_children)
+                if total_now + 1e-12 >= float(order.size):
+                    exit_outer_chase = True
+                    break
+                if (
+                    clock() < chase_deadline
+                    and reprices < int(maker_config.max_reprices)
+                    and adv_now < float(maker_config.adverse_drift_bps)
+                    and c_mid > 0.0
+                ):
+                    reprices += 1
+                    break
+                exit_outer_chase = True
+                break
+
+            if exit_outer_chase or outcome.halt_all_orders:
+                break
+
+        # -- Phase 2: Remainder Sizing (Bug b) + IOC Collar -> Market Sweep ---
+        dust_reason = ""
+        expected_final_qty = float(order.size)
+        if not outcome.halt_all_orders and not outcome.failures:
+            filled_so_far = sum(float(c["qty"]) for c in filled_children)
+            if filled_so_far + 1e-12 < float(order.size):
+                if maker_attempts > 0:
+                    _refresh_quote()
+                _, _, sweep_mid, _ = _quote_prices(current_quote)
+                ref_price = sweep_mid if sweep_mid > 0.0 else float(order.price)
+                sweep_qty, expected_final_qty, dust_reason = _size_remainder_for_sweep(
+                    symbol=symbol,
+                    order=order,
+                    filled_so_far=filled_so_far,
+                    initial_leg_qty=initial_leg_qty,
+                    spec=spec,
+                    ref_price=ref_price,
+                    notes=outcome.notes,
+                )
+
+                # Step 2a: ±15 bps IOC Limit Collar
+                if (
+                    sweep_qty > 1e-12
+                    and ioc_collar_bps is not None
+                    and float(ioc_collar_bps) > 0.0
+                    and current_quote is not None
+                    and spec is not None
+                ):
+                    collar = float(ioc_collar_bps) / 10_000.0
+                    if order.side == "buy":
+                        ask_val = _to_float(getattr(current_quote, "ask_price", None))
+                        collar_px = (
+                            spec.round_up_price(ask_val * (1.0 + collar))
+                            if ask_val > 0.0
+                            else 0.0
+                        )
+                    else:
+                        bid_val = _to_float(getattr(current_quote, "bid_price", None))
+                        collar_px = (
+                            spec.round_down_price(bid_val * (1.0 - collar))
+                            if bid_val > 0.0
+                            else 0.0
+                        )
+                    if collar_px > 0.0:
+                        ioc_coid = _child_client_oid(
+                            prefix,
+                            tag_char="c",
+                            attempt=0,
+                            symbol=symbol,
+                            action=order.action,
+                            side=order.side,
+                            pos_side=order_pos_side,
+                            reduce_only=order.reduce_only,
+                        )
+                        ioc_placed, ioc_final_coid, _ = _place_with_recovery(
+                            qty=sweep_qty,
+                            order_type="limit",
+                            price=collar_px,
+                            time_in_force="ioc",
+                            client_oid=ioc_coid,
+                            fallback_attempt=maker_attempts + 1,
+                        )
+                        last_client_oid = ioc_final_coid
+                        assert ioc_placed is not None
+                        ioc_id = _resolve_order_id(ioc_placed, ioc_final_coid)
+                        if not ioc_id:
+                            outcome.halt_all_orders = True
+                            outcome.failures.append(
+                                {
+                                    "symbol": symbol,
+                                    "action": order.action,
+                                    "side": order.side,
+                                    "size": f"{order.size:.12g}",
+                                    "error": "venue did not return orderId for IOC collar child",
+                                }
+                            )
+                        else:
+                            last_order_id = ioc_id
+                            ioc_info = wait_for_fill(
+                                client,
+                                order_id=ioc_id,
+                                timeout_seconds=fill_timeout_seconds,
+                                poll_interval_seconds=poll_interval_seconds,
+                                sleep=sleep,
+                                clock=clock,
+                            )
+                            if not _is_terminal_order_status(
+                                str(ioc_info.get("orderStatus") or "")
+                            ):
+                                ioc_info, ioc_cancel_err = _cancel_and_confirm_terminal(
+                                    ioc_id
+                                )
+                                if ioc_cancel_err:
+                                    outcome.halt_all_orders = True
+                                    outcome.failures.append(
+                                        {
+                                            "symbol": symbol,
+                                            "action": order.action,
+                                            "side": order.side,
+                                            "size": f"{order.size:.12g}",
+                                            "error": (
+                                                "IOC collar child remained non-terminal "
+                                                f"({ioc_cancel_err})"
+                                            ),
+                                        }
+                                    )
+                            if not outcome.halt_all_orders:
+                                last_status = str(
+                                    ioc_info.get("orderStatus") or _CANCELLED
+                                )
+                                ioc_filled, ioc_rec = _extract_child_fill_record(
+                                    ioc_info,
+                                    order_id=ioc_id,
+                                    client_oid=ioc_final_coid,
+                                    leg_type="ioc_collar",
+                                )
+                                if ioc_rec is not None:
+                                    filled_children.append(ioc_rec)
+                                rem_after_ioc = max(0.0, sweep_qty - ioc_filled)
+                                if ioc_filled > 1e-12 and rem_after_ioc > 1e-12:
+                                    total_after_ioc = sum(
+                                        float(c["qty"]) for c in filled_children
+                                    )
+                                    sweep_qty, expected_final_qty, dust_reason = (
+                                        _size_remainder_for_sweep(
+                                            symbol=symbol,
+                                            order=order,
+                                            filled_so_far=total_after_ioc,
+                                            initial_leg_qty=initial_leg_qty,
+                                            spec=spec,
+                                            ref_price=ref_price,
+                                            notes=outcome.notes,
+                                        )
+                                    )
+                                else:
+                                    sweep_qty = (
+                                        spec.round_down_qty(rem_after_ioc)
+                                        if spec is not None and rem_after_ioc > 1e-12
+                                        else rem_after_ioc
+                                    )
+
+                # Step 2b: Market Final Fallback
+                if (
+                    sweep_qty > 1e-12
+                    and not outcome.halt_all_orders
+                    and not outcome.failures
+                ):
+                    mkt_coid = _child_client_oid(
+                        prefix,
+                        tag_char="k",
+                        attempt=0,
+                        symbol=symbol,
+                        action=order.action,
+                        side=order.side,
+                        pos_side=order_pos_side,
+                        reduce_only=order.reduce_only,
+                    )
+                    mkt_placed, mkt_final_coid, _ = _place_with_recovery(
+                        qty=sweep_qty,
+                        order_type="market",
+                        price=None,
+                        time_in_force=None,
+                        client_oid=mkt_coid,
+                        fallback_attempt=maker_attempts + 2,
+                    )
+                    last_client_oid = mkt_final_coid
+                    assert mkt_placed is not None
+                    mkt_id = _resolve_order_id(mkt_placed, mkt_final_coid)
+                    if not mkt_id:
+                        outcome.halt_all_orders = True
+                        outcome.failures.append(
+                            {
+                                "symbol": symbol,
+                                "action": order.action,
+                                "side": order.side,
+                                "size": f"{order.size:.12g}",
+                                "error": "venue did not return orderId for market fallback child",
+                            }
+                        )
+                    else:
+                        last_order_id = mkt_id
+                        mkt_info = wait_for_fill(
+                            client,
+                            order_id=mkt_id,
+                            timeout_seconds=fill_timeout_seconds,
+                            poll_interval_seconds=poll_interval_seconds,
+                            sleep=sleep,
+                            clock=clock,
+                        )
+                        if not _is_terminal_order_status(
+                            str(mkt_info.get("orderStatus") or "")
+                        ):
+                            mkt_info, mkt_cancel_err = _cancel_and_confirm_terminal(
+                                mkt_id
+                            )
+                            if mkt_cancel_err:
+                                outcome.halt_all_orders = True
+                                outcome.failures.append(
+                                    {
+                                        "symbol": symbol,
+                                        "action": order.action,
+                                        "side": order.side,
+                                        "size": f"{order.size:.12g}",
+                                        "error": (
+                                            "market fallback child remained non-terminal "
+                                            f"({mkt_cancel_err})"
+                                        ),
+                                    }
+                                )
+                        if not outcome.halt_all_orders:
+                            last_status = str(mkt_info.get("orderStatus") or _CANCELLED)
+                            _, mkt_rec = _extract_child_fill_record(
+                                mkt_info,
+                                order_id=mkt_id,
+                                client_oid=mkt_final_coid,
+                                leg_type="market",
+                            )
+                            if mkt_rec is not None:
+                                filled_children.append(mkt_rec)
+    except (BitgetAPIError, ValueError, requests.RequestException) as exc:
+        outcome.failures.append(
+            {
+                "symbol": symbol,
+                "action": order.action,
+                "side": order.side,
+                "size": f"{order.size:.12g}",
+                "error": _error_text(exc),
+            }
+        )
+        if is_isolated_unsupported(exc):
+            outcome.notes.append(f"{symbol}: {exc}")
+
+    # -- Aggregate Conservation Parent OrderFill ---------------------------
+    total_qty = sum(float(c["qty"]) for c in filled_children)
+    if total_qty > 1e-12:
+        total_notional = sum(float(c["notional"]) for c in filled_children)
+        weighted_avg_price = (
+            sum(float(c["qty"]) * float(c["avg_price"]) for c in filled_children)
+            / total_qty
+        )
+        total_fee = sum(float(c["fee"]) for c in filled_children)
+        maker_qty = sum(
+            float(c["qty"])
+            for c in filled_children
+            if str(c.get("leg_type")) == "post_only"
+        )
+        taker_qty = sum(
+            float(c["qty"])
+            for c in filled_children
+            if str(c.get("leg_type")) != "post_only"
+        )
+        child_ids = tuple(
+            str(c["order_id"]) for c in filled_children if str(c.get("order_id") or "")
+        )
+        child_coids = tuple(
+            str(c["client_oid"])
+            for c in filled_children
+            if str(c.get("client_oid") or "")
+        )
+        tol = max(1e-9, abs(expected_final_qty) * 1e-8)
+        complete = (
+            not outcome.failures
+            and not outcome.halt_all_orders
+            and abs(total_qty - expected_final_qty) <= tol
+        )
+        parent_status = _FILLED if complete else "partially_filled"
+        if not complete and not outcome.failures:
+            outcome.failures.append(
+                {
+                    "symbol": symbol,
+                    "action": order.action,
+                    "side": order.side,
+                    "size": f"{order.size:.12g}",
+                    "error": (
+                        f"maker_first order incomplete "
+                        f"(filled {total_qty:.8g}/{expected_final_qty:.8g})"
+                    ),
+                }
+            )
+        if maker_qty > 1e-12:
+            realized_bps = (
+                total_fee / total_notional * 10_000.0 if total_notional > 0.0 else 0.0
+            )
+            outcome.notes.append(
+                f"{symbol}: Maker-First 成交 {total_qty:.8g} 枚"
+                f"（Maker {maker_qty:.8g} / Taker {taker_qty:.8g}，"
+                f"综合费率 {realized_bps:.2f} bps，{len(filled_children)} 笔子单）"
+            )
+        outcome.fill = OrderFill(
+            asset=order.asset,
+            symbol=symbol,
+            action=order.action,
+            side=order.side,
+            stop_loss=None,
+            requested_size=order.size,
+            filled_size=total_qty,
+            avg_price=weighted_avg_price,
+            notional=total_notional,
+            fee=total_fee,
+            fee_coin="USDT",
+            order_id=str(filled_children[-1]["order_id"]),
+            status=parent_status,
+            position_side=order_pos_side,
+            client_oid=str(filled_children[-1]["client_oid"]),
+            reason=dust_reason,
+            execution_mode="maker_first",
+            maker_filled_qty=maker_qty,
+            taker_filled_qty=taker_qty,
+            child_order_ids=child_ids,
+            child_client_oids=child_coids,
+            child_fills=tuple(dict(c) for c in filled_children),
+        )
+        return outcome
+
+    # Zero fill across all attempted legs.
+    if last_order_id and not outcome.failures:
+        outcome.fill = OrderFill(
+            asset=order.asset,
+            symbol=symbol,
+            action=order.action,
+            side=order.side,
+            stop_loss=None,
+            requested_size=order.size,
+            filled_size=0.0,
+            avg_price=0.0,
+            notional=0.0,
+            fee=0.0,
+            fee_coin="",
+            order_id=last_order_id,
+            status=last_status or _CANCELLED,
+            position_side=order_pos_side,
+            client_oid=last_client_oid,
+            execution_mode="maker_first",
+        )
+        outcome.failures.append(
+            {
+                "symbol": symbol,
+                "action": order.action,
+                "side": order.side,
+                "size": f"{order.size:.12g}",
+                "error": (
+                    "order cancelled by the venue"
+                    if (last_status or _CANCELLED).lower() in {_CANCELLED, "canceled"}
+                    else f"order not filled (status={last_status or 'unknown'}, filled 0/{order.size:.8g})"
+                ),
+            }
+        )
+    elif not outcome.failures:
+        outcome.failures.append(
+            {
+                "symbol": symbol,
+                "action": order.action,
+                "side": order.side,
+                "size": f"{order.size:.12g}",
+                "error": "maker_first execution produced no venue order",
+            }
+        )
+    return outcome
+
+
 def execute_plan(
     client: LiveTradingClient,
     plan: ExecutionPlan,
@@ -1708,6 +2805,8 @@ def execute_plan(
     contract_specs_by_symbol: Mapping[str, ContractSpec] | None = None,
     quotes_by_symbol: Mapping[str, Any] | None = None,
     marketable_limit_collar_bps: float | None = None,
+    maker_config: MakerExecutionConfig | None = None,
+    quote_fetcher: Callable[[str], Any | None] | None = None,
     hold_mode: str | None = None,
     fill_timeout_seconds: float = 20.0,
     poll_interval_seconds: float = 1.0,
@@ -2287,6 +3386,106 @@ def execute_plan(
                         report.margin_notes.append(
                             f"{symbol}: 逐仓杠杆设置被拒绝（{exc}）→ 按全仓执行"
                         )
+
+        if (
+            maker_config is not None
+            and maker_config.mode == "maker_first"
+            and order.stop_loss is None
+        ):
+            if order.reduce_only:
+                live_margin_mode = _live_position_margin_mode(
+                    initial_positions,
+                    symbol=symbol,
+                    pos_side=order_pos_side,
+                )
+                if not live_margin_mode:
+                    failure = (
+                        f"{symbol}: cannot prove the live {order_pos_side} leg margin mode; "
+                        "refusing to place a close"
+                    )
+                    blocked_all_opens = True
+                    blocked_all_opens_by_failure = True
+                    if order.action == "CLOSE":
+                        blocked_open_assets.add(order.asset)
+                    report.failures.append(
+                        {
+                            "symbol": symbol,
+                            "action": order.action,
+                            "side": order.side,
+                            "size": f"{order.size:.12g}",
+                            "error": failure,
+                        }
+                    )
+                    continue
+                maker_margin_mode: str | None = live_margin_mode
+            else:
+                maker_margin_mode = MARGIN_MODE_ISOLATED if isolated_ok else None
+
+            initial_leg_qty = sum(
+                abs(_signed_position_qty(row))
+                for row in initial_positions
+                if str(row.get("symbol") or "").strip().upper() == symbol.upper()
+                and str(row.get("posSide") or "").strip().lower()
+                in {"", "net", order_pos_side}
+                and abs(_signed_position_qty(row)) > 1e-12
+            )
+            venue_mutated = True
+            outcome = execute_smart_maker_or_ioc(
+                client,
+                order,
+                pos_side=order_pos_side,
+                hedging=hedging,
+                margin_mode=maker_margin_mode,
+                require_isolated=require_isolated,
+                isolated_ok=isolated_ok,
+                spec=(contract_specs_by_symbol or {}).get(symbol.upper()),
+                initial_quote=(quotes_by_symbol or {}).get(symbol.upper()),
+                quote_fetcher=quote_fetcher,
+                maker_config=maker_config,
+                ioc_collar_bps=marketable_limit_collar_bps,
+                initial_leg_qty=initial_leg_qty,
+                fill_timeout_seconds=fill_timeout_seconds,
+                poll_interval_seconds=poll_interval_seconds,
+                sleep=sleep,
+                clock=clock,
+                prefix=prefix,
+            )
+            isolated_ok = outcome.isolated_ok
+            report.margin_notes.extend(outcome.notes)
+            if outcome.fill is not None:
+                report.fills.append(outcome.fill)
+                report.traded = True
+            if outcome.halt_all_orders:
+                halt_all_orders = True
+            if outcome.failures:
+                blocked_all_opens = True
+                blocked_all_opens_by_failure = True
+                if order.action == "CLOSE":
+                    blocked_open_assets.add(order.asset)
+                report.failures.extend(outcome.failures)
+            elif (
+                outcome.fill is not None
+                and order.action == "CLOSE"
+                and outcome.fill.filled_size + 1e-12 >= order.size
+            ):
+                had_preflight_strategy = preflight_strategy_rows is None or any(
+                    str(row.get("symbol") or "").upper() == symbol.upper()
+                    and not _terminal_strategy_order(row)
+                    for row in preflight_strategy_rows
+                )
+                if (
+                    had_preflight_strategy
+                    or symbol.upper() in short_stops_placed_symbols
+                ):
+                    if _cancel_symbol_strategy_orders(
+                        client,
+                        report,
+                        symbol=symbol,
+                        strict=False,
+                        note_label="平仓后",
+                    ):
+                        venue_mutated = True
+            continue
 
         body: dict[str, Any] = {
             "symbol": symbol,

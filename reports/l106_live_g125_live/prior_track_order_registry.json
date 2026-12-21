@@ -244,6 +244,16 @@
       "client_oid": "a2052ccd1b1df8e5f545c8boa16b57e878602980",
       "order_id": "1517987366772523008",
       "purpose": "LS104 production order 2026-12-19 ZECUSDT OPEN sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a20smk1a29aa61d15om2aee75dfc7b8873d",
+      "order_id": "1519030058616995840",
+      "purpose": "2026-12-22 XRPUSDT 7-contract Maker-First live execution smoke verification round-trip"
+    },
+    {
+      "client_oid": "a20smk1a29aa61d15xmdb9393b5c57d403a",
+      "order_id": "1519030072131043328",
+      "purpose": "2026-12-22 XRPUSDT 7-contract Maker-First live execution smoke verification round-trip"
     }
   ]
 }

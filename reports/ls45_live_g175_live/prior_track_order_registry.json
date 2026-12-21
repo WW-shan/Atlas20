@@ -19,6 +19,16 @@
       "client_oid": "a20efb1a2d1a6b5af66a33coa16b57e878602980",
       "order_id": "1505502509744111616",
       "purpose": "LS45 production position carried into LS104 bootstrap baseline"
+    },
+    {
+      "client_oid": "a20smk1a29aa61d15om2aee75dfc7b8873d",
+      "order_id": "1519030058616995840",
+      "purpose": "2026-12-22 XRPUSDT 7-contract Maker-First live execution smoke verification round-trip"
+    },
+    {
+      "client_oid": "a20smk1a29aa61d15xmdb9393b5c57d403a",
+      "order_id": "1519030072131043328",
+      "purpose": "2026-12-22 XRPUSDT 7-contract Maker-First live execution smoke verification round-trip"
     }
   ]
 }
