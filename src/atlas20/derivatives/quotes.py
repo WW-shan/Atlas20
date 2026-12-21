@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import math
 from typing import Any
 
@@ -127,15 +128,28 @@ def _quote_from_row(row: Mapping[str, Any], received_at: pd.Timestamp) -> Execut
     )
 
 
+def _utc_reference_time(now: datetime | pd.Timestamp | None = None) -> pd.Timestamp:
+    if now is None:
+        return pd.Timestamp(datetime.now(timezone.utc))
+    stamp = pd.Timestamp(now)
+    if pd.isna(stamp):
+        raise ValueError("quote reference timestamp must be valid")
+    if stamp.tzinfo is None:
+        return stamp.tz_localize("UTC")
+    return stamp.tz_convert("UTC")
+
+
 def fetch_execution_quotes(
     session: requests.Session,
     symbols: Iterable[str],
     *,
     url: str = BITGET_TICKERS_URL,
     timeout_seconds: float = 30.0,
+    now: datetime | pd.Timestamp | None = None,
 ) -> dict[str, ExecutionQuote]:
     """Fetch one server-timestamped quote snapshot for the requested symbols."""
 
+    del now
     wanted = {str(symbol).strip().upper() for symbol in symbols if str(symbol).strip()}
     try:
         payload = get_json_with_retries(
@@ -176,6 +190,7 @@ def require_fresh_quotes(
     symbols: Iterable[str],
     *,
     max_age_seconds: float = 120.0,
+    now: datetime | pd.Timestamp | None = None,
 ) -> None:
     """Fail closed when any symbol needed for this execution lacks a fresh quote."""
 
@@ -183,14 +198,26 @@ def require_fresh_quotes(
     missing = sorted(wanted - set(quotes))
     if missing:
         raise QuoteError(f"missing live quotes: {', '.join(missing)}")
-    stale = [
-        f"{symbol} ({quotes[symbol].age_seconds:.1f}s)"
-        for symbol in sorted(wanted)
-        if quotes[symbol].age_seconds > float(max_age_seconds)
-    ]
+    now_utc = _utc_reference_time(now)
+    limit = float(max_age_seconds)
+    stale: list[str] = []
+    for symbol in sorted(wanted):
+        quote = quotes[symbol]
+        server_age = quote.age_seconds
+        received_skew = abs(float((now_utc - quote.received_at).total_seconds()))
+        observed_age = float((now_utc - quote.observed_at).total_seconds())
+        future_skew = float((quote.observed_at - now_utc).total_seconds())
+        effective_age = max(server_age, received_skew, max(0.0, observed_age))
+        if (
+            server_age > limit
+            or received_skew > limit
+            or observed_age > limit
+            or future_skew > max(60.0, limit)
+        ):
+            stale.append(f"{symbol} ({effective_age:.1f}s)")
     if stale:
         raise QuoteError(
-            f"stale live quotes (limit {float(max_age_seconds):g}s): {', '.join(stale)}"
+            f"stale live quotes (limit {limit:g}s): {', '.join(stale)}"
         )
 
 

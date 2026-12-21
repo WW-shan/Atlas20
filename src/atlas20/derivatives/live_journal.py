@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import io
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from math import isfinite
@@ -79,6 +80,7 @@ class JournalEntry:
     positions: list[dict[str, Any]] = field(default_factory=list)
     trades: list[dict[str, Any]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    reset_symbols: tuple[str, ...] = field(default=(), repr=False, compare=False)
 
     def as_row(self) -> dict[str, Any]:
         return {
@@ -156,18 +158,15 @@ def load_journal(path: Path) -> pd.DataFrame:
     return frame[JOURNAL_COLUMNS]
 
 
-def _current_short_protected_stops(frame: pd.DataFrame) -> dict[str, float]:
-    """Current short symbols whose whole open cycle carried a venue stop.
-
-    A scan of all historical sells is unsafe: an old protected short could
-    mask a later manual or failed reopen without a stop.  This state machine
-    follows quantity and position snapshots in chronological order so only the
-    *current* short cycle can make a symbol protected.  The returned value is
-    the most recent confirmed stop price for that short cycle.
-    """
+def _short_cycle_state(
+    frame: pd.DataFrame,
+    *,
+    max_preset_open_date: str = "2026-12-21",
+) -> tuple[dict[str, float], dict[str, float]]:
+    """Return ``(current_stops, legacy_preset_stops)`` for still-open protected shorts."""
 
     if frame.empty:
-        return {}
+        return {}, {}
 
     def _records(value: Any) -> list[dict[str, Any]] | None:
         if value is None or (isinstance(value, float) and pd.isna(value)):
@@ -180,19 +179,24 @@ def _current_short_protected_stops(frame: pd.DataFrame) -> dict[str, float]:
             return None
         return [item for item in parsed if isinstance(item, dict)]
 
-    def _qty(trade: dict[str, Any]) -> float:
-        has_quantity = any(
-            key in trade for key in ("qty", "filled_size", "requested_size")
-        )
-        for key in ("qty", "filled_size", "requested_size"):
+    def _qty(trade: dict[str, Any], *, allow_requested_fallback: bool = True) -> float:
+        for key in ("qty", "filled_size"):
+            if key in trade and trade.get(key) is not None:
+                try:
+                    value = abs(float(trade.get(key) or 0.0))
+                except (TypeError, ValueError):
+                    value = 0.0
+                return value if isfinite(value) else 0.0
+        if not allow_requested_fallback:
+            return 0.0
+        if "requested_size" in trade and trade.get("requested_size") is not None:
             try:
-                value = abs(float(trade.get(key) or 0.0))
+                value = abs(float(trade.get("requested_size") or 0.0))
             except (TypeError, ValueError):
                 value = 0.0
-            if value > 0.0:
-                return value
+            return value if isfinite(value) else 0.0
         # Legacy test/ledger rows carried only symbol/side/stop.
-        return 0.0 if has_quantity else 1.0
+        return 1.0
 
     def _stop_is_confirmed(trade: dict[str, Any]) -> bool:
         try:
@@ -229,6 +233,13 @@ def _current_short_protected_stops(frame: pd.DataFrame) -> dict[str, float]:
                 return value
         return 0.0
 
+    def _preset_stop_price(trade: dict[str, Any]) -> float:
+        try:
+            value = float(trade.get("stop_loss") or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+        return value if isfinite(value) and value > 0.0 else 0.0
+
     def _trade_direction(trade: dict[str, Any]) -> tuple[str, str]:
         explicit = str(trade.get("position_side") or "").lower()
         side = str(trade.get("side") or "").lower()
@@ -261,18 +272,19 @@ def _current_short_protected_stops(frame: pd.DataFrame) -> dict[str, float]:
     short_qty: dict[str, float] = {}
     protected: dict[str, bool] = {}
     stops: dict[str, float] = {}
+    legacy_presets: dict[str, float] = {}
     for _, row in ordered.iterrows():
+        row_date = str(row.get("date") or "").strip() if "date" in row else ""
         for trade in _records(row.get("trades")) or []:
             symbol = str(trade.get("symbol") or "").upper()
             if not symbol:
                 continue
             status = str(trade.get("status") or "").lower()
-            if status and status != _FILLED_STATUS:
-                continue
+            is_filled_status = not status or status == _FILLED_STATUS
             direction, action = _trade_direction(trade)
             if direction != "short":
                 continue
-            qty = _qty(trade)
+            qty = _qty(trade, allow_requested_fallback=is_filled_status)
             if qty <= 0.0:
                 continue
             current = short_qty.get(symbol, 0.0)
@@ -283,8 +295,14 @@ def _current_short_protected_stops(frame: pd.DataFrame) -> dict[str, float]:
                 )
                 if protected[symbol]:
                     stops[symbol] = _stop_price(trade)
+                    preset = _preset_stop_price(trade)
+                    if row_date and row_date <= max_preset_open_date and preset > 0.0:
+                        legacy_presets[symbol] = preset
+                    else:
+                        legacy_presets.pop(symbol, None)
                 else:
                     stops.pop(symbol, None)
+                    legacy_presets.pop(symbol, None)
                 short_qty[symbol] = current + qty
             elif action in {"REDUCE", "CLOSE"}:
                 remaining = max(0.0, current - qty)
@@ -292,6 +310,7 @@ def _current_short_protected_stops(frame: pd.DataFrame) -> dict[str, float]:
                     short_qty.pop(symbol, None)
                     protected.pop(symbol, None)
                     stops.pop(symbol, None)
+                    legacy_presets.pop(symbol, None)
                 else:
                     short_qty[symbol] = remaining
 
@@ -316,30 +335,62 @@ def _current_short_protected_stops(frame: pd.DataFrame) -> dict[str, float]:
             short_qty.pop(symbol, None)
             protected.pop(symbol, None)
             stops.pop(symbol, None)
+            legacy_presets.pop(symbol, None)
         for symbol, qty in snapshot_qty.items():
             if short_qty.get(symbol, 0.0) <= 1e-12:
                 # A short present without a journaled open is unsafe by default.
                 protected[symbol] = False
                 stops.pop(symbol, None)
+                legacy_presets.pop(symbol, None)
                 short_qty[symbol] = 1.0
             elif qty > 1e-12:
                 short_qty[symbol] = qty
             if protected.get(symbol, False) and snapshot_stops.get(symbol, 0.0) > 0.0:
                 stops[symbol] = snapshot_stops[symbol]
+                if row_date and row_date > max_preset_open_date:
+                    # A post-fix run read back the live venue stop into positions;
+                    # the pre-fix unnormalized preset is no longer active.
+                    legacy_presets.pop(symbol, None)
 
-    return {
+    active_stops = {
         symbol: stops[symbol]
         for symbol, qty in short_qty.items()
         if qty > 1e-12
         and protected.get(symbol, False)
         and stops.get(symbol, 0.0) > 0.0
     }
+    active_presets = {
+        symbol: preset
+        for symbol, preset in legacy_presets.items()
+        if symbol in active_stops
+        and abs(preset - active_stops[symbol])
+        <= max(1e-9, abs(active_stops[symbol]) * 0.005)
+    }
+    return active_stops, active_presets
+
+
+def _current_short_protected_stops(frame: pd.DataFrame) -> dict[str, float]:
+    """Current short symbols whose whole open cycle carried a venue stop."""
+
+    stops, _ = _short_cycle_state(frame)
+    return stops
 
 
 def protected_short_stops(frame: pd.DataFrame) -> dict[str, float]:
     """Most recent confirmed stop price for every still-open protected short."""
 
     return _current_short_protected_stops(frame)
+
+
+def protected_short_preset_stops(
+    frame: pd.DataFrame,
+    *,
+    max_open_date: str = "2026-12-21",
+) -> dict[str, float]:
+    """Pre-fix venue preset stop prices for open shorts not yet normalized post-fix."""
+
+    _, presets = _short_cycle_state(frame, max_preset_open_date=max_open_date)
+    return presets
 
 
 def protected_short_symbols(frame: pd.DataFrame) -> set[str]:
@@ -369,7 +420,9 @@ def latest_row(frame: pd.DataFrame) -> dict[str, Any] | None:
     return {key: (None if pd.isna(value) else value) for key, value in record.items()}
 
 
-def effective_event_target_quantities(active_event: dict) -> dict:
+def effective_event_target_quantities(
+    active_event: Mapping[str, Any],
+) -> dict[str, Any]:
     """Return the event quantity anchor after any recorded risk-cap overlay."""
 
     overlay = active_event.get("risk_overlay")

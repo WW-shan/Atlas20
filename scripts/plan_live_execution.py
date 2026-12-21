@@ -163,6 +163,11 @@ def _profile_argument_issues(
     }
     for name, expected_value in expected_args.items():
         raw_actual = getattr(args, name, None)
+        if raw_actual is None:
+            issues.append(
+                f"plan {name}={raw_actual!r}, expected {float(expected_value):g}"
+            )
+            continue
         try:
             actual_value = float(raw_actual)
         except (TypeError, ValueError):
@@ -272,24 +277,24 @@ def load_symbol_map(path: Path) -> LiveSymbolMap:
     return LiveSymbolMap(assets, canonical)
 
 
-def symbol_to_asset_index(symbols_by_asset: dict[str, str]) -> dict[str, str]:
+def symbol_to_asset_index(symbols_by_asset: Mapping[str, str]) -> dict[str, str]:
     """Return a fail-closed venue symbol -> model asset index."""
 
     canonical = getattr(symbols_by_asset, "canonical_by_symbol", None)
     if isinstance(canonical, dict):
-        index = {
+        canonical_index = {
             str(symbol).strip().upper(): str(asset)
             for symbol, asset in canonical.items()
             if str(symbol).strip()
         }
-        for symbol, asset in index.items():
+        for symbol, asset in canonical_index.items():
             mapped_symbol = str(symbols_by_asset.get(asset, "")).strip().upper()
             if mapped_symbol != symbol:
                 raise ValueError(
                     f"canonical venue symbol {symbol} maps to {asset!r}, "
                     f"whose forward symbol is {mapped_symbol or '<missing>'!r}"
                 )
-        return index
+        return canonical_index
 
     index: dict[str, str] = {}
     for asset, raw_symbol in symbols_by_asset.items():
@@ -324,7 +329,9 @@ def _target_event_is_fresh(
 
     if signal_end_date is None:
         return False
-    return pd.Timestamp(signal_date).date() == pd.Timestamp(signal_end_date).date()
+    return bool(
+        pd.Timestamp(signal_date).date() == pd.Timestamp(signal_end_date).date()
+    )
 
 
 def _read_plan_state(path: Path) -> dict[str, Any] | None:
@@ -375,6 +382,13 @@ def _target_event_restatement_issue(
         return f"execution state active_event has invalid signal_date: {raw_event_signal!r}"
     event_identity = str(event.get("targets_sha256") or "")
     target_identity = str(target_identity or "")
+    if signal_end_date is not None:
+        manifest_day = pd.Timestamp(signal_end_date).date()
+        if target_day > manifest_day:
+            return (
+                "pending target ledger/manifest snapshot is inconsistent: "
+                f"target={target_day}, active={event_day}, manifest={manifest_day}"
+            )
     if event_day == target_day:
         if event_identity != target_identity:
             return (
@@ -384,13 +398,11 @@ def _target_event_restatement_issue(
             )
         return None
     if event_day < target_day:
-        if _target_event_is_fresh(signal_date, signal_end_date):
-            # This is a genuinely newer event, not a delayed historical event.
-            return None
-        return (
-            "stale target event: latest target day is older than the evaluated "
-            f"data day (target={target_day}, active={event_day}); no catch-up"
-        )
+        # Matches execute_live_plan.py's ``plan_mode == "execute"``: an
+        # event-driven ledger only appends rows when the book changes, so a
+        # newer unapplied target event (active_day < target_day <= manifest_day)
+        # is valid to execute at current equity even after data advances.
+        return None
     return (
         "stale target event: active event is newer than the target book "
         f"(target={target_day}, active={event_day})"
@@ -488,7 +500,11 @@ def _active_event_plan_quantities(
         if not isfinite(quantity) or quantity < 0.0:
             raise SystemExit(f"execution state active_event quantity for {symbol} is invalid")
         weight = float(targets[asset])
-        quantities[asset] = 0.0 if symbol in stopped_symbols else (-quantity if weight < 0.0 else quantity)
+        quantities[asset] = (
+            0.0
+            if (symbol in stopped_symbols and weight < 0.0)
+            else (-quantity if weight < 0.0 else quantity)
+        )
     for asset, weight in targets.items():
         if abs(float(weight)) > 1e-15 and asset not in quantities:
             raise SystemExit(
@@ -634,7 +650,7 @@ def account_state_from_bitget(client: BitgetPrivateClient, symbols_by_asset: dic
     return AccountState(equity=equity, available_margin=available, positions=positions)
 
 
-def _public_payload(session: requests.Session, url: str) -> dict:
+def _public_payload(session: requests.Session, url: str) -> dict[str, Any]:
     payload = get_json_with_retries(
         session,
         url,
@@ -647,7 +663,7 @@ def _public_payload(session: requests.Session, url: str) -> dict:
     return payload
 
 
-def fetch_public_instruments(session: requests.Session) -> list[dict]:
+def fetch_public_instruments(session: requests.Session) -> list[dict[str, Any]]:
     payload = _public_payload(session, PUBLIC_INSTRUMENTS_URL)
     data = payload.get("data") or []
     if not isinstance(data, list):
@@ -710,7 +726,9 @@ def spec_symbol_universe(
     return LiveSymbolMap(universe, canonical)
 
 
-def specs_from_instruments(rows: list[dict], symbols_by_asset: dict[str, str]) -> dict[str, ContractSpec]:
+def specs_from_instruments(
+    rows: list[dict[str, Any]], symbols_by_asset: Mapping[str, str]
+) -> dict[str, ContractSpec]:
     """Return only complete, online perpetual specs from the venue snapshot.
 
     A symbol present but offline, non-perpetual or missing a required quantity
@@ -769,7 +787,7 @@ def _fmt_money(value: float) -> str:
 
 
 def format_execution_plan(
-    plan,
+    plan: Any,
     *,
     signal_date: pd.Timestamp,
     execution_hint: pd.Timestamp,
@@ -925,16 +943,28 @@ def main() -> None:
         )
         if targets_hash_issue is not None:
             raise SystemExit(targets_hash_issue)
-    signal_date, ledger_execution_hint, book = load_latest_targets(
-        args.targets_file,
-        content=targets_content,
+    header_only_snapshot = (
+        targets_content is not None
+        and len([line for line in targets_content.splitlines() if line.strip()]) <= 1
     )
+    if header_only_snapshot and manifest is not None and manifest.get("signal_end_date"):
+        signal_date, ledger_execution_hint, book = load_latest_targets(
+            args.targets_file,
+            content=targets_content,
+            fallback_signal_date=manifest.get("signal_end_date"),
+        )
+    else:
+        signal_date, ledger_execution_hint, book = load_latest_targets(
+            args.targets_file,
+            content=targets_content,
+        )
     signal_end_date = manifest_signal_end_date(
         args.manifest_file,
         payload=manifest,
     )
     fresh_target_event = _target_event_is_fresh(signal_date, signal_end_date)
     target_identity = str(manifest.get("targets_sha256") or "") if manifest else ""
+    plan_state: dict[str, Any] | None = None
     if args.execution_state_file is not None:
         plan_state = _read_plan_state(args.execution_state_file)
         if plan_state is not None:
@@ -957,6 +987,17 @@ def main() -> None:
             "live execution planning without a fresh target event requires "
             "--execution-state-file; refusing to load market data"
         )
+    delayed_new_target_event = False
+    if isinstance(plan_state, dict) and isinstance(plan_state.get("active_event"), dict):
+        raw_active_signal = plan_state["active_event"].get("signal_date")
+        if raw_active_signal not in (None, ""):
+            try:
+                delayed_new_target_event = (
+                    pd.Timestamp(str(raw_active_signal)).date()
+                    < pd.Timestamp(signal_date).date()
+                )
+            except (TypeError, ValueError):
+                delayed_new_target_event = False
     symbols_by_asset = load_symbol_map(args.symbol_map)
     execution_hint = pd.Timestamp(
         live_execution_hint_for_signal(signal_end_date or signal_date)
@@ -977,7 +1018,11 @@ def main() -> None:
     relevant_symbols = spec_symbol_universe(symbols_by_asset, targets)
     active_event_quantities: dict[str, float] | None = None
     active_event_partial = False
-    if args.execution_state_file is not None and not fresh_target_event:
+    if (
+        args.execution_state_file is not None
+        and not fresh_target_event
+        and not delayed_new_target_event
+    ):
         active_event_quantities, active_event_partial = _active_event_plan_quantities(
             args.execution_state_file,
             spec=args.spec,
@@ -986,7 +1031,12 @@ def main() -> None:
             targets=targets,
             symbols_by_asset=relevant_symbols,
         )
-    if args.live and not fresh_target_event and active_event_quantities is None:
+    if (
+        args.live
+        and not fresh_target_event
+        and not delayed_new_target_event
+        and active_event_quantities is None
+    ):
         state_hint = (
             str(args.execution_state_file)
             if args.execution_state_file is not None
@@ -1059,7 +1109,9 @@ def main() -> None:
         max_margin_utilization=float(args.max_margin_utilization),
         taker_fee_rate=max(float(args.cost_bps), 0.0) / 10_000.0,
         min_rebalance_usdt=float(args.min_rebalance_usdt),
-        rebalance_to_target=fresh_target_event or active_event_partial,
+        rebalance_to_target=(
+            fresh_target_event or delayed_new_target_event or active_event_partial
+        ),
         target_quantities=active_event_quantities,
     )
     message = format_execution_plan(
@@ -1098,7 +1150,8 @@ def main() -> None:
         if not chat_ids:
             raise SystemExit("ATLAS20_TELEGRAM_CHAT_ID is not set")
         state = _read_state(args.state_file)
-        sent_keys = state.get("sent_keys") if isinstance(state.get("sent_keys"), dict) else {}
+        raw_sent_keys = state.get("sent_keys")
+        sent_keys = raw_sent_keys if isinstance(raw_sent_keys, dict) else {}
         pending = chat_ids if args.force else [cid for cid in chat_ids if sent_keys.get(cid) != key]
         if not pending:
             print(f"Already notified {key}; skipping")

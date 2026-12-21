@@ -206,6 +206,44 @@ def _telegram_error(status_code: int, description: object) -> str:
     return f"Telegram sendMessage failed with HTTP {status_code}: {detail}"
 
 
+TELEGRAM_MAX_MESSAGE_CHARS = 4000
+
+
+def _split_telegram_message(
+    message: str,
+    *,
+    max_chars: int = TELEGRAM_MAX_MESSAGE_CHARS,
+) -> list[str]:
+    """Split oversized Telegram messages cleanly on newline boundaries."""
+
+    if max_chars < 1:
+        raise ValueError("max_chars must be positive")
+    if len(message) <= max_chars:
+        return [message]
+    chunks: list[str] = []
+    current_lines: list[str] = []
+    current_len = 0
+    for line in message.split("\n"):
+        while len(line) > max_chars:
+            if current_lines:
+                chunks.append("\n".join(current_lines))
+                current_lines = []
+                current_len = 0
+            chunks.append(line[:max_chars])
+            line = line[max_chars:]
+        needed = len(line) if not current_lines else len(line) + 1
+        if current_lines and current_len + needed > max_chars:
+            chunks.append("\n".join(current_lines))
+            current_lines = [line]
+            current_len = len(line)
+        else:
+            current_lines.append(line)
+            current_len += needed
+    if current_lines or not chunks:
+        chunks.append("\n".join(current_lines))
+    return chunks
+
+
 def send_telegram_message(
     message: str,
     *,
@@ -214,50 +252,51 @@ def send_telegram_message(
     api_base: str = "https://api.telegram.org",
     max_attempts: int = 3,
 ) -> None:
-    """Post ``message`` to Telegram with bounded retries.
+    """Post ``message`` to Telegram with bounded retries, chunking if >4000 chars.
 
     The bot token is part of the URL, so errors must never echo the URL.
     """
     if max_attempts < 1:
         raise ValueError("max_attempts must be at least 1")
     url = f"{api_base.rstrip('/')}/bot{token}/sendMessage"
-    body = {
-        "chat_id": chat_id,
-        "text": message,
-        "disable_web_page_preview": True,
-    }
-    last_error = "unknown error"
-    for attempt in range(1, max_attempts + 1):
-        try:
-            response = requests.post(url, json=body, timeout=10)
-        except requests.RequestException as exc:
-            last_error = f"network error: {exc.__class__.__name__}"
-            if attempt == max_attempts:
-                raise RuntimeError(
-                    f"Telegram sendMessage failed after {max_attempts} attempts: {last_error}"
-                ) from exc
-            time.sleep(2 ** (attempt - 1))
-            continue
+    for chunk in _split_telegram_message(message):
+        body: dict[str, Any] = {
+            "chat_id": chat_id,
+            "text": chunk,
+            "disable_web_page_preview": True,
+        }
+        last_error = "unknown error"
+        for attempt in range(1, max_attempts + 1):
+            try:
+                response = requests.post(url, json=body, timeout=10)
+            except requests.RequestException as exc:
+                last_error = f"network error: {exc.__class__.__name__}"
+                if attempt == max_attempts:
+                    raise RuntimeError(
+                        f"Telegram sendMessage failed after {max_attempts} attempts: {last_error}"
+                    ) from exc
+                time.sleep(2 ** (attempt - 1))
+                continue
 
-        try:
-            payload = response.json()
-        except ValueError:
-            payload = {}
-        description = payload.get("description") if isinstance(payload, dict) else None
+            try:
+                payload = response.json()
+            except ValueError:
+                payload = {}
+            description = payload.get("description") if isinstance(payload, dict) else None
 
-        if response.ok and isinstance(payload, dict) and payload.get("ok") is True:
-            return
+            if response.ok and isinstance(payload, dict) and payload.get("ok") is True:
+                break
 
-        if response.status_code == 429 or response.status_code >= 500:
-            last_error = _telegram_error(response.status_code, description)
-            if attempt == max_attempts:
-                raise RuntimeError(
-                    f"Telegram sendMessage failed after {max_attempts} attempts: {last_error}"
-                )
-            time.sleep(2 ** (attempt - 1))
-            continue
+            if response.status_code == 429 or response.status_code >= 500:
+                last_error = _telegram_error(response.status_code, description)
+                if attempt == max_attempts:
+                    raise RuntimeError(
+                        f"Telegram sendMessage failed after {max_attempts} attempts: {last_error}"
+                    )
+                time.sleep(2 ** (attempt - 1))
+                continue
 
-        raise RuntimeError(_telegram_error(response.status_code, description))
+            raise RuntimeError(_telegram_error(response.status_code, description))
 
 
 def main(argv: list[str] | None = None) -> None:

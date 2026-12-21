@@ -3226,20 +3226,24 @@ def test_stop_normalization_tolerates_market_order_slippage() -> None:
         }
     ]
 
+    modified: list[dict[str, Any]] = []
+
     class _Client:
         def unfilled_strategy_orders(self, **kwargs):
             return strategy_orders
 
         def modify_strategy_order(self, **kwargs):
-            raise AssertionError("must not modify a stop that already protects the leg")
+            modified.append(kwargs)
+            strategy_orders[0]["stopLoss"] = str(kwargs["stop_loss"])
+            return {"orderId": kwargs["order_id"]}
 
         def cancel_strategy_order(self, **kwargs):
             raise AssertionError("must not cancel")
 
     report = SimpleNamespace(failures=[], margin_notes=[])
 
-    # 44173.1 * 1.2 = 53007.72, rounded up to the 0.1 grid.
-    orders, error = _reconcile_short_stop_orders(
+    # 44173.1 * 1.2 = 53007.72, rounded up to the 0.1 grid -> always modified!
+    orders, error, mutated = _reconcile_short_stop_orders(
         _Client(),
         report,
         [position],
@@ -3247,6 +3251,9 @@ def test_stop_normalization_tolerates_market_order_slippage() -> None:
     )
 
     assert error is None
+    assert mutated is True
+    assert len(modified) == 1
+    assert modified[0]["stop_loss"] == pytest.approx(53007.8)
     assert report.failures == []
 
 

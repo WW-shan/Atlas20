@@ -66,6 +66,7 @@ def test_live_quote_snapshot_returns_prices_and_execution_warnings() -> None:
         max_age_seconds=120.0,
         spread_warning_bps=20.0,
         mark_deviation_warning_bps=5.0,
+        now=pd.Timestamp("2027-01-15T08:00:00Z"),
     )
 
     assert prices == {"BTCUSDT": pytest.approx(100.0)}
@@ -1281,7 +1282,11 @@ def test_live_execution_rejects_offline_market_overrides_before_loading_targets(
     assert loaded_targets is False
 
 
-def test_state_is_not_marked_complete_when_notification_fails(tmp_path: Path) -> None:
+def test_state_is_persisted_before_notification_and_leaves_telegram_unsent_on_failure(
+    tmp_path: Path,
+) -> None:
+    from atlas20.derivatives.live_chain import LS104_G175_M090_SPEC
+
     state_path = tmp_path / "state.json"
     entry = JournalEntry(
         date="2026-10-31",
@@ -1298,23 +1303,28 @@ def test_state_is_not_marked_complete_when_notification_fails(tmp_path: Path) ->
     )
 
     def fail_notification() -> None:
+        assert state_path.exists()
         raise RuntimeError("telegram unavailable")
 
     persist = getattr(execute_live_plan, "_persist_run_result")
-    with pytest.raises(RuntimeError, match="telegram unavailable"):
-        persist(
-            json_out=tmp_path / "latest.json",
-            payload={"status": "ok"},
-            journal_file=tmp_path / "journal.csv",
-            entry=entry,
-            state_file=state_path,
-            key="SPEC|2026-10-30|2026-10-31",
-            status="ok",
-            report=ExecutionReport(signal_date="2026-10-30"),
-            notify=fail_notification,
-        )
+    run_key = f"{LS104_G175_M090_SPEC}|2026-10-30|sha|2026-10-31"
+    persist(
+        json_out=tmp_path / "latest.json",
+        payload={"status": "ok"},
+        journal_file=tmp_path / "journal.csv",
+        entry=entry,
+        state_file=state_path,
+        key=run_key,
+        status="ok",
+        report=ExecutionReport(signal_date="2026-10-30"),
+        notify=fail_notification,
+    )
 
-    assert not state_path.exists()
+    persisted = execute_live_plan._read_state(state_path)
+    assert persisted["last_key"] == run_key
+    assert persisted["last_status"] == "ok"
+    assert persisted.get("telegram_sent_key") is None
+    assert "telegram unavailable" in persisted["telegram_last_error"]
 
 
 def test_persisted_state_records_the_bitget_account_fingerprint(tmp_path: Path) -> None:

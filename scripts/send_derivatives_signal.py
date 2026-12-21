@@ -63,6 +63,7 @@ def load_latest_targets(
     path: Path,
     *,
     content: bytes | None = None,
+    fallback_signal_date: object | None = None,
 ) -> tuple[pd.Timestamp, pd.Timestamp, pd.DataFrame]:
     """Latest signal row-set from the OOS target ledger."""
 
@@ -82,7 +83,44 @@ def load_latest_targets(
     if missing:
         raise SystemExit(f"targets file {path} is missing columns: {missing}")
     if frame.empty:
-        raise SystemExit(f"targets file {path} has no rows")
+        raw_fallback = fallback_signal_date
+        if raw_fallback in (None, ""):
+            sibling_manifest = Path(path).with_name("manifest.json")
+            if sibling_manifest.is_file():
+                try:
+                    manifest_payload = json.loads(
+                        sibling_manifest.read_text(encoding="utf-8")
+                    )
+                except (OSError, json.JSONDecodeError) as exc:
+                    raise SystemExit(
+                        f"manifest {sibling_manifest} could not be read: {exc}"
+                    ) from exc
+                if isinstance(manifest_payload, dict):
+                    raw_fallback = manifest_payload.get("signal_end_date")
+        if raw_fallback in (None, ""):
+            latest = (pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=1)).normalize()
+        else:
+            try:
+                parsed_fallback = pd.Timestamp(raw_fallback)
+            except (TypeError, ValueError) as exc:
+                raise SystemExit(
+                    f"targets file {path} has invalid fallback signal date: {raw_fallback!r}"
+                ) from exc
+            if pd.isna(parsed_fallback):
+                raise SystemExit(
+                    f"targets file {path} has invalid fallback signal date: {raw_fallback!r}"
+                )
+            latest = (
+                parsed_fallback.tz_localize("UTC")
+                if parsed_fallback.tzinfo is None
+                else parsed_fallback.tz_convert("UTC")
+            ).normalize()
+        expected_hint = pd.Timestamp(live_execution_hint_for_signal(latest))
+        empty_book = frame.copy()
+        empty_book["asset"] = empty_book["asset"].astype(str)
+        empty_book["target_weight"] = empty_book["target_weight"].astype(float)
+        empty_book["change_weight"] = empty_book["change_weight"].astype(float)
+        return latest, expected_hint, empty_book
     frame["signal_date"] = pd.to_datetime(
         frame["signal_date"], utc=True, format="mixed", errors="coerce"
     )
@@ -147,16 +185,38 @@ def _active_event_capital(
     event = state.get("active_event")
     if not isinstance(event, dict):
         raise SystemExit(f"execution state has no active_event: {path}")
-    event_signal = str(event.get("signal_date") or "")
-    expected_signal = str(pd.Timestamp(signal_date).date())
-    if event_signal != expected_signal:
+    event_signal = str(event.get("signal_date") or "").strip()
+    if not event_signal:
+        raise SystemExit(f"execution state active_event has no signal_date: {path}")
+    try:
+        event_day = pd.Timestamp(event_signal).date()
+        target_day = pd.Timestamp(signal_date).date()
+    except (TypeError, ValueError) as exc:
         raise SystemExit(
-            "execution state active_event signal_date does not match the target book: "
-            f"state={event_signal!r}, target={expected_signal!r}"
+            f"execution state active_event has invalid signal_date: {event_signal!r}"
+        ) from exc
+    if event_day > target_day:
+        raise SystemExit(
+            "execution state active_event signal_date is newer than the target book: "
+            f"state={event_signal!r}, target={str(target_day)!r}"
         )
     raw_weights = event.get("target_weights")
     if not isinstance(raw_weights, dict):
         raise SystemExit("execution state active_event target_weights is missing")
+    raw_equity = event.get("equity_at_execution")
+    if raw_equity is None:
+        raise SystemExit("execution state active_event equity_at_execution is invalid")
+    try:
+        equity = float(raw_equity)
+    except (TypeError, ValueError) as exc:
+        raise SystemExit("execution state active_event equity_at_execution is invalid") from exc
+    if not isfinite(equity) or equity <= 0.0:
+        raise SystemExit("execution state active_event equity_at_execution must be positive")
+    if event_day < target_day:
+        # Pre-execution window (e.g. 08:18 preparation before 09:05 execution):
+        # the target book already reflects today's new event while active_event
+        # still holds the previous applied event's equity anchor.
+        return equity
     try:
         event_weights = {str(asset): float(weight) for asset, weight in raw_weights.items()}
         book_weights = {
@@ -171,12 +231,6 @@ def _active_event_capital(
         for asset in event_weights
     ):
         raise SystemExit("execution state active_event target_weights differ from the target book")
-    try:
-        equity = float(event.get("equity_at_execution"))
-    except (TypeError, ValueError) as exc:
-        raise SystemExit("execution state active_event equity_at_execution is invalid") from exc
-    if not isfinite(equity) or equity <= 0.0:
-        raise SystemExit("execution state active_event equity_at_execution must be positive")
     return equity
 
 

@@ -245,9 +245,15 @@ class BitgetPrivateClient:
             json.dumps(body, separators=(",", ":"), sort_keys=True) if body is not None else ""
         )
         url = f"{self.base_url}{request_path}"
+        is_idempotent = method.upper() == "GET" or (
+            method.upper() == "POST"
+            and isinstance(body, Mapping)
+            and bool(str(body.get("clientOid") or "").strip())
+        )
+        attempts = max(1, int(self.max_retries)) if is_idempotent else 1
         last_error: Exception | None = None
 
-        for attempt in range(self.max_retries):
+        for attempt in range(attempts):
             headers = self._headers(method, request_path, body_text)
             try:
                 response = self.session.request(
@@ -259,8 +265,10 @@ class BitgetPrivateClient:
                 )
             except requests.RequestException as exc:
                 last_error = exc
-                if attempt + 1 >= self.max_retries:
-                    raise
+                if attempt + 1 >= attempts:
+                    raise BitgetAPIError(
+                        f"Bitget {path} request failed: {exc}"
+                    ) from exc
                 time.sleep(self.retry_backoff_seconds * (2**attempt))
                 continue
 
@@ -278,7 +286,7 @@ class BitgetPrivateClient:
                     )
                 return payload.get("data")
 
-            if response.status_code in _RETRY_STATUS_CODES and attempt + 1 < self.max_retries:
+            if response.status_code in _RETRY_STATUS_CODES and attempt + 1 < attempts:
                 time.sleep(self.retry_backoff_seconds * (2**attempt))
                 continue
 
@@ -287,7 +295,9 @@ class BitgetPrivateClient:
             )
 
         if last_error is not None:
-            raise last_error
+            raise BitgetAPIError(
+                f"Bitget {path} request failed: {last_error}"
+            ) from last_error
         raise BitgetAPIError(f"Bitget {path} failed without a response")
 
     # -- account state -------------------------------------------------
@@ -484,6 +494,7 @@ class BitgetPrivateClient:
         client_oid: str | None = None,
         margin_mode: str | None = None,
         price: float | None = None,
+        time_in_force: str | None = None,
         stop_loss: float | None = None,
         sl_trigger_by: str = MARK_PRICE_TRIGGER,
         sl_order_type: str = "market",
@@ -532,6 +543,11 @@ class BitgetPrivateClient:
             if price is None or price <= 0.0:
                 raise ValueError("limit orders require a positive price")
             body["price"] = _format_order_number(price)
+        if time_in_force is not None:
+            tif = str(time_in_force).strip().lower()
+            if tif not in {"gtc", "ioc", "fok", "post_only", "rpi"}:
+                raise ValueError(f"invalid time_in_force: {time_in_force!r}")
+            body["timeInForce"] = tif
         if reduce_only:
             body["reduceOnly"] = "yes"
         if stop_loss is not None:
@@ -731,7 +747,39 @@ class BitgetPrivateClient:
         end_time_ms: int | None = None,
         limit: int = 100,
     ) -> list[dict[str, Any]]:
-        """Closed/triggered TPSL strategy orders for one query window."""
+        """Closed/triggered TPSL strategy orders, chunked across <=30d windows."""
+
+        if start_time_ms is not None and end_time_ms is not None:
+            if end_time_ms <= start_time_ms:
+                raise ValueError("end_time_ms must be greater than start_time_ms")
+            window_ms = 30 * 86_400_000
+            if end_time_ms - start_time_ms > window_ms:
+                rows: list[dict[str, Any]] = []
+                cursor_start = start_time_ms
+                while cursor_start < end_time_ms:
+                    cursor_end = min(cursor_start + window_ms, end_time_ms)
+                    rows.extend(
+                        self._cursor_all(
+                            "/api/v3/trade/history-strategy-orders",
+                            params={
+                                "category": category,
+                                "symbol": symbol,
+                                "startTime": cursor_start,
+                                "endTime": cursor_end,
+                                "limit": int(limit),
+                            },
+                        )
+                    )
+                    cursor_start = cursor_end
+                by_id: dict[str, dict[str, Any]] = {}
+                unidentified: list[dict[str, Any]] = []
+                for row in rows:
+                    order_id = str(row.get("orderId") or "")
+                    if order_id:
+                        by_id[order_id] = row
+                    else:
+                        unidentified.append(row)
+                return [*by_id.values(), *unidentified]
 
         return self._cursor_all(
             "/api/v3/trade/history-strategy-orders",

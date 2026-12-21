@@ -30,6 +30,7 @@ from math import ceil, isfinite
 import json
 from pathlib import Path
 import sys
+from typing import Any
 
 import pandas as pd
 import requests
@@ -106,14 +107,16 @@ def _execution_floor_issue(equity: float, *, floor_usdt: float) -> str | None:
 
 
 def _num(value: object) -> float:
+    if value is None or value == "":
+        return 0.0
     try:
-        return float(value or 0.0)
+        return float(value)  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return 0.0
 
 
 def _unknown_position_symbols(
-    positions: list[dict],
+    positions: list[dict[str, Any]],
     symbols_by_asset: dict[str, str],
 ) -> list[str]:
     index = symbol_to_asset_index(symbols_by_asset)
@@ -127,7 +130,7 @@ def _unknown_position_symbols(
 
 
 def _position_risk_issues(
-    positions: list[dict],
+    positions: list[dict[str, Any]],
     *,
     expected_leverage: float = SPEC_VENUE_LEVERAGE,
     min_margin_ratio: float = SPEC_MIN_MARGIN_RATIO,
@@ -193,7 +196,7 @@ def _finite_number_issue(value: object, field: str) -> str | None:
     return None
 
 
-def _account_data_issues(assets: dict) -> list[str]:
+def _account_data_issues(assets: dict[str, Any]) -> list[str]:
     issues: list[str] = []
     for key in ("usdtEquity", "usdtUnrealisedPnl", "positionValue"):
         issue = _finite_number_issue(assets.get(key), key)
@@ -231,7 +234,7 @@ def _account_data_issues(assets: dict) -> list[str]:
     return issues
 
 
-def _usdt_equivalent_balance(assets: dict) -> float:
+def _usdt_equivalent_balance(assets: dict[str, Any]) -> float:
     """Collateral expressed in the account's USDT-equity convention.
 
     Unified multi-assets accounts can hold BGB or another coin alongside USDT.
@@ -254,7 +257,7 @@ def _usdt_equivalent_balance(assets: dict) -> float:
     return total
 
 
-def _isolated_margin_balance(positions: list[dict]) -> float:
+def _isolated_margin_balance(positions: list[dict[str, Any]]) -> float:
     """Sum the margin held inside open isolated position legs."""
 
     return sum(
@@ -265,8 +268,8 @@ def _isolated_margin_balance(positions: list[dict]) -> float:
 
 
 def _account_identity_components(
-    assets: dict,
-    positions: list[dict],
+    assets: dict[str, Any],
+    positions: list[dict[str, Any]],
 ) -> tuple[float, float, float, float]:
     """Return the four values used by the UTA account identity check."""
 
@@ -281,7 +284,7 @@ def _account_identity_components(
 def _position_value_reconciliation(
     reported_position_value: float,
     mark_notional: float,
-    positions: list[dict],
+    positions: list[dict[str, Any]],
 ) -> tuple[bool, str]:
     """Reconcile the account-level value with the independent position rows.
 
@@ -322,7 +325,7 @@ def _position_value_reconciliation(
     )
 
 
-def _position_data_issues(positions: list[dict]) -> list[str]:
+def _position_data_issues(positions: list[dict[str, Any]]) -> list[str]:
     issues: list[str] = []
     for row in positions:
         symbol = str(row.get("symbol") or "").upper() or "<missing-symbol>"
@@ -330,7 +333,7 @@ def _position_data_issues(positions: list[dict]) -> list[str]:
         if issue:
             issues.append(issue)
             continue
-        total = float(row.get("total"))
+        total = _num(row.get("total"))
         if abs(total) <= 1e-12:
             continue
         pos_side = str(row.get("posSide") or "").strip().lower()
@@ -340,13 +343,13 @@ def _position_data_issues(positions: list[dict]) -> list[str]:
         issue = _finite_number_issue(entry_value, f"{symbol} avgPrice")
         if issue:
             issues.append(issue)
-        elif float(entry_value) <= 0.0:
+        elif _num(entry_value) <= 0.0:
             issues.append(f"{symbol} avgPrice must be positive ({entry_value!r})")
         mark_value = row.get("markPrice", row.get("avgPrice"))
         issue = _finite_number_issue(mark_value, f"{symbol} markPrice")
         if issue:
             issues.append(issue)
-        elif float(mark_value) <= 0.0:
+        elif _num(mark_value) <= 0.0:
             issues.append(f"{symbol} markPrice must be positive ({mark_value!r})")
         for key in ("unrealisedPnl", "totalFunding"):
             issue = _finite_number_issue(row.get(key), f"{symbol} {key}")
@@ -355,14 +358,17 @@ def _position_data_issues(positions: list[dict]) -> list[str]:
     return issues
 
 
-def _position_side_issues(positions: list[dict]) -> list[str]:
+def _position_side_issues(positions: list[dict[str, Any]]) -> list[str]:
     """Reject duplicate or opposite hedge legs for one frozen-book asset."""
 
     sides_by_symbol: dict[str, list[str]] = {}
     for row in positions:
         symbol = str(row.get("symbol") or "").upper() or "<missing-symbol>"
+        raw_total = row.get("total")
+        if raw_total is None:
+            continue
         try:
-            total = float(row.get("total"))
+            total = float(raw_total)
         except (TypeError, ValueError):
             continue
         if not isfinite(total) or abs(total) <= 1e-12:
@@ -389,7 +395,7 @@ def _position_side_issues(positions: list[dict]) -> list[str]:
     return issues
 
 
-def _fees(row: dict) -> float:
+def _fees(row: dict[str, Any]) -> float:
     executed_raw = row.get("cumExecQty")
     executed_qty = 0.0
     if executed_raw not in (None, ""):
@@ -457,11 +463,17 @@ def _fees(row: dict) -> float:
     return total
 
 
-def _journal_trade_rows(raw: object) -> list[dict]:
+def _journal_trade_rows(raw: object) -> list[dict[str, Any]]:
     """Decode one journal trades cell, preserving malformed data as an error."""
 
+    if raw is None or raw == "":
+        text: str | bytes | bytearray = "[]"
+    elif isinstance(raw, (str, bytes, bytearray)):
+        text = raw
+    else:
+        raise ValueError(f"invalid JSON: {raw!r}")
     try:
-        rows = json.loads(raw or "[]")
+        rows = json.loads(text)
     except (TypeError, json.JSONDecodeError) as exc:
         raise ValueError(f"invalid JSON: {exc}") from exc
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
@@ -469,7 +481,7 @@ def _journal_trade_rows(raw: object) -> list[dict]:
     return [dict(row) for row in rows]
 
 
-def _position_signed_qty(row: dict) -> float:
+def _position_signed_qty(row: dict[str, Any]) -> float:
     """Signed quantity from both hedge and one-way position payloads."""
 
     total = _num(row.get("total"))
@@ -480,7 +492,7 @@ def _position_signed_qty(row: dict) -> float:
     return -abs(total) if short else abs(total)
 
 
-def _position_signed_notional(row: dict) -> float:
+def _position_signed_notional(row: dict[str, Any]) -> float:
     """Signed mark notional, negative for each short leg."""
 
     mark = _num(row.get("markPrice") or row.get("avgPrice"))
@@ -488,7 +500,7 @@ def _position_signed_notional(row: dict) -> float:
 
 
 def _position_short_stop_expectations(
-    positions: list[dict],
+    positions: list[dict[str, Any]],
     *,
     specs_by_symbol: Mapping[str, ContractSpec],
     short_stop_loss_pct: float,
@@ -513,7 +525,7 @@ def _position_short_stop_expectations(
 
 
 def _short_stop_expectation_gaps(
-    positions: list[dict],
+    positions: list[dict[str, Any]],
     *,
     expected_stops: Mapping[str, float],
 ) -> list[str]:
@@ -529,7 +541,7 @@ def _short_stop_expectation_gaps(
 
 
 def _short_stop_liquidation_issues(
-    positions: list[dict],
+    positions: list[dict[str, Any]],
     *,
     expected_stops: Mapping[str, float],
 ) -> list[str]:
@@ -637,7 +649,7 @@ def _active_event_state_issues(
                     "stop history high-water mark does not cover the active event"
                 )
 
-    journal_trades: dict[str, dict] = {}
+    journal_trades: dict[str, dict[str, Any]] = {}
     if not journal.empty:
         for value in journal["trades"]:
             try:
@@ -677,10 +689,12 @@ def _active_event_state_issues(
                         issues.append("active event risk_overlay has an invalid quantity")
                         break
 
-    stopped = event.get("stopped_symbols")
-    if not isinstance(stopped, dict):
+    stopped_raw = event.get("stopped_symbols")
+    if not isinstance(stopped_raw, dict):
         issues.append("active event stopped_symbols is not an object")
-        stopped = {}
+        stopped: dict[str, Any] = {}
+    else:
+        stopped = stopped_raw
     for raw_symbol, raw_record in stopped.items():
         symbol = str(raw_symbol).upper()
         if not isinstance(raw_record, dict):
@@ -688,27 +702,37 @@ def _active_event_state_issues(
             continue
         order_id = str(raw_record.get("order_id") or "")
         strategy_id = str(raw_record.get("strategy_order_id") or "")
+        raw_expected_qty = raw_record.get("quantity")
         try:
-            expected_qty = float(raw_record.get("quantity"))
+            expected_qty = (
+                float(raw_expected_qty)
+                if raw_expected_qty is not None
+                else float("nan")
+            )
         except (TypeError, ValueError):
             expected_qty = float("nan")
         if not isfinite(expected_qty) or expected_qty <= 0.0:
             issues.append(f"{symbol}: stopped_symbols quantity is invalid")
             continue
-        trade = journal_trades.get(order_id)
+        trade_row = journal_trades.get(order_id)
+        raw_journal_qty = trade_row.get("qty") if trade_row is not None else None
         try:
-            journal_qty = float(trade.get("qty")) if trade is not None else float("nan")
+            journal_qty = (
+                float(raw_journal_qty)
+                if raw_journal_qty is not None
+                else float("nan")
+            )
         except (TypeError, ValueError):
             journal_qty = float("nan")
         if (
-            trade is None
+            trade_row is None
             or not strategy_id
-            or str(trade.get("reason") or "") != "venue_strategy_stop"
-            or str(trade.get("strategy_order_id") or "") != strategy_id
-            or str(trade.get("symbol") or "").upper() != symbol
-            or str(trade.get("action") or "").upper() != "CLOSE"
-            or str(trade.get("side") or "").lower() != "buy"
-            or str(trade.get("status") or "filled").lower() != "filled"
+            or str(trade_row.get("reason") or "") != "venue_strategy_stop"
+            or str(trade_row.get("strategy_order_id") or "") != strategy_id
+            or str(trade_row.get("symbol") or "").upper() != symbol
+            or str(trade_row.get("action") or "").upper() != "CLOSE"
+            or str(trade_row.get("side") or "").lower() != "buy"
+            or str(trade_row.get("status") or "filled").lower() != "filled"
             or not isfinite(journal_qty)
             or abs(journal_qty - expected_qty)
             > max(1e-9, expected_qty * 1e-8)
@@ -740,7 +764,7 @@ def _active_event_is_delayed(
         target_day = pd.Timestamp(signal_date).date()
     except (TypeError, ValueError):
         return False
-    return event_day < target_day
+    return bool(event_day < target_day)
 
 
 def _state_track_issue(state: Mapping[str, object], expected_spec: str) -> str | None:
@@ -1089,7 +1113,7 @@ def _event_quantity_issues(
     target_quantities: Mapping[str, float],
     target_weights: Mapping[str, float],
     symbol_assets: Mapping[str, str],
-    positions: list[dict],
+    positions: list[dict[str, Any]],
     specs_by_symbol: Mapping[str, ContractSpec],
     event_prices: Mapping[str, float],
     stopped_symbols: Mapping[str, object],
@@ -1136,8 +1160,9 @@ def _event_quantity_issues(
                 continue
             issues.append(f"{upper} 目标数量为零但没有止损授权")
             continue
+        raw_tw = target_weights.get(asset)
         try:
-            target_weight = float(target_weights.get(asset))
+            target_weight = float(raw_tw) if raw_tw is not None else float("nan")
         except (TypeError, ValueError):
             target_weight = float("nan")
         if not isfinite(target_weight) or target_weight == 0.0:
@@ -1145,8 +1170,9 @@ def _event_quantity_issues(
             continue
         expected = target_qty if target_weight > 0.0 else -target_qty
         got = actual.get(upper, 0.0)
+        raw_ep = event_prices.get(asset)
         try:
-            price = float(event_prices.get(asset))
+            price = float(raw_ep) if raw_ep is not None else float("nan")
         except (TypeError, ValueError):
             price = float("nan")
         if not isfinite(price) or price <= 0.0:
@@ -1166,7 +1192,7 @@ def _event_quantity_issues(
             0.01 * target_qty,
             1.5 * lot_qty,
         )
-        if upper in stopped:
+        if upper in stopped and target_weight < 0.0:
             if abs(got) <= tolerance:
                 continue
             issues.append(
@@ -1193,6 +1219,31 @@ def _event_quantity_issues(
         issues.append(
             f"{upper} 目标数量 {target_qty:.8g} vs 实际 {got:.8g}"
         )
+
+    expected_symbols = {str(symbol).upper() for symbol in target_quantities}
+    for symbol, got in sorted(actual.items()):
+        if abs(got) <= 1e-12 or symbol in expected_symbols:
+            continue
+        spec = specs_by_symbol.get(symbol)
+        asset = str(symbol_assets.get(symbol) or "").lower()
+        mark_candidates = [
+            _num(row.get("markPrice") or row.get("avgPrice"))
+            for row in positions
+            if str(row.get("symbol") or "").upper() == symbol
+            and abs(_position_signed_qty(row)) > 1e-12
+        ]
+        ref_price = (
+            mark_candidates[0]
+            if mark_candidates and mark_candidates[0] > 0.0
+            else _num(event_prices.get(asset))
+        )
+        if (
+            spec is not None
+            and ref_price > 0.0
+            and not spec.is_tradeable(abs(got), ref_price)
+        ):
+            continue
+        issues.append(f"{symbol} 非目标事件残余持仓 {got:.8g}")
     return issues
 
 
@@ -1246,8 +1297,8 @@ def _position_target_issues(
 
 
 def _trade_mismatch(
-    trade: dict,
-    venue: dict,
+    trade: dict[str, Any],
+    venue: dict[str, Any],
     *,
     price_multiplier: float | None = None,
 ) -> str | None:
@@ -1341,7 +1392,7 @@ def _trade_mismatch(
     return None
 
 
-def _short_stop_gaps(journal: pd.DataFrame, positions: list[dict]) -> list[str]:
+def _short_stop_gaps(journal: pd.DataFrame, positions: list[dict[str, Any]]) -> list[str]:
     """Open short symbols with no journaled entry that carried a stop."""
 
     protected = protected_short_symbols(journal)
@@ -1355,14 +1406,14 @@ def _short_stop_gaps(journal: pd.DataFrame, positions: list[dict]) -> list[str]:
     return sorted(set(gaps))
 
 
-def _terminal_strategy_order(row: dict) -> bool:
+def _terminal_strategy_order(row: dict[str, Any]) -> bool:
     status = str(row.get("orderStatus") or row.get("status") or "").lower()
     return status in {"cancelled", "canceled", "filled", "triggered", "failed"}
 
 
 def _venue_short_stop_gaps(
-    positions: list[dict],
-    strategy_orders: list[dict],
+    positions: list[dict[str, Any]],
+    strategy_orders: list[dict[str, Any]],
     *,
     expected_stops: dict[str, float] | None = None,
 ) -> list[str]:
@@ -1390,8 +1441,8 @@ def _venue_short_stop_gaps(
 
 
 def _short_stop_duplicate_issues(
-    positions: list[dict],
-    strategy_orders: list[dict],
+    positions: list[dict[str, Any]],
+    strategy_orders: list[dict[str, Any]],
 ) -> list[str]:
     """Open shorts with more than one active strategy stop."""
 
@@ -1412,7 +1463,7 @@ def _short_stop_duplicate_issues(
 
 def _strategy_stop_history_issues(
     stopped_symbols: Mapping[str, object],
-    strategy_history: list[dict],
+    strategy_history: list[dict[str, Any]],
 ) -> list[str]:
     """Verify every imported stop in the venue's closed strategy history."""
 
@@ -1474,8 +1525,11 @@ def _strategy_stop_history_issues(
             issues.append(f"{symbol}: strategy stop history does not match the journal")
             continue
         try:
+            raw_updated = row.get("updatedTime")
+            if raw_updated is None:
+                raise ValueError("missing updatedTime")
             venue_time = pd.to_datetime(
-                int(row.get("updatedTime")), unit="ms", utc=True, errors="raise"
+                int(raw_updated), unit="ms", utc=True, errors="raise"
             )
             stored_time = pd.Timestamp(raw_record.get("triggered_at"))
             if stored_time.tzinfo is None:
@@ -1491,8 +1545,8 @@ def _strategy_stop_history_issues(
 
 
 def _orphan_strategy_order_issues(
-    positions: list[dict],
-    strategy_orders: list[dict],
+    positions: list[dict[str, Any]],
+    strategy_orders: list[dict[str, Any]],
 ) -> list[str]:
     """Pending strategy orders that are not the expected stop for an open short."""
 
@@ -1513,7 +1567,7 @@ def _orphan_strategy_order_issues(
     return sorted(issues)
 
 
-def _unfilled_order_issues(rows: list[dict]) -> list[str]:
+def _unfilled_order_issues(rows: list[dict[str, Any]]) -> list[str]:
     """Every currently pending regular order, including manual orders."""
 
     issues: list[str] = []
@@ -1564,7 +1618,7 @@ def _load_prior_track_order_ids(path: Path) -> set[str]:
 
 
 def _unjournaled_order_ids(
-    history: list[dict],
+    history: list[dict[str, Any]],
     journal: pd.DataFrame,
     *,
     ignored_order_ids: set[str] | None = None,
@@ -1611,9 +1665,9 @@ def _unjournaled_order_ids(
 
 
 def _ledger_expected_equity(
-    last: dict,
+    last: dict[str, Any],
     *,
-    current_positions: list[dict],
+    current_positions: list[dict[str, Any]],
     capital_flow: float,
 ) -> tuple[float, list[str]]:
     """Roll the latest ledger snapshot forward to the live venue state.
@@ -1631,7 +1685,7 @@ def _ledger_expected_equity(
     if not isinstance(ledger_positions, list):
         return expected_equity, ["台账 positions 不是数组"]
 
-    ledger_by_symbol: dict[str, dict] = {}
+    ledger_by_symbol: dict[str, dict[str, Any]] = {}
     for item in ledger_positions:
         if not isinstance(item, dict):
             return expected_equity, ["台账 positions 含有非对象记录"]
@@ -1756,16 +1810,22 @@ def _funding_delta_errors(journal: pd.DataFrame) -> list[str]:
     frame = journal.sort_values("date").reset_index(drop=True)
     errors: list[str] = []
 
-    def positions(value: object) -> dict[str, dict] | None:
+    def positions(value: object) -> dict[str, dict[str, Any]] | None:
         if value is None or (isinstance(value, float) and pd.isna(value)):
             return None
+        if value == "":
+            text: str | bytes | bytearray = "[]"
+        elif isinstance(value, (str, bytes, bytearray)):
+            text = value
+        else:
+            return None
         try:
-            parsed = json.loads(value or "[]")
+            parsed = json.loads(text)
         except (TypeError, json.JSONDecodeError):
             return None
         if not isinstance(parsed, list):
             return None
-        rows: dict[str, dict] = {}
+        rows: dict[str, dict[str, Any]] = {}
         for item in parsed:
             if not isinstance(item, dict):
                 continue
@@ -1824,6 +1884,9 @@ def _funding_delta_errors(journal: pd.DataFrame) -> list[str]:
                 break
             previous_raw = previous[symbol].get("funding_cumulative")
             current_raw = current[symbol].get("funding_cumulative")
+            if previous_raw is None or current_raw is None:
+                complete = False
+                break
             try:
                 previous_funding = float(previous_raw)
                 current_funding = float(current_raw)
@@ -2056,6 +2119,7 @@ def main(argv: list[str] | None = None) -> int:
         not risk_issues,
         "；".join(risk_issues) or f"{risk_legs} 腿全部符合" if risk_legs else "无持仓",
     )
+    capability_error: str | None
     try:
         account_info = client.account_info()
         current_account_fingerprint = account_fingerprint(account_info)
@@ -2069,7 +2133,8 @@ def main(argv: list[str] | None = None) -> int:
         capability_error is None,
         capability_error or "未发现 copy-trading/elite 或只读限制",
     )
-    state: dict = {}
+    state: dict[str, Any] = {}
+    binding_issue: str | None
     if current_account_fingerprint is None:
         binding_issue = "无法从账户信息计算指纹"
     elif not args.state_file.exists():
@@ -2161,7 +2226,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     # -- ledger vs venue -------------------------------------------------
-    manifest_state: dict = {}
+    manifest_state: dict[str, Any] = {}
     if args.manifest_file.exists():
         try:
             loaded_manifest = json.loads(
@@ -2256,14 +2321,14 @@ def main(argv: list[str] | None = None) -> int:
         if isinstance(active_event, dict)
         else {}
     )
-    active_event_weights = (
-        active_event.get("target_weights")
+    active_event_weights: dict[str, float] = (
+        active_event["target_weights"]
         if isinstance(active_event, dict)
         and isinstance(active_event.get("target_weights"), dict)
         else {}
     )
-    active_event_prices = (
-        active_event.get("prices")
+    active_event_prices: dict[str, float] = (
+        active_event["prices"]
         if isinstance(active_event, dict)
         and isinstance(active_event.get("prices"), dict)
         else {}
@@ -2293,7 +2358,7 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             for trade in trades:
                 status = str(trade.get("status") or "filled").lower()
-                if status != "filled":
+                if status != "filled" and _num(trade.get("qty")) <= 1e-12:
                     continue
                 order_id = str(trade.get("order_id"))
                 venue = by_id.get(order_id)
@@ -2417,8 +2482,8 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     active_event = state.get("active_event")
-    stopped_symbols = (
-        active_event.get("stopped_symbols")
+    stopped_symbols: dict[str, Any] = (
+        active_event["stopped_symbols"]
         if isinstance(active_event, dict)
         and isinstance(active_event.get("stopped_symbols"), dict)
         else {}
@@ -2464,8 +2529,11 @@ def main(argv: list[str] | None = None) -> int:
                 continue
             if applied_at is not None:
                 try:
+                    raw_updated_ms = row.get("updatedTime")
+                    if raw_updated_ms is None:
+                        raise ValueError("missing updatedTime")
                     updated = pd.to_datetime(
-                        int(row.get("updatedTime")),
+                        int(raw_updated_ms),
                         unit="ms",
                         utc=True,
                         errors="raise",
@@ -2536,11 +2604,22 @@ def main(argv: list[str] | None = None) -> int:
         gross <= spec_max_gross * equity + 1.0,
         f"gross {gross:.2f} / equity {equity:.2f} = {gross / equity:.3f}x" if equity else "equity 0",
     )
-    margin_utilization = isolated_margin / equity if equity > 0.0 else float("inf")
+    effective_isolated_margin = sum(
+        max(
+            0.0,
+            _num(row.get("positionBalance"))
+            + min(0.0, _num(row.get("unrealisedPnl"))),
+        )
+        for row in positions
+        if abs(_num(row.get("total"))) > 1e-12
+    )
+    margin_utilization = (
+        effective_isolated_margin / equity if equity > 0.0 else float("inf")
+    )
     check(
         f"组合保证金占用 <= {profile.max_margin_utilization:.0%}",
         margin_utilization <= profile.max_margin_utilization + 1e-9,
-        f"isolated margin {isolated_margin:.2f} / equity {equity:.2f} = "
+        f"isolated margin {effective_isolated_margin:.2f} / equity {equity:.2f} = "
         f"{margin_utilization:.3f}x",
     )
 

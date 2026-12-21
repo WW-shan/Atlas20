@@ -80,6 +80,7 @@ from atlas20.derivatives.live_executor import (  # noqa: E402
     ExecutionReport,
     OrderFill,
     _fee_from_detail,
+    _positions_funding_signature,
     execute_plan,
     format_execution_report,
     match_venue_stop_fills,
@@ -94,6 +95,7 @@ from atlas20.derivatives.live_journal import (  # noqa: E402
     load_journal,
     net_capital_flow,
     previous_row,
+    protected_short_preset_stops,
     protected_short_stops,
     upsert_entry,
 )
@@ -205,12 +207,15 @@ def _live_quote_snapshot(
     max_age_seconds: float = 120.0,
     spread_warning_bps: float = 50.0,
     mark_deviation_warning_bps: float = 100.0,
+    now: datetime | pd.Timestamp | None = None,
 ) -> tuple[dict[str, float], dict[str, ExecutionQuote], list[str]]:
     """Fetch fresh ticker quotes and return prices, snapshots, and warnings."""
 
-    quotes = fetch_execution_quotes(session, symbols)
+    quotes = fetch_execution_quotes(session, symbols, now=now)
     required = set(symbols) if required_symbols is None else set(required_symbols)
-    require_fresh_quotes(quotes, required, max_age_seconds=max_age_seconds)
+    require_fresh_quotes(
+        quotes, required, max_age_seconds=max_age_seconds, now=now
+    )
     prices = {symbol: quote.last_price for symbol, quote in quotes.items()}
     warnings = quote_warnings(
         quotes,
@@ -221,12 +226,53 @@ def _live_quote_snapshot(
     return prices, quotes, warnings
 
 
+def _quote_is_fresh_for_execution(
+    quote: ExecutionQuote | None,
+    *,
+    max_age_seconds: float,
+    now: datetime | pd.Timestamp | None = None,
+) -> bool:
+    if quote is None:
+        return False
+    limit = float(max_age_seconds)
+    if quote.age_seconds > limit:
+        return False
+    if now is not None:
+        stamp = pd.Timestamp(now)
+        now_utc = (
+            stamp.tz_localize("UTC")
+            if stamp.tzinfo is None
+            else stamp.tz_convert("UTC")
+        )
+        if abs(float((now_utc - quote.received_at).total_seconds())) > limit:
+            return False
+        if float((now_utc - quote.observed_at).total_seconds()) > limit:
+            return False
+    return True
+
+
+def _fresh_collar_quotes(
+    quotes: Mapping[str, ExecutionQuote],
+    *,
+    max_age_seconds: float,
+    now: datetime | pd.Timestamp | None = None,
+) -> dict[str, ExecutionQuote]:
+    return {
+        str(symbol).upper(): quote
+        for symbol, quote in quotes.items()
+        if _quote_is_fresh_for_execution(
+            quote, max_age_seconds=max_age_seconds, now=now
+        )
+    }
+
+
 def _held_position_price(
     symbol: str,
     *,
     venue_mark: float,
     quotes: Mapping[str, ExecutionQuote],
     max_age_seconds: float,
+    now: datetime | pd.Timestamp | None = None,
 ) -> tuple[float, str | None]:
     """Choose a close-sizing price without requiring a fresh quote for an exit."""
 
@@ -234,7 +280,10 @@ def _held_position_price(
         raise ValueError("max quote age must be finite and non-negative")
     upper = str(symbol).strip().upper()
     quote = quotes.get(upper)
-    if quote is not None and quote.age_seconds <= float(max_age_seconds):
+    if _quote_is_fresh_for_execution(
+        quote, max_age_seconds=float(max_age_seconds), now=now
+    ):
+        assert quote is not None
         return float(quote.last_price), None
     mark = float(venue_mark)
     if not isfinite(mark) or mark <= 0.0:
@@ -332,6 +381,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-margin-utilization", type=float, default=0.85)
     parser.add_argument("--cost-bps", type=float, default=20.0)
     parser.add_argument("--min-rebalance-usdt", type=float, default=LIVE_MIN_REBALANCE_USDT)
+    parser.add_argument(
+        "--ioc-collar-bps",
+        type=float,
+        default=15.0,
+        help="marketable IOC limit collar in bps around live bid/ask (0 disables)",
+    )
     parser.add_argument(
         "--max-quote-age-seconds",
         type=float,
@@ -570,7 +625,7 @@ def _target_event_is_fresh(
         data_day = pd.Timestamp(signal_end).date()
     except (TypeError, ValueError):
         return False
-    return event_day == data_day
+    return bool(event_day == data_day)
 
 
 def _event_plan_mode(
@@ -597,7 +652,7 @@ def _event_plan_mode(
     pending decisions are deliberately made before any venue or market access.
     """
 
-    def event_date(value: object | None) -> object | None:
+    def event_date(value: Any) -> Any:
         if value in (None, ""):
             return None
         try:
@@ -792,7 +847,11 @@ def _signed_event_target_quantities(
         if frozen is None:
             raise ValueError(f"active event weight for {asset} has no frozen quantity")
         symbol, quantity = frozen
-        result[asset] = 0.0 if symbol in stopped else math.copysign(quantity, weight)
+        result[asset] = (
+            0.0
+            if (symbol in stopped and weight < 0.0)
+            else math.copysign(quantity, weight)
+        )
     return result
 
 
@@ -862,11 +921,9 @@ def _event_completion_issues(
     target_weights = active_event.get("target_weights")
     prices = active_event.get("prices")
     stopped = active_event.get("stopped_symbols")
-    if not isinstance(target_weights, dict):
+    if not isinstance(target_weights, dict) or not isinstance(target_quantities, dict):
         return ["active target event lacks frozen quantities or directions"]
-    if not target_weights and not target_quantities:
-        return []
-    if not target_quantities:
+    if target_weights and not target_quantities:
         return ["active target event lacks frozen quantities or directions"]
     return _event_quantity_issues(
         target_quantities=target_quantities,
@@ -969,6 +1026,7 @@ def _event_target_quantities(
     """
 
     quantities: dict[str, float] = {}
+    desired_targets = getattr(plan, "desired_target_notional", None) or {}
     signed_targets = getattr(plan, "signed_target_notional", {}) or {}
     for asset, weight in targets.items():
         if abs(float(weight)) <= 1e-15:
@@ -977,7 +1035,9 @@ def _event_target_quantities(
         price = float(prices_by_asset.get(asset, 0.0))
         if spec is None or not isfinite(price) or price <= 0.0:
             continue
-        notional = abs(float(signed_targets.get(asset, 0.0)))
+        notional = abs(float(desired_targets.get(asset, 0.0)))
+        if notional <= 0.0:
+            notional = abs(float(signed_targets.get(asset, 0.0)))
         if notional <= 0.0:
             notional = abs(float(weight)) * float(getattr(plan, "equity", 0.0))
         if notional <= 0.0:
@@ -1017,6 +1077,11 @@ def _profile_argument_issues(
     }
     for name, expected_value in expected_args.items():
         raw_actual = getattr(args, name, None)
+        if raw_actual is None:
+            issues.append(
+                f"live {name}={raw_actual!r}, expected {float(expected_value):g}"
+            )
+            continue
         try:
             actual_value = float(raw_actual)
         except (TypeError, ValueError):
@@ -1030,6 +1095,19 @@ def _profile_argument_issues(
             issues.append(
                 f"live {name}={actual_value:g}, expected {float(expected_value):g}"
             )
+    raw_collar = getattr(args, "ioc_collar_bps", None)
+    if raw_collar is not None:
+        try:
+            collar_val = float(raw_collar)
+        except (TypeError, ValueError):
+            issues.append(
+                f"live ioc_collar_bps={raw_collar!r}, expected non-negative number"
+            )
+        else:
+            if not isfinite(collar_val) or collar_val < 0.0:
+                issues.append(
+                    f"live ioc_collar_bps={collar_val!r}, expected >= 0"
+                )
     return issues
 
 
@@ -1056,11 +1134,13 @@ def _manifest_spec_issues(
     return issues
 
 
-def _stamp_assets(rows: list[dict], symbols_by_asset: dict[str, str]) -> list[dict]:
+def _stamp_assets(
+    rows: list[dict[str, Any]], symbols_by_asset: Mapping[str, str]
+) -> list[dict[str, Any]]:
     """Add the model's asset id to each venue position row."""
 
     by_symbol = symbol_to_asset_index(symbols_by_asset)
-    stamped: list[dict] = []
+    stamped: list[dict[str, Any]] = []
     for row in rows:
         record = dict(row)
         symbol = str(record.get("symbol") or "").upper()
@@ -1103,7 +1183,7 @@ def _closed_funding_from_history(
         pos_side = str(row.get("posSide") or "").lower()
         raw_total = row.get("total")
         try:
-            total = float(raw_total)
+            total = float(raw_total) if raw_total is not None else 0.0
         except (TypeError, ValueError):
             total = 0.0
         if abs(total) <= 1e-12:
@@ -1149,6 +1229,7 @@ def _closed_funding_from_history(
         end = end.tz_localize("UTC")
     else:
         end = end.tz_convert("UTC")
+    end_bound = end + pd.Timedelta(seconds=5)
 
     # An external close can arrive between the last journal snapshot and the
     # current reconciliation run.  The same-day snapshot may already describe
@@ -1195,15 +1276,19 @@ def _closed_funding_from_history(
             continue
         seen_positions.add(identity)
         try:
-            updated_ms = int(row.get("updatedTime"))
+            raw_updated = row.get("updatedTime")
+            updated_ms = int(raw_updated) if raw_updated is not None else -1
+            if raw_updated is None:
+                raise ValueError("missing updatedTime")
         except (TypeError, ValueError):
             updated = pd.NaT
         else:
             updated = pd.to_datetime(updated_ms, unit="ms", utc=True, errors="coerce")
-        if pd.isna(updated) or not (start < updated <= end):
+        if pd.isna(updated) or not (start < updated <= end_bound):
             continue
         try:
-            amount = float(row.get("totalFunding"))
+            raw_tf = row.get("totalFunding")
+            amount = float(raw_tf) if raw_tf is not None else float("nan")
         except (TypeError, ValueError):
             amount = float("nan")
         if not isfinite(amount):
@@ -1216,11 +1301,15 @@ def _closed_funding_from_history(
             prior_side = str(prior.get("side") or "").lower()
             row_side = str(row.get("posSide") or "").lower()
             try:
-                created_ms = int(row.get("createdTime"))
+                raw_created = row.get("createdTime")
+                created_ms = int(raw_created) if raw_created is not None else -1
             except (TypeError, ValueError):
                 created_ms = -1
             try:
-                candidate_funding = float(prior.get("funding_cumulative"))
+                raw_cand = prior.get("funding_cumulative")
+                candidate_funding = (
+                    float(raw_cand) if raw_cand is not None else float("nan")
+                )
             except (TypeError, ValueError):
                 candidate_funding = float("nan")
             if isfinite(candidate_funding):
@@ -1441,7 +1530,7 @@ def _external_order_fills(
             notional = filled_size * avg_price
         updated_raw = row.get("updatedTime") or row.get("createdTime")
         try:
-            updated_ms = int(updated_raw)
+            updated_ms = int(updated_raw) if updated_raw is not None else 0
         except (TypeError, ValueError):
             updated_ms = 0
         triggered_at = (
@@ -1556,9 +1645,24 @@ def _recover_venue_stop_fills(
             fills,
             expected_stops=protected_short_stops(journal),
             expected_short_qty=latest_short_quantities(journal),
+            legacy_preset_stops=protected_short_preset_stops(journal),
         )
     )
     return fills, errors
+
+
+def _same_day_prior_trades(
+    journal: pd.DataFrame,
+    run_at: datetime,
+) -> list[dict[str, Any]]:
+    day = run_at.strftime("%Y-%m-%d")
+    if journal.empty:
+        return []
+    same_day = journal.loc[journal["date"].astype(str) == day]
+    if same_day.empty:
+        return []
+    prior_row = same_day.sort_values("run_at_utc").iloc[-1].to_dict()
+    return _decoded_trade_rows(prior_row.get("trades"), field="trades")
 
 
 def _closed_funding_for_report(
@@ -1567,6 +1671,7 @@ def _closed_funding_for_report(
     previous: dict[str, Any] | None,
     report: ExecutionReport,
     run_at: datetime,
+    prior_trades: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, float], list[str]]:
     """Attribute the final funding of every cycle closed by this report."""
 
@@ -1590,13 +1695,21 @@ def _closed_funding_for_report(
         if str(row.get("symbol") or "")
         and abs(float(row.get("total") or 0.0)) > 1e-12
     }
+    combined_fills: list[Any] = [*(prior_trades or []), *report.fills]
     needs_closed_funding = any(
         isinstance(prior, dict)
         and str(prior.get("symbol") or "")
         and current_sides.get(str(prior.get("symbol") or "").upper())
         != str(prior.get("side") or "").lower()
         for prior in (prior_positions if isinstance(prior_positions, list) else [])
-    ) or any(is_close_action(getattr(fill, "action", "")) for fill in report.fills)
+    ) or any(
+        is_close_action(
+            getattr(fill, "action", "")
+            if not isinstance(fill, dict)
+            else fill.get("action") or ""
+        )
+        for fill in combined_fills
+    )
     if not needs_closed_funding:
         return {}, []
     try:
@@ -1611,11 +1724,11 @@ def _closed_funding_for_report(
             history,
             previous=previous,
             current_positions=report.positions_after,
-            fills=report.fills,
+            fills=combined_fills,
             previous_run_at=previous_at,
             run_at=run_at,
         )
-    except (BitgetAPIError, ValueError, OSError) as exc:
+    except (BitgetAPIError, ValueError, OSError, requests.RequestException) as exc:
         return {}, [f"资金费归因不完整：读取平仓持仓历史失败（{exc}）"]
 
 
@@ -1684,11 +1797,21 @@ def _reconcile_live_stops_from_context(
         symbol_assets=dict(symbol_assets),
         run_at=run_at,
     )
+    raw_positions = client.current_positions()
+    sig_before = _positions_funding_signature(raw_positions)
+    assets = client.account_assets()
+    if sig_before:
+        try:
+            check_positions = client.current_positions()
+        except (BitgetAPIError, ValueError, requests.RequestException):
+            check_positions = raw_positions
+        if _positions_funding_signature(check_positions) != sig_before:
+            assets = client.account_assets()
+            raw_positions = client.current_positions()
     positions = _stamp_assets(
-        client.current_positions(),
+        raw_positions,
         {asset: symbol for symbol, asset in symbol_assets.items()},
     )
-    assets = client.account_assets()
     usdt = next(
         (
             row
@@ -1698,10 +1821,14 @@ def _reconcile_live_stops_from_context(
         {},
     )
     equity_value = assets.get("usdtEquity", assets.get("accountEquity"))
+    raw_avail = usdt.get("available")
+    raw_bal = usdt.get("balance")
+    if equity_value is None or raw_avail is None or raw_bal is None:
+        raise ValueError("reconcile-only account snapshot has invalid equity/margin")
     try:
         equity = float(equity_value)
-        available = float(usdt.get("available"))
-        balance = float(usdt.get("balance"))
+        available = float(raw_avail)
+        balance = float(raw_bal)
     except (TypeError, ValueError) as exc:
         raise ValueError("reconcile-only account snapshot has invalid equity/margin") from exc
     if not all(isfinite(value) for value in (equity, available, balance)):
@@ -1757,11 +1884,14 @@ def _reconcile_live_stops_from_context(
         args.capital_flows_file,
         run_at=run_at,
     )
+    same_day_prior = _same_day_prior_trades(journal, run_at)
+    post_reconcile_at = max(run_at, datetime.now(timezone.utc))
     closed_funding, funding_notes = _closed_funding_for_report(
         client,
         previous=previous,
         report=report,
-        run_at=run_at,
+        run_at=post_reconcile_at,
+        prior_trades=same_day_prior,
     )
     notes = [
         "只读止损对账：本次没有生成交易计划，也没有下任何新订单",
@@ -1776,6 +1906,7 @@ def _reconcile_live_stops_from_context(
         warnings=notes,
         previous=previous,
         closed_position_funding=closed_funding,
+        prior_trades=same_day_prior,
     )
     status = _reconcile_only_status(
         previous_status=state.get("last_status"),
@@ -1844,6 +1975,7 @@ def _venue_stop_reconciliation_errors(
     *,
     expected_stops: dict[str, float],
     expected_short_qty: dict[str, float],
+    legacy_preset_stops: Mapping[str, float] | None = None,
 ) -> list[dict[str, Any]]:
     """Require every imported stop close to belong to the open journal cycle."""
 
@@ -1887,15 +2019,30 @@ def _venue_stop_reconciliation_errors(
             getattr(fill, "requested_stop_loss", 0.0) or 0.0
         )
         tolerance = max(1e-9, abs(expected_stop) * 1e-8)
+        stop_matches_expected = (
+            fill_stop > 0.0
+            and requested_stop > 0.0
+            and abs(fill_stop - expected_stop) <= tolerance
+            and abs(requested_stop - expected_stop) <= tolerance
+        )
+        legacy_preset = float((legacy_preset_stops or {}).get(symbol, 0.0) or 0.0)
+        stop_matches_legacy_preset = False
         if (
-            fill_stop <= 0.0
-            or requested_stop <= 0.0
-            or abs(fill_stop - expected_stop) > tolerance
-            or abs(requested_stop - expected_stop) > tolerance
-            or str(getattr(fill, "stop_trigger_by", "")).lower()
-            != "mark"
-            or str(getattr(fill, "stop_order_type", "")).lower()
-            != "market"
+            legacy_preset > 0.0
+            and abs(legacy_preset - expected_stop)
+            <= max(1e-9, abs(expected_stop) * 0.005)
+        ):
+            preset_tol = max(1e-9, abs(legacy_preset) * 1e-8)
+            stop_matches_legacy_preset = (
+                fill_stop > 0.0
+                and requested_stop > 0.0
+                and abs(fill_stop - legacy_preset) <= preset_tol
+                and abs(requested_stop - legacy_preset) <= preset_tol
+            )
+        if (
+            not (stop_matches_expected or stop_matches_legacy_preset)
+            or str(getattr(fill, "stop_trigger_by", "")).lower() != "mark"
+            or str(getattr(fill, "stop_order_type", "")).lower() != "market"
         ):
             errors.append(
                 {
@@ -1923,13 +2070,14 @@ def _journal_entry(
     previous: dict[str, Any] | None = None,
     closed_position_funding: dict[str, float] | None = None,
     bootstrap_track: bool = False,
+    prior_trades: list[dict[str, Any]] | None = None,
 ) -> JournalEntry:
     equity = (
         report.equity_after
         if report.equity_after is not None
         else report.equity_before
     )
-    positions: list[dict] = []
+    positions: list[dict[str, Any]] = []
     position_value = 0.0
     unrealised = 0.0
     funding = 0.0
@@ -1950,10 +2098,22 @@ def _journal_entry(
         str(fill.symbol).upper()
         for fill in report.fills
         if is_close_action(getattr(fill, "action", ""))
+    } | {
+        str(trade.get("symbol") or "").upper()
+        for trade in (prior_trades or [])
+        if isinstance(trade, dict)
+        and str(trade.get("symbol") or "")
+        and is_close_action(trade.get("action"))
     }
     for row in report.positions_after:
+        raw_pos_total = row.get("total")
+        if raw_pos_total is None:
+            funding_notes.append(
+                f"资金费归因不完整：{row.get('symbol') or '<unknown>'} 的持仓数量非法"
+            )
+            continue
         try:
-            raw_total = float(row.get("total"))
+            raw_total = float(raw_pos_total)
         except (TypeError, ValueError):
             funding_notes.append(
                 f"资金费归因不完整：{row.get('symbol') or '<unknown>'} 的持仓数量非法"
@@ -1997,9 +2157,14 @@ def _journal_entry(
                 and symbol not in reset_symbols
             )
             prior_funding: float | None = None
-            if same_cycle:
+            if same_cycle and prior is not None:
+                raw_prior_fc = prior.get("funding_cumulative")
                 try:
-                    candidate = float(prior.get("funding_cumulative"))
+                    candidate = (
+                        float(raw_prior_fc)
+                        if raw_prior_fc is not None
+                        else float("nan")
+                    )
                 except (TypeError, ValueError):
                     candidate = float("nan")
                 if isfinite(candidate):
@@ -2104,6 +2269,7 @@ def _journal_entry(
             for fill in report.fills
         ],
         notes=[*report.margin_notes, *warnings, *funding_notes],
+        reset_symbols=tuple(sorted(reset_symbols)),
     )
 
 
@@ -2267,8 +2433,58 @@ def _merge_same_day_entry(previous: dict[str, Any], current: JournalEntry) -> Jo
     # A later same-day reconciliation can observe a flat/reopened book and
     # therefore have no current cumulative funding to subtract.  That is not
     # evidence that earlier same-day funding disappeared.
+    prior_close_symbols = {
+        str(trade.get("symbol") or "").upper()
+        for trade in prior_trades
+        if is_close_action(trade.get("action")) and str(trade.get("symbol") or "")
+    }
+    current_open_symbols = {
+        str(pos.get("symbol") or "").upper()
+        for pos in current.positions
+        if isinstance(pos, dict) and str(pos.get("symbol") or "")
+    }
+    unhandled_resets = (prior_close_symbols & current_open_symbols) - set(
+        current.reset_symbols
+    )
     if abs(funding_total) <= 1e-12 and abs(prior_funding) > 1e-12:
         funding_total = prior_funding
+    elif unhandled_resets:
+        try:
+            prior_positions_raw = json.loads(previous.get("positions") or "[]")
+        except (TypeError, json.JSONDecodeError):
+            prior_positions_raw = []
+        prior_pos_map = (
+            {
+                str(item.get("symbol") or "").upper(): item
+                for item in prior_positions_raw
+                if isinstance(item, dict) and item.get("symbol")
+            }
+            if isinstance(prior_positions_raw, list)
+            else {}
+        )
+        incremental_delta = 0.0
+        can_adjust_from_prior = bool(prior_pos_map)
+        for pos in current.positions:
+            sym_u = str(pos.get("symbol") or "").upper()
+            cur_fc = pos.get("funding_cumulative")
+            prev_item = prior_pos_map.get(sym_u)
+            if (
+                prev_item is None
+                or str(prev_item.get("side") or "").lower()
+                != str(pos.get("side") or "").lower()
+                or cur_fc is None
+                or prev_item.get("funding_cumulative") is None
+            ):
+                can_adjust_from_prior = False
+                break
+            incremental_delta += float(cur_fc) - float(
+                prev_item["funding_cumulative"]
+            )
+        funding_total = (
+            prior_funding + incremental_delta
+            if can_adjust_from_prior
+            else prior_funding
+        )
 
     prior_notes = _decoded_notes(previous.get("notes"))
     # A retry refreshes volatile run facts instead of appending every observed
@@ -2288,6 +2504,19 @@ def _merge_same_day_entry(previous: dict[str, Any], current: JournalEntry) -> Jo
     )
 
 
+def _mark_telegram_sent(path: Path, key: str) -> None:
+    """Stamp successful Telegram delivery without mutating run history/counters."""
+
+    state = _read_state(path)
+    if not state:
+        return
+    now_iso = datetime.now(timezone.utc).isoformat()
+    state["telegram_sent_key"] = key
+    state["telegram_sent_at"] = now_iso
+    state.pop("telegram_last_error", None)
+    atomic_write_text(path, json.dumps(state, indent=2, sort_keys=True))
+
+
 def _persist_run_result(
     *,
     json_out: Path,
@@ -2304,7 +2533,7 @@ def _persist_run_result(
     mode: str = "execution",
     notify: Callable[[], None] | None = None,
 ) -> None:
-    """Persist artifacts in an order that never marks an unwritten run as done."""
+    """Persist artifacts before notification so a Telegram error never split-brains state."""
 
     # Validate the state before writing the journal or latest report.  A corrupt
     # file must not be silently replaced with a fresh state after an execution.
@@ -2324,10 +2553,6 @@ def _persist_run_result(
         json.dumps(payload, indent=2, sort_keys=True, default=str),
     )
     upsert_entry(journal_file, entry)
-    telegram_sent_key: str | None = None
-    if notify is not None:
-        notify()
-        telegram_sent_key = key
     _write_state(
         state_file,
         key,
@@ -2337,8 +2562,33 @@ def _persist_run_result(
         active_event=active_event,
         stop_reconciliation_through=stop_reconciliation_through,
         mode=mode,
-        telegram_sent_key=telegram_sent_key,
+        telegram_sent_key=None,
     )
+    if notify is not None:
+        try:
+            notify()
+        except (Exception, SystemExit) as exc:
+            detail = str(exc) or type(exc).__name__
+            print(
+                f"warning: Telegram notification failed after state persistence: {detail}",
+                file=sys.stderr,
+            )
+            state_after = _read_state(state_file)
+            if state_after:
+                state_after["telegram_last_error"] = detail
+                atomic_write_text(
+                    state_file, json.dumps(state_after, indent=2, sort_keys=True)
+                )
+            payload_with_error = dict(payload)
+            payload_with_error["telegram_error"] = detail
+            atomic_write_text(
+                json_out,
+                json.dumps(
+                    payload_with_error, indent=2, sort_keys=True, default=str
+                ),
+            )
+        else:
+            _mark_telegram_sent(state_file, key)
 
 
 def _acquire_execution_lock(path: Path) -> TextIO | None:
@@ -2568,6 +2818,7 @@ def _protect_only_main(args: argparse.Namespace) -> int:
     journal_stops = protected_short_stops(journal)
     for fill in stop_fills:
         journal_stops.pop(fill.symbol.upper(), None)
+    collar_bps = float(getattr(args, "ioc_collar_bps", 0.0) or 0.0)
     report = execute_plan(
         client,
         plan,
@@ -2581,6 +2832,11 @@ def _protect_only_main(args: argparse.Namespace) -> int:
         contract_specs_by_symbol={
             spec.symbol.upper(): spec for spec in specs.values()
         },
+        quotes_by_symbol=_fresh_collar_quotes(
+            quotes,
+            max_age_seconds=float(args.max_quote_age_seconds),
+        ),
+        marketable_limit_collar_bps=collar_bps if collar_bps > 0.0 else None,
         hold_mode=hold_mode,
         client_oid_prefix=_attempt_client_oid_prefix(
             key,
@@ -2665,11 +2921,14 @@ def _protect_only_main(args: argparse.Namespace) -> int:
         args.capital_flows_file,
         run_at=run_at,
     )
+    same_day_prior = _same_day_prior_trades(journal, run_at)
+    post_protect_at = max(run_at, datetime.now(timezone.utc))
     closed_funding, funding_notes = _closed_funding_for_report(
         client,
         previous=previous,
         report=report,
-        run_at=run_at,
+        run_at=post_protect_at,
+        prior_trades=same_day_prior,
     )
     notes = [
         "protect-only：只允许 reduce/close、止损归一和保证金维护；没有 OPEN/INCREASE",
@@ -2686,6 +2945,7 @@ def _protect_only_main(args: argparse.Namespace) -> int:
         warnings=notes,
         previous=previous,
         closed_position_funding=closed_funding,
+        prior_trades=same_day_prior,
     )
     message = format_execution_report(
         report,
@@ -2853,10 +3113,21 @@ def _main(args: argparse.Namespace) -> int:
         )
         if targets_hash_issue is not None:
             raise SystemExit(targets_hash_issue)
-    signal_date, event_execution_hint, book = load_latest_targets(
-        args.targets_file,
-        content=targets_content,
+    header_only_snapshot = (
+        targets_content is not None
+        and len([line for line in targets_content.splitlines() if line.strip()]) <= 1
     )
+    if header_only_snapshot and manifest is not None and manifest.get("signal_end_date"):
+        signal_date, event_execution_hint, book = load_latest_targets(
+            args.targets_file,
+            content=targets_content,
+            fallback_signal_date=manifest.get("signal_end_date"),
+        )
+    else:
+        signal_date, event_execution_hint, book = load_latest_targets(
+            args.targets_file,
+            content=targets_content,
+        )
     target_identity = (
         str(manifest.get("targets_sha256") or "")
         if manifest is not None
@@ -2894,12 +3165,14 @@ def _main(args: argparse.Namespace) -> int:
         )
     if manifest is not None and (args.live or args.require_data_audit):
         required_assets = {
-            str(record["asset"]) for record in book.to_dict("records")
+            str(record["asset"])
+            for record in book.to_dict("records")
+            if abs(float(record["target_weight"])) > 1e-15
         }
         required_short_assets = {
             str(record["asset"])
             for record in book.to_dict("records")
-            if float(record["target_weight"]) < 0.0
+            if float(record["target_weight"]) < -1e-15
         }
         data_audit = audit_derivatives_data(
             args.raw_dir,
@@ -3187,8 +3460,6 @@ def _main(args: argparse.Namespace) -> int:
 
     existing_active_event = state.get("active_event")
     plan_active_event = existing_active_event if isinstance(existing_active_event, dict) else None
-    if isinstance(plan_active_event, dict):
-        plan_active_event = _record_stopped_fills(plan_active_event, stop_fills)
     active_event_owns_target = (
         isinstance(plan_active_event, dict)
         and str(plan_active_event.get("signal_date") or "") == str(signal_date.date())
@@ -3197,22 +3468,23 @@ def _main(args: argparse.Namespace) -> int:
             or str(plan_active_event.get("targets_sha256") or "") == target_identity
         )
     )
-    # Any stop found in today's reconciliation scan blocks a same-run reopen,
-    # even when the process had not yet persisted the event's applied_at.  A
-    # later target event can authorize the symbol again; this run cannot.
-    stop_scope = dict(plan_active_event) if isinstance(plan_active_event, dict) else {
-        "stopped_symbols": {}
-    }
-    stop_scope = _record_stopped_fills(
-        stop_scope,
-        stop_fills,
-        include_before_application=True,
-    )
-    stopped_symbols = (
-        stop_scope.get("stopped_symbols")
-        if isinstance(stop_scope.get("stopped_symbols"), dict)
-        else {}
-    )
+    if isinstance(plan_active_event, dict) and active_event_owns_target:
+        plan_active_event = _record_stopped_fills(
+            plan_active_event,
+            stop_fills,
+            include_before_application=True,
+        )
+    # Stops belong only to the active target event that opened those short legs.
+    # When advancing to a brand-new target event (active_event_owns_target=False),
+    # a stop from the old event must never strip the new event's short or long
+    # targets; even within the same event, a short stop never strips a long.
+    if active_event_owns_target and isinstance(plan_active_event, dict):
+        raw_stopped = plan_active_event.get("stopped_symbols")
+        stopped_symbols: dict[str, Any] = (
+            dict(raw_stopped) if isinstance(raw_stopped, dict) else {}
+        )
+    else:
+        stopped_symbols = {}
     plan_mode = _event_plan_mode(
         fresh_target_event=fresh_target_event,
         active_event=plan_active_event if isinstance(plan_active_event, dict) else None,
@@ -3230,10 +3502,15 @@ def _main(args: argparse.Namespace) -> int:
             "rebuild the frozen signal or review the mixed snapshot before trading"
         )
     if plan_mode == "stale":
+        active_sha = (
+            plan_active_event.get("targets_sha256")
+            if isinstance(plan_active_event, dict)
+            else None
+        )
         raise SystemExit(
             "stale target event: the frozen target was restated after its signal "
             f"date was already applied (target={pd.Timestamp(signal_date).date()}, "
-            f"active={plan_active_event.get('targets_sha256')!r}, "
+            f"active={active_sha!r}, "
             f"targets={target_identity!r}); archive and rebuild the signal before trading"
         )
 
@@ -3244,15 +3521,16 @@ def _main(args: argparse.Namespace) -> int:
             relevant_symbols,
             stopped_symbols,
         )
+    stopped_upper = {str(symbol).upper() for symbol in stopped_symbols}
     stopped_assets = {
         asset
         for asset, symbol in relevant_symbols.items()
-        if str(symbol).upper() in {str(symbol).upper() for symbol in stopped_symbols}
+        if str(symbol).upper() in stopped_upper
     }
     plan_targets = {
         asset: weight
         for asset, weight in targets.items()
-        if asset not in stopped_assets
+        if not (asset in stopped_assets and float(weight) < 0.0)
     }
     rebalance_to_target = plan_mode in {"fresh", "execute", "complete"} and not stop_errors
     plan = build_execution_plan(
@@ -3332,6 +3610,7 @@ def _main(args: argparse.Namespace) -> int:
         journal_stops = protected_short_stops(journal)
         for fill in stop_fills:
             journal_stops.pop(fill.symbol.upper(), None)
+        collar_bps = float(getattr(args, "ioc_collar_bps", 0.0) or 0.0)
         report = execute_plan(
             client,
             plan,
@@ -3345,6 +3624,15 @@ def _main(args: argparse.Namespace) -> int:
             contract_specs_by_symbol={
                 spec.symbol.upper(): spec for spec in specs.values()
             },
+            quotes_by_symbol=(
+                _fresh_collar_quotes(
+                    quotes,
+                    max_age_seconds=float(args.max_quote_age_seconds),
+                )
+                if args.prices_file is None
+                else None
+            ),
+            marketable_limit_collar_bps=collar_bps if collar_bps > 0.0 else None,
             hold_mode=hold_mode,
             client_oid_prefix=client_oid_prefix,
         )
@@ -3379,7 +3667,11 @@ def _main(args: argparse.Namespace) -> int:
                 "新的 open/increase 已被阻断，请复核并处理现有仓位"
             )
 
-    if active_event_owns_target and plan_mode in {"maintain", "complete"}:
+    if (
+        active_event_owns_target
+        and isinstance(plan_active_event, dict)
+        and plan_mode in {"maintain", "complete"}
+    ):
         active_event = dict(plan_active_event)
     elif plan_mode in {"fresh", "execute"} or bootstrap_track:
         active_event = _active_event_record(
@@ -3407,9 +3699,10 @@ def _main(args: argparse.Namespace) -> int:
             applied_at=str(state.get("last_run_at") or run_at.isoformat()),
             failures=report.failures,
         )
+        latest_journal_row = latest_row(journal) if not journal.empty else None
         latest_journal_signal = (
-            str(latest_row(journal).get("signal_date"))
-            if not journal.empty and latest_row(journal) is not None
+            str(latest_journal_row.get("signal_date"))
+            if latest_journal_row is not None
             else ""
         )
         if state.get("last_status") != "ok" or latest_journal_signal != str(
@@ -3419,7 +3712,7 @@ def _main(args: argparse.Namespace) -> int:
     active_event = _record_stopped_fills(
         active_event,
         stop_fills,
-        include_before_application=True,
+        include_before_application=active_event_owns_target,
     )
     if (
         _risk_cap_was_scaled(plan.warnings)
@@ -3510,11 +3803,14 @@ def _main(args: argparse.Namespace) -> int:
             print(f"Notified execution report {key} to {chat_id}")
 
     if args.live:
+        same_day_prior = _same_day_prior_trades(journal, run_at)
+        post_exec_at = max(run_at, datetime.now(timezone.utc))
         closed_funding, funding_notes = _closed_funding_for_report(
             client,
             previous=previous,
             report=report,
-            run_at=run_at,
+            run_at=post_exec_at,
+            prior_trades=same_day_prior,
         )
         notes.extend(funding_notes)
         entry = _journal_entry(
@@ -3527,6 +3823,7 @@ def _main(args: argparse.Namespace) -> int:
             previous=previous,
             closed_position_funding=closed_funding,
             bootstrap_track=bootstrap_track,
+            prior_trades=same_day_prior,
         )
         _persist_run_result(
             json_out=args.json_out,

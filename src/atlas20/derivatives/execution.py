@@ -22,6 +22,7 @@ full historical trade ledger; the failure drills live in
 
 from __future__ import annotations
 
+from decimal import Decimal, ROUND_CEILING, ROUND_FLOOR
 import math
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -32,6 +33,55 @@ import pandas as pd
 from atlas20.derivatives.margin import initial_margin_ratio
 
 _EPS = 1e-12
+_DEC_EPS = Decimal("1e-9")
+
+
+def _to_decimal(value: object) -> Decimal:
+    try:
+        numeric = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return Decimal("0")
+    if not math.isfinite(numeric):
+        return Decimal("0")
+    return Decimal(repr(numeric))
+
+
+def isolated_target_margin(
+    *,
+    qty: float,
+    mark_price: float,
+    entry_price: float = 0.0,
+    margin_ratio: float,
+    side: str | int,
+) -> float:
+    """Compute uPnL-aware isolated margin target for an open leg.
+
+    Bitget's isolated ``effective_margin = positionBalance + uPnL``.
+    Setting ``target_margin = max(r * notional, r * notional - uPnL,
+    r * abs(qty) * entry_price if short)`` preserves both the static 45%
+    margin-buffer floor and the effective liquidation buffer when underwater
+    or when a profitable short rallies back toward its +20% stop.
+    """
+
+    abs_qty = abs(float(qty))
+    mark = float(mark_price)
+    ratio = float(margin_ratio)
+    if abs_qty <= _EPS or mark <= 0.0 or ratio <= 0.0:
+        return 0.0
+    entry = (
+        float(entry_price)
+        if math.isfinite(float(entry_price)) and float(entry_price) > 0.0
+        else mark
+    )
+    is_short = (
+        (isinstance(side, str) and side.strip().lower() == "short")
+        or (not isinstance(side, str) and float(side) < 0.0)
+    )
+    side_sign = -1.0 if is_short else 1.0
+    notional = abs_qty * mark
+    upnl = side_sign * abs_qty * (mark - entry)
+    short_entry_floor = ratio * abs_qty * entry if is_short and entry > 0.0 else 0.0
+    return max(ratio * notional, ratio * notional - upnl, short_entry_floor)
 
 
 @dataclass(frozen=True)
@@ -83,7 +133,10 @@ class ContractSpec:
         # 1.2345 XRP stop up to 2.0.
         end_step = _float("priceEndStep")
         if end_step > 0.0 and price_precision is not None:
-            price_multiplier = end_step * (10.0 ** (-int(price_precision)))
+            price_multiplier = float(
+                _to_decimal(row.get("priceEndStep", 0.0))
+                * (Decimal(10) ** (-int(price_precision)))
+            )
         else:
             price_multiplier = _float("priceMultiplier")
         return cls(
@@ -99,28 +152,73 @@ class ContractSpec:
     def round_down_qty(self, qty: float) -> float:
         """Floor a quantity to the exchange step and decimal precision."""
 
-        if qty <= 0.0:
+        if not math.isfinite(qty) or qty <= 0.0:
             return 0.0
-        step = self.quantity_multiplier
-        if step > 0.0:
-            qty = math.floor(qty / step + 1e-9) * step
+        d_qty = _to_decimal(qty)
+        if self.quantity_multiplier > 0.0:
+            d_step = _to_decimal(self.quantity_multiplier)
+            if d_step > 0:
+                d_qty = (
+                    ((d_qty / d_step) + _DEC_EPS).to_integral_value(rounding=ROUND_FLOOR)
+                    * d_step
+                )
         if self.quantity_precision is not None:
-            scale = 10**self.quantity_precision
-            qty = math.floor(qty * scale + 1e-9) / scale
-        return max(0.0, qty)
+            quantum = Decimal(10) ** (-int(self.quantity_precision))
+            d_qty = (
+                ((d_qty / quantum) + _DEC_EPS).to_integral_value(rounding=ROUND_FLOOR)
+                * quantum
+            )
+        return max(0.0, float(d_qty))
 
     def round_up_price(self, price: float) -> float:
-        """Round an adverse stop trigger up to the venue price grid."""
+        """Round an adverse stop or buy-collar price up to the venue price grid."""
 
-        if price <= 0.0:
+        if not math.isfinite(price) or price <= 0.0:
             return 0.0
-        step = self.price_multiplier
-        if step > 0.0:
-            price = math.ceil(price / step - 1e-9) * step
+        d_price = _to_decimal(price)
+        if self.price_multiplier > 0.0:
+            d_step = _to_decimal(self.price_multiplier)
+            if d_step > 0:
+                d_price = (
+                    ((d_price / d_step) - _DEC_EPS).to_integral_value(
+                        rounding=ROUND_CEILING
+                    )
+                    * d_step
+                )
         if self.price_precision is not None:
-            scale = 10**self.price_precision
-            price = math.ceil(price * scale - 1e-9) / scale
-        return price
+            quantum = Decimal(10) ** (-int(self.price_precision))
+            d_price = (
+                ((d_price / quantum) - _DEC_EPS).to_integral_value(
+                    rounding=ROUND_CEILING
+                )
+                * quantum
+            )
+        return float(d_price)
+
+    def round_down_price(self, price: float) -> float:
+        """Floor a sell-collar limit price down to the venue price grid."""
+
+        if not math.isfinite(price) or price <= 0.0:
+            return 0.0
+        d_price = _to_decimal(price)
+        if self.price_multiplier > 0.0:
+            d_step = _to_decimal(self.price_multiplier)
+            if d_step > 0:
+                d_price = (
+                    ((d_price / d_step) + _DEC_EPS).to_integral_value(
+                        rounding=ROUND_FLOOR
+                    )
+                    * d_step
+                )
+        if self.price_precision is not None:
+            quantum = Decimal(10) ** (-int(self.price_precision))
+            d_price = (
+                ((d_price / quantum) + _DEC_EPS).to_integral_value(
+                    rounding=ROUND_FLOOR
+                )
+                * quantum
+            )
+        return max(0.0, float(d_price))
 
     def minimum_notional(self, *, floor_usdt: float = 0.0) -> float:
         """Smallest order the venue accepts, expressed in USDT."""
@@ -229,6 +327,7 @@ class ExecutionPlan:
     expected_gross_notional: float
     expected_margin: float
     signed_target_notional: dict[str, float] = field(default_factory=dict)
+    desired_target_notional: dict[str, float] = field(default_factory=dict)
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -240,6 +339,7 @@ class ExecutionPlan:
             "warnings": list(self.warnings),
             "target_notional": dict(self.target_notional),
             "signed_target_notional": dict(self.signed_target_notional),
+            "desired_target_notional": dict(self.desired_target_notional),
             "expected_gross_notional": self.expected_gross_notional,
             "expected_margin": self.expected_margin,
         }
@@ -467,10 +567,11 @@ def build_execution_plan(
     # Reduce / close first so released margin can fund opposite-side opens.
     # The iteration order mirrors the engine: positions in open order.
     for asset, position in positions.items():
-        price = prices_all.get(asset)
-        if price is None or price <= 0.0:
+        pos_price = prices_all.get(asset)
+        if pos_price is None or pos_price <= 0.0:
             warnings.append(f"{asset}: held leg has no price; left untouched")
             continue
+        price = pos_price
         target_signed = float(desired_signed.get(asset, 0.0))
         current_side = _side(position)
         same_side = (
@@ -601,8 +702,34 @@ def build_execution_plan(
         if held_side not in {"long", "short"} or held_size <= _EPS or held_price <= 0.0:
             continue
         leg_notional = float(held_size) * held_price
+        held_pos = positions.get(held_asset)
+        held_entry = (
+            held_pos.entry_price
+            if held_pos is not None and _side(held_pos) == held_side
+            else held_price
+        )
+        surviving_target_margin = isolated_target_margin(
+            qty=held_size,
+            mark_price=held_price,
+            entry_price=held_entry,
+            margin_ratio=margin_ratio_for_side(held_side),
+            side=held_side,
+        )
         projected_gross += leg_notional
-        projected_margin += leg_notional * margin_ratio_for_side(held_side)
+        projected_margin += surviving_target_margin
+        if not mirror_engine and held_pos is not None and _side(held_pos) == held_side:
+            remaining_leg_margin = (
+                held_pos.margin * (held_size / held_pos.size)
+                if held_pos.size > 0.0
+                else held_pos.margin
+            )
+            release_floor = max(
+                surviving_target_margin,
+                leg_notional * exchange_margin_ratio,
+            )
+            excess_margin = remaining_leg_margin - release_floor
+            if excess_margin > min_margin_delta:
+                available += excess_margin
 
     gross_limit = float(max_gross_exposure) if max_gross_exposure is not None else None
     margin_limit = (
@@ -617,17 +744,18 @@ def build_execution_plan(
     # re-created from the stale book.
     open_candidates: list[tuple[str, str, float, float, float, float]] = []
     for asset, target_signed in (desired_signed if rebalance_to_target else {}).items():
-        price = prices_all.get(asset)
-        if price is None or price <= 0.0:
+        cand_price = prices_all.get(asset)
+        if cand_price is None or cand_price <= 0.0:
             continue
+        price = cand_price
         target_side = "long" if target_signed > 0.0 else "short"
-        current_side = final_sides.get(asset)
-        if asset in unclosed_flip_assets and current_side != target_side:
+        cand_current_side = final_sides.get(asset)
+        if asset in unclosed_flip_assets and cand_current_side != target_side:
             warnings.append(
                 f"{asset}: open skipped because a prior opposite-side close was below the venue minimum"
             )
             continue
-        current_size = final_sizes.get(asset, 0.0) if current_side == target_side else 0.0
+        current_size = final_sizes.get(asset, 0.0) if cand_current_side == target_side else 0.0
         target_size = abs(target_signed) / price
         raw_size = target_size - current_size
         if raw_size <= _EPS:
@@ -689,6 +817,7 @@ def build_execution_plan(
                 )
         open_candidates = []
 
+    desired_unstarved: dict[str, float] = {}
     for (
         asset,
         target_side,
@@ -733,6 +862,9 @@ def build_execution_plan(
                     f"({size * price:.2f} USDT); skipped"
                 )
                 continue
+        desired_unstarved[asset] = (
+            (current_size + size) * price * (1.0 if target_side == "long" else -1.0)
+        )
         notional = size * price
         margin_needed = notional * side_margin_ratio
         fee = notional * taker_fee_rate
@@ -769,7 +901,11 @@ def build_execution_plan(
                 if existing is not None and _side(existing) == "short"
                 else 0.0
             )
-            existing_entry = existing.entry_price if existing_size > 0.0 else 0.0
+            existing_entry = (
+                existing.entry_price
+                if existing is not None and existing_size > 0.0
+                else 0.0
+            )
             projected_size = existing_size + size
             projected_entry = (
                 (existing_size * existing_entry + size * price) / projected_size
@@ -819,27 +955,54 @@ def build_execution_plan(
     # executor cannot safely apply to the actual position.
     effective_signed: dict[str, float] = {}
     for asset, size in final_sizes.items():
-        side = final_sides.get(asset)
+        eff_side = final_sides.get(asset)
         price = float(prices_all.get(asset, 0.0))
-        if side not in {"long", "short"} or size <= _EPS or price <= 0.0:
+        if eff_side not in {"long", "short"} or size <= _EPS or price <= 0.0:
             continue
+        assert eff_side is not None
+        side = eff_side
         signed_notional = float(size) * price * (1.0 if side == "long" else -1.0)
         effective_signed[asset] = signed_notional
         final_notional = abs(signed_notional)
         side_margin_ratio = margin_ratio_for_side(side)
-        target_margin = final_notional * side_margin_ratio
-        position = positions.get(asset)
-        position_side = _side(position) if position is not None else None
-        if position is None or position_side != side:
+        held_position = positions.get(asset)
+        position_side = _side(held_position) if held_position is not None else None
+        if held_position is None or position_side != side:
+            effective_entry = price
+            effective_mark = price
             projected_margin = final_notional * exchange_margin_ratio
         else:
-            increase = max(0.0, final_notional - position.notional)
-            decrease = max(0.0, position.notional - final_notional)
-            projected_margin = (
-                position.margin
-                + increase * exchange_margin_ratio
-                - decrease * position.margin_ratio
+            added_qty = max(0.0, float(size) - held_position.size)
+            reduced_qty = max(0.0, held_position.size - float(size))
+            if added_qty > _EPS and held_position.size > 0.0:
+                effective_entry = (
+                    held_position.size * held_position.entry_price + added_qty * price
+                ) / float(size)
+            else:
+                effective_entry = held_position.entry_price
+            effective_mark = (
+                held_position.mark_price
+                if added_qty <= _EPS
+                and reduced_qty <= _EPS
+                and held_position.mark_price > 0.0
+                else price
             )
+            projected_margin = (
+                held_position.margin
+                + added_qty * price * exchange_margin_ratio
+                - (
+                    held_position.margin * (reduced_qty / held_position.size)
+                    if held_position.size > 0.0 and reduced_qty > _EPS
+                    else 0.0
+                )
+            )
+        target_margin = isolated_target_margin(
+            qty=float(size),
+            mark_price=effective_mark,
+            entry_price=effective_entry,
+            margin_ratio=side_margin_ratio,
+            side=side,
+        )
         delta = target_margin - projected_margin
         expected_gross += final_notional
         expected_margin += target_margin
@@ -859,6 +1022,11 @@ def build_execution_plan(
             )
         )
 
+    desired_target_notional = dict(effective_signed)
+    if rebalance_to_target:
+        for asset, unstarved_signed in desired_unstarved.items():
+            desired_target_notional[asset] = unstarved_signed
+
     return ExecutionPlan(
         equity=float(account.equity),
         leverage=float(leverage),
@@ -870,6 +1038,7 @@ def build_execution_plan(
         expected_gross_notional=float(expected_gross),
         expected_margin=float(expected_margin),
         signed_target_notional=dict(effective_signed),
+        desired_target_notional=desired_target_notional,
     )
 
 
@@ -881,4 +1050,5 @@ __all__ = [
     "OrderIntent",
     "PositionState",
     "build_execution_plan",
+    "isolated_target_margin",
 ]
