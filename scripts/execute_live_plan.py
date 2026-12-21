@@ -295,6 +295,30 @@ def _held_position_price(
     )
 
 
+_UNSET_FLOAT: Any = object()
+
+
+def _optional_float_arg(raw: str) -> float | None:
+    cleaned = str(raw).strip().lower()
+    if cleaned in {"none", "null"}:
+        return None
+    try:
+        return float(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"invalid float or 'none' value: {raw!r}"
+        ) from exc
+
+
+def _resolve_default_short_stop_loss_pct(spec: object) -> float | None:
+    with suppress(ValueError):
+        profile = live_track_profile(str(spec))
+        if "short_stop_loss_pct" in profile.frozen_config:
+            raw = profile.frozen_config["short_stop_loss_pct"]
+            return None if raw is None else float(raw)
+    return 0.20
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -376,7 +400,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--leverage", type=float, default=2.0)
     parser.add_argument("--long-buffer", type=float, default=0.50)
     parser.add_argument("--short-buffer", type=float, default=0.50)
-    parser.add_argument("--short-stop-loss-pct", type=float, default=0.20)
+    parser.add_argument(
+        "--short-stop-loss-pct",
+        type=_optional_float_arg,
+        default=_UNSET_FLOAT,
+    )
     parser.add_argument("--max-gross-multiple", type=float, default=1.25)
     parser.add_argument("--max-margin-utilization", type=float, default=0.85)
     parser.add_argument("--cost-bps", type=float, default=20.0)
@@ -426,7 +454,10 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--instruments-file", type=Path, default=None)
     parser.add_argument("--prices-file", type=Path, default=None)
-    return parser.parse_args(argv)
+    parsed = parser.parse_args(argv)
+    if parsed.short_stop_loss_pct is _UNSET_FLOAT:
+        parsed.short_stop_loss_pct = _resolve_default_short_stop_loss_pct(parsed.spec)
+    return parsed
 
 
 def _prior_attempt_count(state: dict[str, Any], key: str) -> int:
@@ -1061,13 +1092,11 @@ def _profile_argument_issues(
     issues: list[str] = []
     if str(args.spec) != profile.spec:
         issues.append(f"live --spec={args.spec!r}, expected {profile.spec!r}")
-    expected_args = {
+    expected_args: dict[str, float] = {
         "leverage": profile.venue_leverage,
         "max_margin_utilization": profile.max_margin_utilization,
         "max_gross_multiple": float(expected_config["max_total_gross"]),
         "long_buffer": float(expected_config["long_buffer"]),
-        "short_buffer": float(expected_config["short_buffer"]),
-        "short_stop_loss_pct": float(expected_config["short_stop_loss_pct"]),
         "cost_bps": float(expected_top_level["cost_bps"]),
         "catchup_hours": DEFAULT_CATCHUP_HOURS,
         "max_quote_age_seconds": LIVE_MAX_QUOTE_AGE_SECONDS,
@@ -1075,6 +1104,31 @@ def _profile_argument_issues(
         "min_rebalance_usdt": LIVE_MIN_REBALANCE_USDT,
         "max_mark_staleness_hours": LIVE_MAX_MARK_STALENESS_HOURS,
     }
+    if expected_config.get("short_buffer") is not None:
+        expected_args["short_buffer"] = float(expected_config["short_buffer"])
+    else:
+        raw_short_buf = getattr(args, "short_buffer", None)
+        if raw_short_buf is not None:
+            try:
+                short_buf_val = float(raw_short_buf)
+            except (TypeError, ValueError):
+                issues.append(
+                    f"live short_buffer={raw_short_buf!r}, expected non-negative number"
+                )
+            else:
+                if not isfinite(short_buf_val) or short_buf_val < 0.0:
+                    issues.append(
+                        f"live short_buffer={short_buf_val!r}, expected >= 0"
+                    )
+    expected_stop_pct = expected_config.get("short_stop_loss_pct")
+    if expected_stop_pct is not None:
+        expected_args["short_stop_loss_pct"] = float(expected_stop_pct)
+    else:
+        raw_stop_pct = getattr(args, "short_stop_loss_pct", None)
+        if raw_stop_pct is not None:
+            issues.append(
+                f"live short_stop_loss_pct={raw_stop_pct!r}, expected None"
+            )
     for name, expected_value in expected_args.items():
         raw_actual = getattr(args, name, None)
         if raw_actual is None:
@@ -1597,8 +1651,19 @@ def _recover_venue_stop_fills(
         raise ValueError("execution state last_run_at is later than the current run")
     # Re-scan a full day and rely on journal order ids for deduplication.  A
     # venue history row can arrive late; a one-hour overlap can permanently
-    # miss it once the high-water mark has advanced.
-    start_ms = int((previous_at - pd.Timedelta(hours=24)).timestamp() * 1000)
+    # miss it once the high-water mark has advanced.  Never reach back before
+    # a track's bootstrap baseline into a previous track's stop/order history.
+    scan_start = previous_at - pd.Timedelta(hours=24)
+    raw_bootstrapped = state.get("track_bootstrapped_at")
+    if raw_bootstrapped not in (None, ""):
+        bootstrapped_at = pd.Timestamp(raw_bootstrapped)
+        if bootstrapped_at.tzinfo is None:
+            bootstrapped_at = bootstrapped_at.tz_localize("UTC")
+        else:
+            bootstrapped_at = bootstrapped_at.tz_convert("UTC")
+        if scan_start < bootstrapped_at:
+            scan_start = bootstrapped_at
+    start_ms = int(scan_start.timestamp() * 1000)
     end_ms = int((current + pd.Timedelta(minutes=5)).timestamp() * 1000)
 
     strategy_rows = client.strategy_order_history(
@@ -2282,6 +2347,7 @@ def _write_state(
     account_fp: str = "",
     active_event: dict[str, Any] | None = None,
     stop_reconciliation_through: str | None = None,
+    track_bootstrapped_at: str | None = None,
     mode: str = "execution",
     telegram_sent_key: str | None = None,
 ) -> None:
@@ -2303,6 +2369,8 @@ def _write_state(
         state["active_event"] = active_event
     if stop_reconciliation_through is not None:
         state["stop_reconciliation_through"] = stop_reconciliation_through
+    if track_bootstrapped_at is not None:
+        state["track_bootstrapped_at"] = track_bootstrapped_at
     runs = state.get("runs")
     if not isinstance(runs, list):
         runs = []
@@ -2530,6 +2598,7 @@ def _persist_run_result(
     account_fp: str = "",
     active_event: dict[str, Any] | None = None,
     stop_reconciliation_through: str | None = None,
+    track_bootstrapped_at: str | None = None,
     mode: str = "execution",
     notify: Callable[[], None] | None = None,
 ) -> None:
@@ -2561,6 +2630,7 @@ def _persist_run_result(
         account_fp=account_fp,
         active_event=active_event,
         stop_reconciliation_through=stop_reconciliation_through,
+        track_bootstrapped_at=track_bootstrapped_at,
         mode=mode,
         telegram_sent_key=None,
     )
@@ -2782,8 +2852,14 @@ def _protect_only_main(args: argparse.Namespace) -> int:
         prices_by_asset,
         leverage=float(args.leverage),
         long_buffer=float(args.long_buffer),
-        short_buffer=float(args.short_buffer),
-        short_stop_loss_pct=float(args.short_stop_loss_pct),
+        short_buffer=(
+            float(args.short_buffer) if args.short_buffer is not None else 0.50
+        ),
+        short_stop_loss_pct=(
+            float(args.short_stop_loss_pct)
+            if args.short_stop_loss_pct is not None
+            else None
+        ),
         max_gross_exposure=(
             float(args.max_gross_multiple) * account.equity
             if account.equity > 0.0
@@ -2828,7 +2904,11 @@ def _protect_only_main(args: argparse.Namespace) -> int:
         require_isolated=bool(args.require_isolated),
         known_protected_short_stops=journal_stops,
         symbol_assets=symbol_to_asset_index(relevant_symbols),
-        short_stop_loss_pct=float(args.short_stop_loss_pct),
+        short_stop_loss_pct=(
+            float(args.short_stop_loss_pct)
+            if args.short_stop_loss_pct is not None
+            else None
+        ),
         contract_specs_by_symbol={
             spec.symbol.upper(): spec for spec in specs.values()
         },
@@ -3428,34 +3508,42 @@ def _main(args: argparse.Namespace) -> int:
         "crossed": "crossed",
     }[args.margin_mode]
     if args.live:
-        try:
-            stop_fills, stop_errors = _recover_venue_stop_fills(
-                client,
-                journal=journal,
-                state=state,
-                symbol_assets=symbol_to_asset_index(relevant_symbols),
-                run_at=run_at,
-            )
-        except (BitgetAPIError, ValueError, OSError) as exc:
-            stop_errors = [
-                {
-                    "symbol": "*",
-                    "action": "VERIFY",
-                    "side": "short",
-                    "size": "-",
-                    "error": (
-                        "could not reconcile venue strategy stop history; "
-                        f"new risk is blocked ({exc})"
-                    ),
-                }
-            ]
-        if not stop_errors:
+        if bootstrap_track:
+            # A one-time track bootstrap establishes the new track's baseline
+            # from live venue positions without importing prior-track historical
+            # stop/external fills into the empty journal.
+            stop_fills = []
+            stop_errors = []
             stop_reconciliation_through = run_at.isoformat()
-        if stop_fills:
-            # The first account read can race the exchange stop.  Re-read the
-            # actual book before planning so a just-closed leg cannot be sized
-            # as still open.
-            account = account_state_from_bitget(client, relevant_symbols)
+        else:
+            try:
+                stop_fills, stop_errors = _recover_venue_stop_fills(
+                    client,
+                    journal=journal,
+                    state=state,
+                    symbol_assets=symbol_to_asset_index(relevant_symbols),
+                    run_at=run_at,
+                )
+            except (BitgetAPIError, ValueError, OSError) as exc:
+                stop_errors = [
+                    {
+                        "symbol": "*",
+                        "action": "VERIFY",
+                        "side": "short",
+                        "size": "-",
+                        "error": (
+                            "could not reconcile venue strategy stop history; "
+                            f"new risk is blocked ({exc})"
+                        ),
+                    }
+                ]
+            if not stop_errors:
+                stop_reconciliation_through = run_at.isoformat()
+            if stop_fills:
+                # The first account read can race the exchange stop.  Re-read the
+                # actual book before planning so a just-closed leg cannot be sized
+                # as still open.
+                account = account_state_from_bitget(client, relevant_symbols)
         hold_mode = client.hold_mode()
 
     existing_active_event = state.get("active_event")
@@ -3540,8 +3628,14 @@ def _main(args: argparse.Namespace) -> int:
         prices_by_asset,
         leverage=float(args.leverage),
         long_buffer=float(args.long_buffer),
-        short_buffer=float(args.short_buffer),
-        short_stop_loss_pct=float(args.short_stop_loss_pct),
+        short_buffer=(
+            float(args.short_buffer) if args.short_buffer is not None else 0.50
+        ),
+        short_stop_loss_pct=(
+            float(args.short_stop_loss_pct)
+            if args.short_stop_loss_pct is not None
+            else None
+        ),
         max_gross_exposure=(
             float(args.max_gross_multiple) * account.equity
             if account.equity > 0.0
@@ -3620,7 +3714,11 @@ def _main(args: argparse.Namespace) -> int:
             require_isolated=bool(args.require_isolated),
             known_protected_short_stops=journal_stops,
             symbol_assets=symbol_to_asset_index(relevant_symbols),
-            short_stop_loss_pct=float(args.short_stop_loss_pct),
+            short_stop_loss_pct=(
+                float(args.short_stop_loss_pct)
+                if args.short_stop_loss_pct is not None
+                else None
+            ),
             contract_specs_by_symbol={
                 spec.symbol.upper(): spec for spec in specs.values()
             },
@@ -3853,6 +3951,9 @@ def _main(args: argparse.Namespace) -> int:
             account_fp=account_fp,
             active_event=active_event,
             stop_reconciliation_through=stop_reconciliation_through,
+            track_bootstrapped_at=(
+                run_at.isoformat() if bootstrap_track else None
+            ),
             notify=notify_report if args.notify else None,
         )
         print(f"journal updated: {args.journal_file} ({entry.date})")
@@ -3889,6 +3990,8 @@ def _compact_fatal_reason(detail: str) -> str:
 
 
 def _short_spec_label(spec: str) -> str:
+    if "L106" in spec and "G125-M090" in spec:
+        return "L106-PURELONG-G125-M090"
     if "LS104" in spec and "G175-M090" in spec:
         return "LS104-G175-M090"
     if "LS45" in spec and "G125" in spec:

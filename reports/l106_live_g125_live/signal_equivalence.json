@@ -1,0 +1,21 @@
+{
+  "checked_at": "2026-12-21T19:48:40.911511+00:00",
+  "differences": [],
+  "differing_rows": 0,
+  "end_date": "2026-12-20",
+  "events_only_in_frozen": [],
+  "events_only_in_replay": [],
+  "execution_model_issues": [],
+  "expected_spec": "PR2026-12-L106-PURELONG-SMOOTH-G125-M090",
+  "frozen_rows": 44,
+  "latest_action_execution_issues": [],
+  "latest_action_execution_passed": true,
+  "overlapping_rows": 44,
+  "overlapping_signal_days": 31,
+  "passed": true,
+  "provisional_latest_execution_allowed": false,
+  "replay_rows": 44,
+  "restatement_issues": [],
+  "restatement_notes": [],
+  "spec": "PR2026-12-L106-PURELONG-SMOOTH-G125-M090"
+}

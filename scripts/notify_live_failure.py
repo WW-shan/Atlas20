@@ -68,6 +68,8 @@ except ModuleNotFoundError:
 
 def _short_profile_label(profile: str) -> str:
     cleaned = str(profile or "").strip()
+    if cleaned == "l106-purelong-g125-m090":
+        return "L106-PURELONG-G125-M090"
     if cleaned == "ls104-g175-m090":
         return "LS104-G175-M090"
     if cleaned == "ls45-g125":

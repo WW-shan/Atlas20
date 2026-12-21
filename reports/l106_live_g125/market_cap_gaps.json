@@ -1,0 +1,27 @@
+{
+  "affected_asset_count": 8,
+  "affected_assets": [
+    "adi-token",
+    "aero",
+    "beldex",
+    "matic-network",
+    "near",
+    "pepe",
+    "polygon-ecosystem-token",
+    "render-token"
+  ],
+  "affected_assets_current_count": 7,
+  "affected_assets_current_valid": true,
+  "affected_assets_last_observed_valid": false,
+  "invalid_market_cap_rows": 838,
+  "latest_panel_date": "2026-12-20",
+  "latest_panel_rows_valid": true,
+  "latest_rows_valid": true,
+  "panel_assets": 131,
+  "panel_rows": 223942,
+  "passed": true,
+  "status_counts": {
+    "provider_zero_supply": 838
+  },
+  "unexplained_rows": 0
+}

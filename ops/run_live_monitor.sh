@@ -114,6 +114,17 @@ case "$TRACK_PROFILE" in
     PRIOR_ORDER_REGISTRY="reports/ls45_live_g175_live/prior_track_order_registry.json"
     ACKNOWLEDGED_RESTATEMENTS="reports/ls45_live_g175_live/acknowledged_restatements.json"
     ;;
+  l106-purelong-g125-m090)
+    SPEC="PR2026-12-L106-PURELONG-SMOOTH-G125-M090"
+    TARGETS_FILE="reports/l106_live_g125/oos_targets.csv"
+    MANIFEST_FILE="reports/l106_live_g125/manifest.json"
+    STATE_FILE="data/l106_g125_execution_state.json"
+    JOURNAL_FILE="reports/l106_live_g125_live/journal.csv"
+    HEALTH_JSON="reports/l106_live_g125_live/health.json"
+    AUDIT_JSON="reports/l106_live_g125_live/audit.json"
+    PRIOR_ORDER_REGISTRY="reports/l106_live_g125_live/prior_track_order_registry.json"
+    ACKNOWLEDGED_RESTATEMENTS="reports/l106_live_g125_live/acknowledged_restatements.json"
+    ;;
   *)
     printf '%s\n' "unknown ATLAS20_TRACK_PROFILE: $TRACK_PROFILE" >&2
     "$NOTIFY_PYTHON" "$NOTIFY_SCRIPT" \

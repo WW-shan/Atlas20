@@ -300,7 +300,7 @@ def format_derivatives_message(
     leverage: float = LEVERAGE,
     long_buffer: float = LONG_BUFFER,
     short_buffer: float = SHORT_BUFFER,
-    short_stop_loss_pct: float = SHORT_STOP_LOSS_PCT,
+    short_stop_loss_pct: float | None = SHORT_STOP_LOSS_PCT,
     now: pd.Timestamp | None = None,
 ) -> str:
     """Format one Telegram message from the derivatives target book."""
@@ -344,7 +344,7 @@ def format_derivatives_message(
         f"模式: Bitget 合约 · 名义上限 {leverage:g}x · 每腿隔离保证金 = 名义 × "
         f"{max(long_margin_ratio, short_margin_ratio) * 100:.1f}% · 手动下单",
     ]
-    if has_short:
+    if has_short and short_stop_loss_pct is not None:
         lines.append(
             f"风控: 空头止损 {short_stop_loss_pct:.0%} · mark-price · 开/加仓时附带"
         )
@@ -506,6 +506,8 @@ def main(argv: list[str] | None = None) -> None:
     if capital <= 0.0:
         raise SystemExit("ATLAS20_TELEGRAM_CAPITAL/--capital must be positive")
 
+    raw_short_buf = profile.frozen_config.get("short_buffer")
+    raw_short_stop = profile.frozen_config.get("short_stop_loss_pct")
     message = format_derivatives_message(
         book,
         signal_date=signal_date,
@@ -515,8 +517,12 @@ def main(argv: list[str] | None = None) -> None:
         spec=profile.spec,
         leverage=float(profile.manifest_top_level["max_total_gross"]),
         long_buffer=float(profile.frozen_config["long_buffer"]),
-        short_buffer=float(profile.frozen_config["short_buffer"]),
-        short_stop_loss_pct=float(profile.frozen_config["short_stop_loss_pct"]),
+        short_buffer=(
+            float(raw_short_buf) if raw_short_buf is not None else SHORT_BUFFER
+        ),
+        short_stop_loss_pct=(
+            float(raw_short_stop) if raw_short_stop is not None else None
+        ),
         now=pd.Timestamp.now(tz="UTC"),
     )
     if args.dry_run:

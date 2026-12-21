@@ -1,0 +1,249 @@
+{
+  "orders": [
+    {
+      "client_oid": "a20efb1a2d1a6b5af66a33cod1fa0714fac1483e",
+      "order_id": "1505502488629985280",
+      "purpose": "LS45 production position carried into LS104 bootstrap baseline"
+    },
+    {
+      "client_oid": "a20efb1a2d1a6b5af66a33cod321b5180c26670e",
+      "order_id": "1505502497203142656",
+      "purpose": "LS45 production position carried into LS104 bootstrap baseline"
+    },
+    {
+      "client_oid": "a20efb1a2d1a6b5af66a33coafd0498b241c5849",
+      "order_id": "1505502503561707520",
+      "purpose": "LS45 production position carried into LS104 bootstrap baseline"
+    },
+    {
+      "client_oid": "a20efb1a2d1a6b5af66a33coa16b57e878602980",
+      "order_id": "1505502509744111616",
+      "purpose": "LS45 production position carried into LS104 bootstrap baseline"
+    },
+    {
+      "client_oid": "a20c98aacf8843417f6d046ob7b2996ba23b1d2c",
+      "order_id": "1505667636585938944",
+      "purpose": "LS104 production order 2026-11-15 BCHUSDT INCREASE sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a20c98aacf8843417f6d046o8b5f551e1b73d3e9",
+      "order_id": "1505667639358373888",
+      "purpose": "LS104 production order 2026-11-15 HYPEUSDT INCREASE sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a20c98aacf8843417f6d046ob454eda559dbadd1",
+      "order_id": "1505667642818674688",
+      "purpose": "LS104 production order 2026-11-15 NEARUSDT INCREASE sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a20c98aacf8843417f6d046o8ada8fc9b61dd0c8",
+      "order_id": "1505667645565943808",
+      "purpose": "LS104 production order 2026-11-15 ZECUSDT INCREASE sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a201e0359f9c30812baf5d6od1fa0714fac1483e",
+      "order_id": "1505790957373734912",
+      "purpose": "LS104 production order 2026-11-15 BCHUSDT OPEN sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a201e0359f9c30812baf5d6od321b5180c26670e",
+      "order_id": "1505790960167141376",
+      "purpose": "LS104 production order 2026-11-15 HYPEUSDT OPEN sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a201e0359f9c30812baf5d6oafd0498b241c5849",
+      "order_id": "1505790962792775680",
+      "purpose": "LS104 production order 2026-11-15 NEARUSDT OPEN sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a201e0359f9c30812baf5d6oa16b57e878602980",
+      "order_id": "1505790965443575808",
+      "purpose": "LS104 production order 2026-11-15 ZECUSDT OPEN sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "1505786230590259207",
+      "order_id": "1505786230590259206",
+      "purpose": "LS104 production order 2026-11-15 BCHUSDT EXTERNAL_CLOSE buy (external_venue_order) prior to L106 cutover"
+    },
+    {
+      "client_oid": "1505786230590259204",
+      "order_id": "1505786230590259203",
+      "purpose": "LS104 production order 2026-11-15 NEARUSDT EXTERNAL_CLOSE buy (external_venue_order) prior to L106 cutover"
+    },
+    {
+      "client_oid": "1505786230586064897",
+      "order_id": "1505786230586064896",
+      "purpose": "LS104 production order 2026-11-15 HYPEUSDT EXTERNAL_CLOSE buy (external_venue_order) prior to L106 cutover"
+    },
+    {
+      "client_oid": "1505786230590259201",
+      "order_id": "1505786230590259200",
+      "purpose": "LS104 production order 2026-11-15 ZECUSDT EXTERNAL_CLOSE buy (external_venue_order) prior to L106 cutover"
+    },
+    {
+      "client_oid": "a20891a8dd906482117177eoded9082059a1e02b",
+      "order_id": "1508585436652617728",
+      "purpose": "LS104 production order 2026-11-23 NEARUSDT CLOSE buy prior to L106 cutover"
+    },
+    {
+      "client_oid": "a20891a8dd906482117177eo67eee9c35f140de5",
+      "order_id": "1508585437738942464",
+      "purpose": "LS104 production order 2026-11-23 ETHUSDT OPEN sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a20891a8dd906482117177eof2df46e178db0966",
+      "order_id": "1508585438439391232",
+      "purpose": "LS104 production order 2026-11-23 UNIUSDT OPEN sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a20891a8dd906482117177eo8ada8fc9b61dd0c8",
+      "order_id": "1508585439534104576",
+      "purpose": "LS104 production order 2026-11-23 ZECUSDT INCREASE sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a20386207151e3714b37686oc62923364b9a990d",
+      "order_id": "1510377211356626944",
+      "purpose": "LS104 production order 2026-11-28 ZECUSDT CLOSE buy prior to L106 cutover"
+    },
+    {
+      "client_oid": "a20386207151e3714b37686o8b4b3f960e4d8890",
+      "order_id": "1510377211897692160",
+      "purpose": "LS104 production order 2026-11-28 UNIUSDT CLOSE buy prior to L106 cutover"
+    },
+    {
+      "client_oid": "a20386207151e3714b37686oca94c6ee1b4708b6",
+      "order_id": "1510377212413591552",
+      "purpose": "LS104 production order 2026-11-28 BCHUSDT CLOSE buy prior to L106 cutover"
+    },
+    {
+      "client_oid": "a20386207151e3714b37686oa0e009fe0f61edfa",
+      "order_id": "1510377213281812480",
+      "purpose": "LS104 production order 2026-11-28 ETHUSDT CLOSE buy prior to L106 cutover"
+    },
+    {
+      "client_oid": "a204230651f36e8b93922fdo2f1cc64652ed3bcb",
+      "order_id": "1510739587717251072",
+      "purpose": "LS104 production order 2026-11-29 AVAXUSDT OPEN sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a204230651f36e8b93922fdoc286e79114f01c09",
+      "order_id": "1510739588258316288",
+      "purpose": "LS104 production order 2026-11-29 XMRUSDT OPEN sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a204230651f36e8b93922fdof2df46e178db0966",
+      "order_id": "1510739588820353024",
+      "purpose": "LS104 production order 2026-11-29 UNIUSDT OPEN sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a204230651f36e8b93922fdoa16b57e878602980",
+      "order_id": "1510739589315280896",
+      "purpose": "LS104 production order 2026-11-29 ZECUSDT OPEN sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "1511490845526179883",
+      "order_id": "1511490845533126656",
+      "purpose": "LS104 production order 2026-12-02 ZECUSDT CLOSE buy (venue_strategy_stop) prior to L106 cutover"
+    },
+    {
+      "client_oid": "a2080c11646cfc399392112o94ba1a48b0c17b67",
+      "order_id": "1513308886042525696",
+      "purpose": "LS104 production order 2026-12-06 AVAXUSDT CLOSE buy prior to L106 cutover"
+    },
+    {
+      "client_oid": "a2080c11646cfc399392112o8b4b3f960e4d8890",
+      "order_id": "1513308886747168768",
+      "purpose": "LS104 production order 2026-12-06 UNIUSDT CLOSE buy prior to L106 cutover"
+    },
+    {
+      "client_oid": "a2080c11646cfc399392112o2cbe2126a7142f01",
+      "order_id": "1513308888005459968",
+      "purpose": "LS104 production order 2026-12-06 BNBUSDT OPEN sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a20f0b3e2cd027a3247c35aoada38dfd6f639552",
+      "order_id": "1513309764988289024",
+      "purpose": "LS104 production order 2026-12-06 BTCUSDT OPEN sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a20f0b3e2cd027a3247c35ao1a6493447c299e57",
+      "order_id": "1513309765671960576",
+      "purpose": "LS104 production order 2026-12-06 XMRUSDT INCREASE sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a20f0b3e2cd027a3247c35ao11bf00991c7f45ae",
+      "order_id": "1513309766309494784",
+      "purpose": "LS104 production order 2026-12-06 XRPUSDT OPEN sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a20f0b3e2cd027a3247c35aua4749ab510d0fb6c",
+      "order_id": "1513309775125921792",
+      "purpose": "LS104 production order 2026-12-06 BTCUSDT EMERGENCY_CLOSE buy prior to L106 cutover"
+    },
+    {
+      "client_oid": "a209677bc1ebc2e60fdc8a1oada38dfd6f639552",
+      "order_id": "1513315015485145088",
+      "purpose": "LS104 production order 2026-12-06 BTCUSDT OPEN sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a20e3bef80be2b56af7ad4eo77be52975b2ad648",
+      "order_id": "1515450642917867520",
+      "purpose": "LS104 production order 2026-12-12 XRPUSDT CLOSE buy prior to L106 cutover"
+    },
+    {
+      "client_oid": "a20e3bef80be2b56af7ad4eoe03f38204f1368f7",
+      "order_id": "1515450643777699840",
+      "purpose": "LS104 production order 2026-12-12 XMRUSDT CLOSE buy prior to L106 cutover"
+    },
+    {
+      "client_oid": "a20e3bef80be2b56af7ad4eo28c4084301291cc5",
+      "order_id": "1515450644746584064",
+      "purpose": "LS104 production order 2026-12-12 BNBUSDT CLOSE buy prior to L106 cutover"
+    },
+    {
+      "client_oid": "a20788d0bdd0a1d7974424fo02823b9f0305cc62",
+      "order_id": "1515530583617421312",
+      "purpose": "LS104 production order 2026-12-12 LINKUSDT OPEN sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a20788d0bdd0a1d7974424fo4fa6665f82982efb",
+      "order_id": "1515530584401756160",
+      "purpose": "LS104 production order 2026-12-12 GRAMUSDT OPEN sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a20788d0bdd0a1d7974424fof2df46e178db0966",
+      "order_id": "1515530585106399232",
+      "purpose": "LS104 production order 2026-12-12 UNIUSDT OPEN sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a2052ccd1b1df8e5f545c8bobdaae31c0a91ecd7",
+      "order_id": "1517987362150400000",
+      "purpose": "LS104 production order 2026-12-19 LINKUSDT CLOSE buy prior to L106 cutover"
+    },
+    {
+      "client_oid": "a2052ccd1b1df8e5f545c8bo8b4b3f960e4d8890",
+      "order_id": "1517987362922151936",
+      "purpose": "LS104 production order 2026-12-19 UNIUSDT CLOSE buy prior to L106 cutover"
+    },
+    {
+      "client_oid": "a2052ccd1b1df8e5f545c8boa7c5c81ddee437b0",
+      "order_id": "1517987364197220352",
+      "purpose": "LS104 production order 2026-12-19 GRAMUSDT CLOSE buy prior to L106 cutover"
+    },
+    {
+      "client_oid": "a2052ccd1b1df8e5f545c8boafd0498b241c5849",
+      "order_id": "1517987364964777984",
+      "purpose": "LS104 production order 2026-12-19 NEARUSDT OPEN sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a2052ccd1b1df8e5f545c8boc62c78ddb08b8357",
+      "order_id": "1517987365757501441",
+      "purpose": "LS104 production order 2026-12-19 SOLUSDT OPEN sell prior to L106 cutover"
+    },
+    {
+      "client_oid": "a2052ccd1b1df8e5f545c8boa16b57e878602980",
+      "order_id": "1517987366772523008",
+      "purpose": "LS104 production order 2026-12-19 ZECUSDT OPEN sell prior to L106 cutover"
+    }
+  ]
+}

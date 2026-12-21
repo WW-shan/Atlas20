@@ -84,8 +84,9 @@ fi
 cd "$PROJECT_ROOT"
 
 case "${ATLAS20_TRACK_PROFILE:-}" in
+  l106-purelong-g125-m090) LIVE_TARGET="execute-live-plan-l106" ;;
   ls104-g175-m090) LIVE_TARGET="execute-live-plan-ls104" ;;
-  *) echo "scheduled fill is only configured for ls104-g175-m090; refusing to trade" >&2; exit 1 ;;
+  *) echo "scheduled fill is only configured for l106-purelong-g125-m090 or ls104-g175-m090; refusing to trade" >&2; exit 1 ;;
 esac
 
 export ATLAS20_TRACK_PROFILE

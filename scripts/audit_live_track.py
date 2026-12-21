@@ -503,11 +503,15 @@ def _position_short_stop_expectations(
     positions: list[dict[str, Any]],
     *,
     specs_by_symbol: Mapping[str, ContractSpec],
-    short_stop_loss_pct: float,
+    short_stop_loss_pct: float | None,
 ) -> dict[str, float]:
     """Recompute each live short's 20% stop from venue entry and price grid."""
 
-    if not isfinite(short_stop_loss_pct) or not 0.0 < short_stop_loss_pct < 1.0:
+    if (
+        short_stop_loss_pct is None
+        or not isfinite(short_stop_loss_pct)
+        or not 0.0 < short_stop_loss_pct < 1.0
+    ):
         return {}
     expected: dict[str, float] = {}
     for row in positions:
@@ -2400,10 +2404,13 @@ def main(argv: list[str] | None = None) -> int:
         ", ".join(unjournaled) or "无漏记成交",
     )
 
+    raw_short_stop_pct = profile.frozen_config.get("short_stop_loss_pct")
     position_expected_stops = _position_short_stop_expectations(
         positions,
         specs_by_symbol={spec.symbol.upper(): spec for spec in specs.values()},
-        short_stop_loss_pct=float(profile.frozen_config["short_stop_loss_pct"]),
+        short_stop_loss_pct=(
+            float(raw_short_stop_pct) if raw_short_stop_pct is not None else None
+        ),
     )
     stop_expectation_gaps = _short_stop_expectation_gaps(
         positions,

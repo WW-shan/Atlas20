@@ -65,8 +65,9 @@ fi
 
 cd "$PROJECT_ROOT"
 case "${ATLAS20_TRACK_PROFILE:-}" in
+  l106-purelong-g125-m090) PREPARE_TARGET="prepare-live-l106" ;;
   ls104-g175-m090) PREPARE_TARGET="prepare-live-ls104" ;;
-  *) echo "pre-fill preparation is only configured for ls104-g175-m090; refusing to trade" >&2; exit 1 ;;
+  *) echo "pre-fill preparation is only configured for l106-purelong-g125-m090 or ls104-g175-m090; refusing to trade" >&2; exit 1 ;;
 esac
 export ATLAS20_TRACK_PROFILE
 

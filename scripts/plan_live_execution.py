@@ -136,6 +136,32 @@ def manifest_signal_end_date(
     return stamp.normalize()
 
 
+_UNSET_FLOAT: Any = object()
+
+
+def _optional_float_arg(raw: str) -> float | None:
+    cleaned = str(raw).strip().lower()
+    if cleaned in {"none", "null"}:
+        return None
+    try:
+        return float(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(
+            f"invalid float or 'none' value: {raw!r}"
+        ) from exc
+
+
+def _resolve_default_short_stop_loss_pct(spec: object) -> float | None:
+    try:
+        profile = live_track_profile(str(spec))
+    except ValueError:
+        return 0.20
+    if "short_stop_loss_pct" in profile.frozen_config:
+        raw = profile.frozen_config["short_stop_loss_pct"]
+        return None if raw is None else float(raw)
+    return 0.20
+
+
 def _profile_argument_issues(
     args: argparse.Namespace, *, profile: Any | None = None
 ) -> list[str]:
@@ -151,16 +177,39 @@ def _profile_argument_issues(
     issues: list[str] = []
     if str(args.spec) != profile.spec:
         issues.append(f"plan --spec={args.spec!r}, expected {profile.spec!r}")
-    expected_args = {
+    expected_args: dict[str, float] = {
         "leverage": profile.venue_leverage,
         "max_margin_utilization": profile.max_margin_utilization,
         "max_gross_multiple": float(expected_config["max_total_gross"]),
         "long_buffer": float(expected_config["long_buffer"]),
-        "short_buffer": float(expected_config["short_buffer"]),
-        "short_stop_loss_pct": float(expected_config["short_stop_loss_pct"]),
         "cost_bps": float(expected_top_level["cost_bps"]),
         "min_rebalance_usdt": LIVE_MIN_REBALANCE_USDT,
     }
+    if expected_config.get("short_buffer") is not None:
+        expected_args["short_buffer"] = float(expected_config["short_buffer"])
+    else:
+        raw_short_buf = getattr(args, "short_buffer", None)
+        if raw_short_buf is not None:
+            try:
+                short_buf_val = float(raw_short_buf)
+            except (TypeError, ValueError):
+                issues.append(
+                    f"plan short_buffer={raw_short_buf!r}, expected non-negative number"
+                )
+            else:
+                if not isfinite(short_buf_val) or short_buf_val < 0.0:
+                    issues.append(
+                        f"plan short_buffer={short_buf_val!r}, expected >= 0"
+                    )
+    expected_stop_pct = expected_config.get("short_stop_loss_pct")
+    if expected_stop_pct is not None:
+        expected_args["short_stop_loss_pct"] = float(expected_stop_pct)
+    else:
+        raw_stop_pct = getattr(args, "short_stop_loss_pct", None)
+        if raw_stop_pct is not None:
+            issues.append(
+                f"plan short_stop_loss_pct={raw_stop_pct!r}, expected None"
+            )
     for name, expected_value in expected_args.items():
         raw_actual = getattr(args, name, None)
         if raw_actual is None:
@@ -863,9 +912,9 @@ def main() -> None:
     parser.add_argument("--short-buffer", type=float, default=0.50)
     parser.add_argument(
         "--short-stop-loss-pct",
-        type=float,
-        default=0.20,
-        help="attach a mark-price stop this far above each short entry",
+        type=_optional_float_arg,
+        default=_UNSET_FLOAT,
+        help="attach a mark-price stop this far above each short entry ('none' disables)",
     )
     parser.add_argument(
         "--max-gross-multiple",
@@ -895,8 +944,15 @@ def main() -> None:
             "no-new-event plan preserves event quantities"
         ),
     )
+    parser.add_argument(
+        "--bootstrap-track",
+        action="store_true",
+        help="preview a one-time track bootstrap when the execution state does not exist yet",
+    )
     parser.add_argument("--force", action="store_true", help="send even if this plan was already notified")
     args = parser.parse_args()
+    if args.short_stop_loss_pct is _UNSET_FLOAT:
+        args.short_stop_loss_pct = _resolve_default_short_stop_loss_pct(args.spec)
 
     profile_issues = _profile_argument_issues(args)
     if profile_issues:
@@ -967,6 +1023,10 @@ def main() -> None:
     plan_state: dict[str, Any] | None = None
     if args.execution_state_file is not None:
         plan_state = _read_plan_state(args.execution_state_file)
+        if args.bootstrap_track and plan_state:
+            raise SystemExit(
+                "track bootstrap refused: execution state already contains track history"
+            )
         if plan_state is not None:
             event_issue = _target_event_restatement_issue(
                 plan_state,
@@ -977,12 +1037,17 @@ def main() -> None:
             )
             if event_issue is not None:
                 raise SystemExit(event_issue)
-        if args.live and not fresh_target_event and plan_state is None:
+        if (
+            args.live
+            and not fresh_target_event
+            and not args.bootstrap_track
+            and plan_state is None
+        ):
             raise SystemExit(
                 "live execution planning without a fresh target event requires "
                 f"a readable --execution-state-file; got {args.execution_state_file}"
             )
-    elif args.live and not fresh_target_event:
+    elif args.live and not fresh_target_event and not args.bootstrap_track:
         raise SystemExit(
             "live execution planning without a fresh target event requires "
             "--execution-state-file; refusing to load market data"
@@ -1022,6 +1087,7 @@ def main() -> None:
         args.execution_state_file is not None
         and not fresh_target_event
         and not delayed_new_target_event
+        and not args.bootstrap_track
     ):
         active_event_quantities, active_event_partial = _active_event_plan_quantities(
             args.execution_state_file,
@@ -1035,6 +1101,7 @@ def main() -> None:
         args.live
         and not fresh_target_event
         and not delayed_new_target_event
+        and not args.bootstrap_track
         and active_event_quantities is None
     ):
         state_hint = (
@@ -1103,14 +1170,23 @@ def main() -> None:
         prices_by_asset,
         leverage=float(args.leverage),
         long_buffer=float(args.long_buffer),
-        short_buffer=float(args.short_buffer),
-        short_stop_loss_pct=float(args.short_stop_loss_pct),
+        short_buffer=(
+            float(args.short_buffer) if args.short_buffer is not None else 0.50
+        ),
+        short_stop_loss_pct=(
+            float(args.short_stop_loss_pct)
+            if args.short_stop_loss_pct is not None
+            else None
+        ),
         max_gross_exposure=float(args.max_gross_multiple) * account.equity,
         max_margin_utilization=float(args.max_margin_utilization),
         taker_fee_rate=max(float(args.cost_bps), 0.0) / 10_000.0,
         min_rebalance_usdt=float(args.min_rebalance_usdt),
         rebalance_to_target=(
-            fresh_target_event or delayed_new_target_event or active_event_partial
+            fresh_target_event
+            or delayed_new_target_event
+            or active_event_partial
+            or bool(args.bootstrap_track)
         ),
         target_quantities=active_event_quantities,
     )

@@ -3,7 +3,7 @@ PYTHON := $(VENV)/bin/python
 PIP := $(PYTHON) -m pip
 VENV_STAMP := $(VENV)/.installed
 
-.PHONY: setup dev test test-fast lint typecheck build docker-build backup storage openapi load-test protect-logs install-launchd status-launchd clean record-capital-flow derivatives-live derivatives-live-data derivatives-ls45-signal derivatives-ls104-signal top50-readiness top50-readiness-unlocked top50-readiness-check derivatives-notify-ls104 derivatives-live-ls104 prepare-live-ls104 publish-live-preparation-ls104 execution-plan-live-ls104 execute-plan-ls104 execute-live-plan-ls104 protect-live-ls104 reconcile-live-ls104 audit-data audit-data-chain audit-data-ls104 audit-market-cap-gaps audit-signal audit-signal-ls104 audit-symbols audit-symbols-ls104 audit-live audit-live-ls104 audit-accounting-ls104 audit-contract-specs-ls104 audit-funding-semantics-ls104 audit-funding-publication-boundary-ls104
+.PHONY: setup dev test test-fast lint typecheck build docker-build backup storage openapi load-test protect-logs install-launchd status-launchd clean record-capital-flow derivatives-live derivatives-live-data derivatives-ls45-signal derivatives-ls104-signal derivatives-l106-signal top50-readiness top50-readiness-unlocked top50-readiness-check derivatives-notify-ls104 derivatives-notify-l106 derivatives-live-ls104 derivatives-live-l106 prepare-live-ls104 prepare-live-l106 publish-live-preparation-ls104 publish-live-preparation-l106 execution-plan-live-ls104 execution-plan-l106 execution-plan-live-l106 execute-plan-ls104 execute-plan-l106 execute-live-plan-ls104 execute-live-plan-l106 protect-live-ls104 protect-live-l106 reconcile-live-ls104 reconcile-live-l106 shadow-l106-mindof audit-data audit-data-chain audit-data-ls104 audit-data-l106 audit-market-cap-gaps audit-market-cap-gaps-l106 audit-signal audit-signal-ls104 audit-signal-l106 audit-symbols audit-symbols-ls104 audit-symbols-l106 audit-live audit-live-ls104 audit-live-l106 audit-accounting-ls104 audit-accounting-l106 audit-contract-specs-ls104 audit-contract-specs-l106 audit-funding-semantics-ls104 audit-funding-publication-boundary-ls104
 
 $(PYTHON):
 	python -m venv $(VENV)
@@ -284,6 +284,237 @@ derivatives-live-ls104: $(VENV_STAMP)
 	$(MAKE) prepare-live-ls104 ARGS=
 	$(MAKE) execute-live-plan-ls104 LS104_EXTRA_EXEC_ARGS="$(if $(findstring --allow-late-execution,$(ARGS)),,--allow-late-execution)"
 
+# L106 Pure-Long De-Overfit is the active owner-approved live track.
+# State and journals are strictly isolated from LS104-G175-M090 and LS45-G125.
+L106_SPEC ?= PR2026-12-L106-PURELONG-SMOOTH-G125-M090
+L106_MINDOF_SPEC ?= PR2026-12-L106-PURELONG-MINDOF-G125-M090
+L106_MINDOF_OUTPUT_DIR ?= reports/l106_shadow_mindof_g125
+L106_TARGETS ?= reports/l106_live_g125/oos_targets.csv
+L106_MANIFEST ?= reports/l106_live_g125/manifest.json
+L106_STATE ?= data/l106_g125_execution_state.json
+L106_TELEGRAM_STATE ?= data/l106_g125_telegram_state.json
+L106_PLAN_STATE ?= data/l106_g125_plan_state.json
+L106_JOURNAL ?= reports/l106_live_g125_live/journal.csv
+L106_PREPARED ?= reports/l106_live_g125_live/prepared.json
+L106_AUDIT ?= reports/l106_live_g125_live/audit.json
+L106_HEALTH ?= reports/l106_live_g125_live/health.json
+L106_SIGNAL_EQUIVALENCE ?= reports/l106_live_g125_live/signal_equivalence.json
+L106_PRIOR_ORDER_REGISTRY ?= reports/l106_live_g125_live/prior_track_order_registry.json
+L106_ACKNOWLEDGED_RESTATEMENTS ?= reports/l106_live_g125_live/acknowledged_restatements.json
+L106_KILL ?= data/l106_g125_execution.KILL
+L106_LOCK ?= data/derivatives_execution.lock
+L106_LOCK_WAIT_SECONDS ?= 60
+L106_BOOTSTRAP_ARG = $(if $(wildcard $(L106_STATE)),,--bootstrap-track)
+L106_STATE_EXEC_ARG = $(if $(wildcard $(L106_STATE)),--execution-state-file $(L106_STATE),)
+L106_EXTRA_EXEC_ARGS ?=
+L106_TRACK_PROFILE = $(if $(ATLAS20_TRACK_PROFILE),$(ATLAS20_TRACK_PROFILE),$(shell [ -r config/track.env ] && sh -c '. ./config/track.env && printf "%s" "$$ATLAS20_TRACK_PROFILE"' 2>/dev/null))
+L106_SIGNAL_END_DATE ?= $(shell $(PYTHON) scripts/resolve_signal_end_date.py --panel data/processed/panel_daily.csv --raw-dir $(DERIVATIVES_LIVE_RAW_DIR) --execution-utc 01:05 2>/dev/null || true)
+
+derivatives-l106-signal: $(VENV_STAMP)
+	$(PYTHON) scripts/run_ls45_live_signal.py --track l106-purelong-g125-m090 --allow-final-provisional-fill $(if $(L106_SIGNAL_END_DATE),--end-date $(L106_SIGNAL_END_DATE))
+
+derivatives-notify-l106: $(VENV_STAMP)
+	$(PYTHON) scripts/send_derivatives_signal.py \
+		--targets-file $(L106_TARGETS) \
+		--spec $(L106_SPEC) \
+		--state-file $(L106_TELEGRAM_STATE) \
+		$(L106_STATE_EXEC_ARG) $(ARGS)
+
+audit-market-cap-gaps-l106: $(VENV_STAMP)
+	$(PYTHON) scripts/audit_market_cap_gaps.py \
+		--config config/base.yaml \
+		--panel data/processed/panel_daily.csv \
+		--csv-out reports/l106_live_g125/market_cap_gaps.csv \
+		--json-out reports/l106_live_g125/market_cap_gaps.json
+
+audit-data-l106: $(VENV_STAMP)
+	$(PYTHON) scripts/audit_derivatives_data.py \
+		--manifest $(L106_MANIFEST) \
+		--targets-file $(L106_TARGETS) \
+		--json-out reports/l106_live_g125/data_audit.json \
+		--markdown-out reports/l106_live_g125/data_audit.md \
+		--required-leverage 4.0 \
+		--execution-utc 01:05
+	$(MAKE) audit-market-cap-gaps-l106
+
+audit-contract-specs-l106: $(VENV_STAMP)
+	$(PYTHON) scripts/audit_contract_spec_snapshots.py \
+		--targets-file $(L106_TARGETS) \
+		--json-out reports/l106_live_g125/contract_spec_snapshots.json
+
+audit-symbols-l106: $(VENV_STAMP)
+	$(PYTHON) scripts/audit_venue_symbols.py \
+		--required-leverage 4.0 \
+		--out reports/l106_live_g125_live/venue_symbol_audit.json
+
+audit-signal-l106: $(VENV_STAMP)
+	$(PYTHON) scripts/audit_signal_equivalence.py \
+		--targets-file $(L106_TARGETS) \
+		--manifest-file $(L106_MANIFEST) \
+		--json-out $(L106_SIGNAL_EQUIVALENCE) \
+		--track l106-purelong-g125-m090 \
+		$(L106_STATE_EXEC_ARG) \
+		--acknowledged-restatements $(L106_ACKNOWLEDGED_RESTATEMENTS)
+
+audit-accounting-l106: $(VENV_STAMP)
+	$(PYTHON) scripts/audit_derivatives_accounting.py \
+		--output-dir reports/l106_live_g125 \
+		--raw-dir $(DERIVATIVES_LIVE_RAW_DIR) \
+		--initial-capital 500 \
+		--cost-bps 20 \
+		--max-gross 1.25 \
+		--json-out reports/l106_live_g125/accounting_audit.json
+
+audit-live-l106: $(VENV_STAMP)
+	$(PYTHON) scripts/audit_live_track.py \
+		--spec $(L106_SPEC) \
+		--targets-file $(L106_TARGETS) \
+		--manifest-file $(L106_MANIFEST) \
+		--state-file $(L106_STATE) \
+		--journal-file $(L106_JOURNAL) \
+		--prior-track-registry $(L106_PRIOR_ORDER_REGISTRY) \
+		--acknowledged-restatements $(L106_ACKNOWLEDGED_RESTATEMENTS) \
+		--json-out $(L106_AUDIT)
+
+execute-live-plan-l106: $(VENV_STAMP)
+	ATLAS20_TRACK_PROFILE="$(L106_TRACK_PROFILE)" $(PYTHON) scripts/execute_live_plan.py \
+		--live --notify --require-isolated --require-prepared \
+		--prepared-receipt $(L106_PREPARED) \
+		--spec $(L106_SPEC) \
+		--targets-file $(L106_TARGETS) \
+		--manifest-file $(L106_MANIFEST) \
+		--state-file $(L106_STATE) \
+		--journal-file $(L106_JOURNAL) \
+		--json-out reports/l106_live_g125_live/latest.json \
+		--kill-switch $(L106_KILL) \
+		--lock-file $(L106_LOCK) \
+		--lock-wait-seconds $(L106_LOCK_WAIT_SECONDS) \
+		--leverage 4.0 \
+		--max-gross-multiple 1.25 \
+		--max-margin-utilization 0.90 $(L106_BOOTSTRAP_ARG) $(L106_EXTRA_EXEC_ARGS) $(ARGS)
+
+prepare-live-l106: $(VENV_STAMP)
+	$(PYTHON) scripts/refresh_daily_data.py --config config/base.yaml --wait-seconds 300 --max-attempts $(REFRESH_MAX_ATTEMPTS) --retry-delay-seconds $(REFRESH_RETRY_DELAY_SECONDS) $(REFRESH_ARGS)
+	$(MAKE) derivatives-live-data
+	$(MAKE) top50-readiness ARGS=
+	$(MAKE) derivatives-l106-signal
+	$(MAKE) audit-data-chain AUDIT_DATA_CHAIN_ARGS="--max-panel-lag-days 0"
+	$(MAKE) audit-data-l106
+	$(MAKE) audit-symbols-l106
+	$(MAKE) audit-contract-specs-l106
+	$(MAKE) audit-signal-l106
+	$(MAKE) publish-live-preparation-l106
+
+publish-live-preparation-l106: $(VENV_STAMP)
+	@test -n "$(L106_TRACK_PROFILE)" || (echo "ATLAS20_TRACK_PROFILE is required" >&2; exit 1)
+	$(PYTHON) scripts/live_execution_preparation.py \
+		--receipt $(L106_PREPARED) \
+		--targets-file $(L106_TARGETS) \
+		--manifest-file $(L106_MANIFEST) \
+		--track "$(L106_TRACK_PROFILE)" \
+		--spec "$(L106_SPEC)"
+
+derivatives-live-l106: $(VENV_STAMP)
+	$(MAKE) prepare-live-l106 ARGS=
+	$(MAKE) execute-live-plan-l106 L106_EXTRA_EXEC_ARGS="$(if $(findstring --allow-late-execution,$(ARGS)),,--allow-late-execution)"
+
+execution-plan-l106: $(VENV_STAMP)
+	$(PYTHON) scripts/plan_live_execution.py \
+		--equity $(or $(EQUITY),1000) \
+		--spec $(L106_SPEC) \
+		--targets-file $(L106_TARGETS) \
+		--manifest-file $(L106_MANIFEST) \
+		--state-file $(L106_PLAN_STATE) \
+		--leverage 4.0 \
+		--max-gross-multiple 1.25 \
+		--max-margin-utilization 0.90 \
+		--cost-bps 20.0 $(ARGS)
+
+execution-plan-live-l106: $(VENV_STAMP)
+	$(PYTHON) scripts/plan_live_execution.py \
+		--live --notify \
+		--spec $(L106_SPEC) \
+		--targets-file $(L106_TARGETS) \
+		--manifest-file $(L106_MANIFEST) \
+		--state-file $(L106_PLAN_STATE) \
+		--execution-state-file $(L106_STATE) \
+		--leverage 4.0 \
+		--max-gross-multiple 1.25 \
+		--max-margin-utilization 0.90 \
+		--cost-bps 20.0 $(L106_BOOTSTRAP_ARG) $(ARGS)
+
+execute-plan-l106: $(VENV_STAMP)
+	$(PYTHON) scripts/execute_live_plan.py \
+		--spec $(L106_SPEC) \
+		--targets-file $(L106_TARGETS) \
+		--manifest-file $(L106_MANIFEST) \
+		--state-file $(L106_STATE) \
+		--journal-file $(L106_JOURNAL) \
+		--kill-switch $(L106_KILL) \
+		--lock-file $(L106_LOCK) \
+		--leverage 4.0 \
+		--max-gross-multiple 1.25 \
+		--max-margin-utilization 0.90 $(L106_BOOTSTRAP_ARG) $(ARGS)
+
+protect-live-l106: $(VENV_STAMP)
+	$(PYTHON) scripts/execute_live_plan.py \
+		--live --notify --require-isolated --protect-only \
+		--spec $(L106_SPEC) \
+		--targets-file $(L106_TARGETS) \
+		--manifest-file $(L106_MANIFEST) \
+		--state-file $(L106_STATE) \
+		--journal-file $(L106_JOURNAL) \
+		--json-out reports/l106_live_g125_live/latest.json \
+		--kill-switch $(L106_KILL) \
+		--lock-file $(L106_LOCK) \
+		--leverage 4.0 \
+		--max-gross-multiple 1.25 \
+		--max-margin-utilization 0.90 $(ARGS)
+
+reconcile-live-l106: $(VENV_STAMP)
+	$(PYTHON) scripts/execute_live_plan.py \
+		--live --notify --reconcile-only \
+		--spec $(L106_SPEC) \
+		--state-file $(L106_STATE) \
+		--journal-file $(L106_JOURNAL) \
+		--json-out reports/l106_live_g125_live/reconcile.json \
+		--kill-switch $(L106_KILL) \
+		--lock-file $(L106_LOCK) $(ARGS)
+
+shadow-l106-mindof: $(VENV_STAMP)
+	$(PYTHON) scripts/run_derivatives_shadow.py \
+		--config config/base.yaml \
+		--trial-id $(L106_MINDOF_SPEC) \
+		--tracked-spec $(L106_MINDOF_SPEC) \
+		--short-scale 0.0 \
+		--raw-dir $(DERIVATIVES_LIVE_RAW_DIR) \
+		--warmup-raw-dir data/raw/bitget_derivatives/merged_20261009 \
+		--market-raw-dir $(DERIVATIVES_LIVE_RAW_DIR) \
+		--warmup-market-raw-dir data/raw/bitget_derivatives/merged_market_20261009 \
+		--require-market-fills \
+		--start-date 2026-09-22 \
+		--warmup-start 2021-01-01 \
+		--cost-bps 20 \
+		--max-margin-utilization 0.90 \
+		--venue-leverage 4.0 \
+		--capital 1000 \
+		--engine-capital 500 \
+		--execution-hour 1 \
+		--execution-minute 5 \
+		--execution-price-snap floor \
+		--contract-specs-from-symbol-map \
+		--preserve-existing-target-events \
+		--min-rebalance-usdt 5 \
+		--normalize-isolated-margin daily \
+		--max-total-gross 1.25 \
+		--funding-source bitget-exact \
+		--funding-missing-policy error \
+		--top50-readiness reports/top50_data_readiness/latest_ready.json \
+		--require-top50-current-inputs \
+		--allow-final-provisional-fill \
+		$(if $(L106_SIGNAL_END_DATE),--end-date $(L106_SIGNAL_END_DATE)) \
+		--output-dir $(L106_MINDOF_OUTPUT_DIR) $(ARGS)
+
 # Legacy L125 research refresher. The live chain above no longer calls these
 # targets; they remain only for reproducing the previous research track.
 # The start date has to roll: the downloader caches per window start, so a
@@ -300,9 +531,9 @@ derivatives-oos: $(VENV_STAMP)
 	$(PYTHON) scripts/run_derivatives_oos.py
 
 # The sender refuses to run without an explicit --spec, so an unspecified
-# invocation can never report the LS45 rollback book while LS104 is live.
+# invocation can never report a rollback book while L106 is live.
 derivatives-signal: $(VENV_STAMP)
-	$(PYTHON) scripts/send_derivatives_signal.py --dry-run --spec $(or $(SIGNAL_SPEC),$(LS104_SPEC))
+	$(PYTHON) scripts/send_derivatives_signal.py --dry-run --spec $(or $(SIGNAL_SPEC),$(L106_SPEC))
 
 # Live execution planning sized from the real balance (manual, dry by default).
 # EQUITY=500 make execution-plan        -> plan from a manual equity number
@@ -497,7 +728,7 @@ status-launchd:
 	test "$$status_ok" = "1"
 
 derivatives-notify: $(VENV_STAMP)
-	$(PYTHON) scripts/send_derivatives_signal.py --spec $(or $(SIGNAL_SPEC),$(LS104_SPEC))
+	$(PYTHON) scripts/send_derivatives_signal.py --spec $(or $(SIGNAL_SPEC),$(L106_SPEC))
 
 clean:
 	rm -rf .pytest_cache .mypy_cache apps/web/node_modules apps/web/dist

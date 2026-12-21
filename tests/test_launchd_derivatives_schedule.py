@@ -197,6 +197,9 @@ def test_monitor_wrapper_follows_the_persisted_track_profile():
 
     assert 'TRACK_ENV="$PROJECT_ROOT/config/track.env"' in script
     assert 'TRACK_ENV="$CONFIG_DIR/track.env"' not in script
+    assert "l106-purelong-g125-m090" in script
+    assert "reports/l106_live_g125/oos_targets.csv" in script
+    assert "data/l106_g125_execution_state.json" in script
     assert "ls104-g175-m090" in script
     assert "reports/ls45_live_g175/oos_targets.csv" in script
     assert "data/ls45_g175_execution_state.json" in script
@@ -228,7 +231,7 @@ def test_persisted_track_profile_is_versioned_inside_the_project() -> None:
         for line in profile_file.read_text(encoding="utf-8").splitlines()
         if line.strip() and not line.lstrip().startswith("#")
     ]
-    assert profile_lines == ["ATLAS20_TRACK_PROFILE=ls104-g175-m090"]
+    assert profile_lines == ["ATLAS20_TRACK_PROFILE=l106-purelong-g125-m090"]
     for wrapper in (
         "run_derivatives_prepare.sh",
         "run_derivatives_daily.sh",
