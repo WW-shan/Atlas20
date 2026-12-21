@@ -216,6 +216,10 @@ def _check_prepared_manifest_ok(
 
 def _persist_capital_handoff_if_writable(live_dir: Path, handoff_payload: dict[str, Any]) -> None:
     """Atomically write reports/<live_dir>/capital_handoff.json when directory exists and is writable."""
+    if os.environ.get("ATLAS20_SKIP_HANDOFF_PERSIST") == "1":
+        return
+    if "PYTEST_CURRENT_TEST" in os.environ and "ATLAS20_REPORT_ROOT" not in os.environ:
+        return
     if not live_dir.is_dir() or not os.access(live_dir, os.W_OK):
         return
     out_path = live_dir / "capital_handoff.json"
@@ -1481,7 +1485,7 @@ def load_live_dashboard(settings: Settings) -> dict[str, Any]:
     signal_date = (
         _iso_date_prefix(active_prepared.get("signal_end_date"))
         if isinstance(active_prepared, dict) and active_prepared.get("signal_end_date")
-        else _iso_date_prefix(manifest_doc.get("end_date"))
+        else _iso_date_prefix(manifest_doc.get("signal_end_date") or manifest_doc.get("end_date"))
         if isinstance(manifest_doc, dict)
         else None
     )

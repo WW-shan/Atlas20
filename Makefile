@@ -290,6 +290,7 @@ publish-live-preparation-ls104: $(VENV_STAMP)
 		--manifest-file $(LS104_MANIFEST) \
 		--track "$(LS104_TRACK_PROFILE)" \
 		--spec "$(LS104_SPEC)"
+	-ATLAS20_TRACK_PROFILE="$(LS104_TRACK_PROFILE)" $(PYTHON) scripts/export_dashboard_snapshot.py --quiet
 
 # Manual catch-up deliberately runs both phases. The scheduled 09:05 wrapper
 # calls only execute-live-plan-ls104 with its preparation binding enabled.
@@ -426,7 +427,7 @@ publish-live-preparation-l106: $(VENV_STAMP)
 		--manifest-file $(L106_MANIFEST) \
 		--track "$(L106_TRACK_PROFILE)" \
 		--spec "$(L106_SPEC)"
-	-$(PYTHON) scripts/export_dashboard_snapshot.py --quiet
+	-ATLAS20_TRACK_PROFILE="$(L106_TRACK_PROFILE)" $(PYTHON) scripts/export_dashboard_snapshot.py --quiet
 
 derivatives-live-l106: $(VENV_STAMP)
 	$(MAKE) prepare-live-l106 ARGS=

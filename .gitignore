@@ -82,6 +82,8 @@ output/full-functional/
 data/telegram_signal_state.json
 data/*_plan_state.json
 data/top50_readiness_state.json
+reports/ls45_live_g125_live/capital_handoff.json
+reports/ls45_live_g125_live/dashboard_snapshot.json
 reports/ls45_live_g175_live/prepared.json
 reports/ls45_live_g175_live/capital_handoff.json
 reports/ls45_live_g175_live/dashboard_snapshot.json

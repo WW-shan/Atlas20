@@ -140,7 +140,7 @@ prepare_rc=$?
 set -e
 exec 9>&-
 unset ATLAS20_EXECUTION_LOCK_HELD
-if [ -f "$PROJECT_ROOT/scripts/export_dashboard_snapshot.py" ]; then
+if [ "${ATLAS20_SKIP_SNAPSHOT_EXPORT:-0}" != "1" ] && { [ -z "${PYTEST_CURRENT_TEST:-}" ] || [ ! -e "$PROJECT_ROOT/.git" ] || [ -n "${ATLAS20_REPORT_ROOT:-}" ]; } && [ -f "$PROJECT_ROOT/scripts/export_dashboard_snapshot.py" ]; then
   "$PYTHON_BIN" scripts/export_dashboard_snapshot.py --project-root "$PROJECT_ROOT" --quiet || true
 fi
 if [ "$prepare_rc" -ne 0 ]; then

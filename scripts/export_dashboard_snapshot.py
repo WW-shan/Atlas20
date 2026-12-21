@@ -31,6 +31,13 @@ from atlas20.api.settings import get_settings  # noqa: E402
 from atlas20.logging_utils import atomic_write_text  # noqa: E402
 
 
+_LIVE_DIR_BY_TRACK: dict[str, str] = {
+    "l106-purelong-g125-m090": "l106_live_g125_live",
+    "ls104-g175-m090": "ls45_live_g175_live",
+    "ls45-g125": "ls45_live_g125_live",
+}
+
+
 @contextmanager
 def _scoped_settings_env(
     *,
@@ -44,6 +51,7 @@ def _scoped_settings_env(
         "ATLAS20_DATA_ROOT": str(data_root),
         "ATLAS20_REPORT_ROOT": str(report_root),
         "ATLAS20_DAILY_REFRESH_ENABLED": "false",
+        "ATLAS20_SKIP_HANDOFF_PERSIST": "1",
     }
     if peer_arb_url is not None:
         overrides["ATLAS20_PEER_ARB_URL"] = peer_arb_url
@@ -78,10 +86,6 @@ def export_dashboard_snapshot(
     resolved_data = (data_root or (resolved_project / "data")).expanduser().resolve()
     resolved_reports = (report_root or (resolved_project / "reports")).expanduser().resolve()
 
-    live_dir = resolved_reports / "l106_live_g125_live"
-    target_snapshot = (snapshot_out or (live_dir / "dashboard_snapshot.json")).expanduser().resolve()
-    target_handoff = (handoff_out or (live_dir / "capital_handoff.json")).expanduser().resolve()
-
     console_service: ConsoleService = service if service is not None else RealConsoleService()
     with _scoped_settings_env(
         project_root=resolved_project,
@@ -95,6 +99,11 @@ def export_dashboard_snapshot(
     validated_dashboard = LiveDashboardPayload.model_validate(dashboard_model)
     payload = validated_dashboard.model_dump(mode="json")
     handoff_payload = LiveHandoffPayload.model_validate(payload["handoff"]).model_dump(mode="json")
+
+    active_track = str(payload["account"].get("active_track") or "").strip()
+    live_dir = resolved_reports / _LIVE_DIR_BY_TRACK.get(active_track, "l106_live_g125_live")
+    target_snapshot = (snapshot_out or (live_dir / "dashboard_snapshot.json")).expanduser().resolve()
+    target_handoff = (handoff_out or (live_dir / "capital_handoff.json")).expanduser().resolve()
 
     snapshot_json = json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
     handoff_json = json.dumps(handoff_payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"

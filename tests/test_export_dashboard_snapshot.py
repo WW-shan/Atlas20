@@ -135,16 +135,22 @@ def test_export_dashboard_snapshot_cli_and_real_workspace_files_and_gitignore(
     assert (tmp_path / "reports" / "l106_live_g125_live" / "dashboard_snapshot.json").is_file()
     assert (tmp_path / "reports" / "l106_live_g125_live" / "capital_handoff.json").is_file()
 
-    # Verify real repo snapshot & handoff files are valid and gitignored.
+    # Verify real repo snapshot & handoff files are valid, pinned to L106, and gitignored.
     real_snap = PROJECT_ROOT / "reports" / "l106_live_g125_live" / "dashboard_snapshot.json"
     real_handoff = PROJECT_ROOT / "reports" / "l106_live_g125_live" / "capital_handoff.json"
     if real_snap.is_file() and real_handoff.is_file():
-        LiveDashboardPayload.model_validate_json(real_snap.read_text(encoding="utf-8"))
-        LiveHandoffPayload.model_validate_json(real_handoff.read_text(encoding="utf-8"))
+        real_dash_obj = LiveDashboardPayload.model_validate_json(real_snap.read_text(encoding="utf-8"))
+        real_handoff_obj = LiveHandoffPayload.model_validate_json(real_handoff.read_text(encoding="utf-8"))
+        assert real_dash_obj.account.active_track == "l106-purelong-g125-m090"
+        assert real_handoff_obj.active_track == "l106-purelong-g125-m090"
 
     for rel in (
         "reports/l106_live_g125_live/dashboard_snapshot.json",
         "reports/l106_live_g125_live/capital_handoff.json",
+        "reports/ls45_live_g175_live/dashboard_snapshot.json",
+        "reports/ls45_live_g175_live/capital_handoff.json",
+        "reports/ls45_live_g125_live/dashboard_snapshot.json",
+        "reports/ls45_live_g125_live/capital_handoff.json",
     ):
         ignored = subprocess.run(
             ["git", "check-ignore", "-q", rel],
@@ -152,6 +158,24 @@ def test_export_dashboard_snapshot_cli_and_real_workspace_files_and_gitignore(
             check=False,
         )
         assert ignored.returncode == 0, f"{rel} must be covered by .gitignore"
+
+
+def test_export_dashboard_snapshot_isolates_rollback_track_directories(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rollback profiles must write to their own live_dir and never overwrite l106_live_g125_live."""
+    _seed_synthetic_workspace(tmp_path)
+    l106_snap, l106_handoff, _ = export_dashboard_snapshot(project_root=tmp_path)
+    l106_snap_before = l106_snap.read_text(encoding="utf-8")
+    l106_handoff_before = l106_handoff.read_text(encoding="utf-8")
+
+    monkeypatch.setenv("ATLAS20_TRACK_PROFILE", "ls104-g175-m090")
+    ls104_snap, ls104_handoff, ls104_payload = export_dashboard_snapshot(project_root=tmp_path)
+    assert ls104_snap == (tmp_path / "reports" / "ls45_live_g175_live" / "dashboard_snapshot.json").resolve()
+    assert ls104_handoff == (tmp_path / "reports" / "ls45_live_g175_live" / "capital_handoff.json").resolve()
+    assert ls104_payload["account"]["active_track"] == "ls104-g175-m090"
+    assert l106_snap.read_text(encoding="utf-8") == l106_snap_before
+    assert l106_handoff.read_text(encoding="utf-8") == l106_handoff_before
 
 
 def test_ops_wrappers_invoke_snapshot_exporter_without_masking_primary_exit_codes(

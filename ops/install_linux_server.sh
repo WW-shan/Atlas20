@@ -276,7 +276,7 @@ EXPORT_PYTHON="$PROJECT_ROOT/.venv/bin/python"
 if [ ! -x "$EXPORT_PYTHON" ]; then
   EXPORT_PYTHON="$(command -v python3 || echo python3)"
 fi
-if [ -f "$PROJECT_ROOT/scripts/export_dashboard_snapshot.py" ] && [ -x "$EXPORT_PYTHON" ]; then
+if [ "${ATLAS20_SKIP_SNAPSHOT_EXPORT:-0}" != "1" ] && { [ -z "${PYTEST_CURRENT_TEST:-}" ] || [ ! -e "$PROJECT_ROOT/.git" ] || [ -n "${ATLAS20_REPORT_ROOT:-}" ]; } && [ -f "$PROJECT_ROOT/scripts/export_dashboard_snapshot.py" ] && [ -x "$EXPORT_PYTHON" ]; then
   if [ "$(id -u)" = "0" ] && [ -n "$SERVICE_USER" ] && command -v su >/dev/null 2>&1; then
     su -s /bin/sh "$SERVICE_USER" -c "\"$EXPORT_PYTHON\" \"$PROJECT_ROOT/scripts/export_dashboard_snapshot.py\" --project-root \"$PROJECT_ROOT\"" || true
   else

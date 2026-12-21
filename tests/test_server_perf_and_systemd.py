@@ -394,7 +394,12 @@ def test_install_linux_server_dry_run_and_simulated_install_with_status_systemd(
     )
     fake_systemctl.chmod(0o755)
 
-    install_env = {**os.environ, "ATLAS20_ALLOW_NON_LINUX_INSTALL": "1"}
+    sim_reports = tmp_path / "sim_reports"
+    install_env = {
+        **os.environ,
+        "ATLAS20_ALLOW_NON_LINUX_INSTALL": "1",
+        "ATLAS20_REPORT_ROOT": str(sim_reports),
+    }
     installed = subprocess.run(
         [
             "/bin/sh",
@@ -419,6 +424,8 @@ def test_install_linux_server_dry_run_and_simulated_install_with_status_systemd(
         text=True,
     )
     assert installed.returncode == 0, installed.stderr
+    assert (sim_reports / "l106_live_g125_live" / "dashboard_snapshot.json").is_file()
+    assert (sim_reports / "l106_live_g125_live" / "capital_handoff.json").is_file()
     assert stat.S_IMODE((cfg_dir / "bitget.env").stat().st_mode) == 0o600
     assert stat.S_IMODE((cfg_dir / "telegram.env").stat().st_mode) == 0o600
 
