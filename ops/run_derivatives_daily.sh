@@ -1,10 +1,10 @@
 #!/bin/sh
-# Atlas20 09:05 Beijing: execute the exact 08:05 prepared book.
+# Atlas20 09:05 Beijing: execute the exact 08:18 prepared book.
 
 # Data, Top50, signal generation and full audits are deliberately absent here.
-# They run in ops/run_derivatives_prepare.sh one hour earlier. The executor
-# requires that successful receipt, then rechecks current inputs, fresh quotes,
-# account state, idempotency, isolated margin and stop protection.
+# They run in ops/run_derivatives_prepare.sh earlier the same morning. The
+# executor requires that successful receipt, then rechecks current inputs,
+# fresh quotes, account state, idempotency, isolated margin and stop protection.
 # The 19:00 monitor remains a separate read-only job.
 
 set -eu
@@ -22,6 +22,15 @@ TRACK_ENV="$PROJECT_ROOT/config/track.env"
 # launchd starts jobs with a minimal PATH; systemd units start with almost
 # none. make, git and the venv python all need to be reachable.
 export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+
+PYTHON_BIN="$PROJECT_ROOT/.venv/bin/python"
+if [ ! -x "$PYTHON_BIN" ]; then
+  if [ -x "/Users/ww/Project/Atlas20/.venv/bin/python" ]; then
+    PYTHON_BIN="/Users/ww/Project/Atlas20/.venv/bin/python"
+  else
+    PYTHON_BIN="$(command -v python3 || echo python3)"
+  fi
+fi
 
 for env_file in "$BITGET_ENV" "$TELEGRAM_ENV"; do
   if [ ! -r "$env_file" ]; then
@@ -50,6 +59,28 @@ if [ -z "${ATLAS20_TRACK_PROFILE+x}" ]; then
   set +a
 fi
 
+ENFORCE_TZ="${ATLAS20_ENFORCE_SHANGHAI_TZ:-}"
+if [ -z "$ENFORCE_TZ" ]; then
+  if [ "$(uname -s)" = "Darwin" ] && [ -z "${INVOCATION_ID:-}" ] && [ -z "${PYTEST_CURRENT_TEST:-}" ]; then
+    ENFORCE_TZ="1"
+  else
+    ENFORCE_TZ="0"
+  fi
+fi
+if [ "$ENFORCE_TZ" = "1" ]; then
+  local_offset="$(date +%z)"
+  if [ "$local_offset" != "+0800" ]; then
+    echo "host local timezone offset is $local_offset, expected +0800 (Asia/Shanghai)" >&2
+    cd "$PROJECT_ROOT" 2>/dev/null || true
+    "$PYTHON_BIN" scripts/notify_live_failure.py \
+      --stage "09:05 自动执行" \
+      --profile "${ATLAS20_TRACK_PROFILE:-}" \
+      --exit-code 1 \
+      --log-hint "~/Library/Logs/atlas20-derivatives-execute.log" || true
+    exit 1
+  fi
+fi
+
 cd "$PROJECT_ROOT"
 
 case "${ATLAS20_TRACK_PROFILE:-}" in
@@ -58,5 +89,56 @@ case "${ATLAS20_TRACK_PROFILE:-}" in
 esac
 
 export ATLAS20_TRACK_PROFILE
+
+# Serialize against wake-coalesced or overrunning run_derivatives_prepare.sh
+# before handing control to make (which invokes the executor with its own flock).
+if [ -n "${ATLAS20_EXECUTION_LOCK_FILE:-}" ]; then
+  LOCK_FILE="$ATLAS20_EXECUTION_LOCK_FILE"
+elif [ -n "${PYTEST_CURRENT_TEST:-}" ]; then
+  LOCK_FILE="${TMPDIR:-/tmp}/atlas20_pytest_execution_$$.lock"
+else
+  LOCK_FILE="$PROJECT_ROOT/data/derivatives_execution.lock"
+fi
+LOCK_WAIT_SECONDS="${ATLAS20_DAILY_LOCK_WAIT_SECONDS:-900}"
+mkdir -p "$(dirname "$LOCK_FILE")"
+set +e
+"$PYTHON_BIN" -c '
+import fcntl, sys, time
+path = sys.argv[1]
+deadline = time.monotonic() + max(0.0, float(sys.argv[2]))
+with open(path, "a", encoding="utf-8") as handle:
+    while True:
+        try:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+            break
+        except BlockingIOError:
+            if time.monotonic() >= deadline:
+                sys.stderr.write(f"timed out waiting for execution lock ({path})\n")
+                raise SystemExit(75)
+            time.sleep(0.2)
+' "$LOCK_FILE" "$LOCK_WAIT_SECONDS"
+wait_rc=$?
+set -e
+if [ "$wait_rc" -ne 0 ]; then
+  "$PYTHON_BIN" scripts/notify_live_failure.py \
+    --stage "09:05 自动执行" \
+    --profile "$ATLAS20_TRACK_PROFILE" \
+    --exit-code "$wait_rc" \
+    --log-hint "~/Library/Logs/atlas20-derivatives-execute.log" || true
+  exit "$wait_rc"
+fi
+
 echo "Atlas20 09:05 prepared-plan execution: $LIVE_TARGET"
-exec /usr/bin/make "$LIVE_TARGET" "$@"
+set +e
+/usr/bin/make "$LIVE_TARGET" "$@"
+daily_rc=$?
+set -e
+if [ "$daily_rc" -ne 0 ]; then
+  "$PYTHON_BIN" scripts/notify_live_failure.py \
+    --stage "09:05 自动执行" \
+    --profile "$ATLAS20_TRACK_PROFILE" \
+    --exit-code "$daily_rc" \
+    --log-hint "~/Library/Logs/atlas20-derivatives-execute.log" || true
+fi
+exit "$daily_rc"

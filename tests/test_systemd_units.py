@@ -12,10 +12,10 @@ def test_separate_prepare_timers_are_retired() -> None:
     assert not (ROOT / "ops/systemd/atlas20-derivatives-refresh.service").exists()
 
 
-def test_derivatives_prepare_runs_at_0805_beijing_without_order_execution() -> None:
+def test_derivatives_prepare_runs_at_0818_beijing_without_order_execution() -> None:
     timer = (ROOT / "ops/systemd/atlas20-derivatives-prepare.timer").read_text()
     service = (ROOT / "ops/systemd/atlas20-derivatives-prepare.service").read_text()
-    assert "OnCalendar=*-*-* 00:05:00 UTC" in timer
+    assert "OnCalendar=*-*-* 00:18:00 UTC" in timer
     assert "Persistent=false" in timer
     assert "ExecStart=/bin/sh /opt/atlas20/ops/run_derivatives_prepare.sh" in service
 

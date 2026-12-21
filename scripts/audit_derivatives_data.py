@@ -8,6 +8,7 @@ from datetime import datetime, time, timezone
 import json
 from pathlib import Path
 import sys
+from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = PROJECT_ROOT / "src"
@@ -33,14 +34,20 @@ def _required_short_assets(path: Path) -> set[str]:
     if frame is None:
         return set()
     weights = pd.to_numeric(frame["target_weight"], errors="coerce")
-    return set(frame.loc[weights < 0.0, "asset"].astype(str).str.lower())
+    return set(frame.loc[weights < -1e-15, "asset"].astype(str).str.strip().str.lower())
 
 
 def _target_assets(path: Path) -> set[str]:
     frame = _latest_target_rows(path)
     if frame is None:
         return set()
-    return set(frame["asset"].astype(str).str.lower())
+    weights = pd.to_numeric(frame["target_weight"], errors="coerce")
+    return set(
+        frame.loc[weights.abs() > 1e-15, "asset"]
+        .astype(str)
+        .str.strip()
+        .str.lower()
+    )
 
 
 def _latest_target_rows(path: Path) -> pd.DataFrame | None:
@@ -57,7 +64,7 @@ def _latest_target_rows(path: Path) -> pd.DataFrame | None:
     return frame.loc[frame["signal_date"] == latest].copy()
 
 
-def _markdown(report: dict[str, object]) -> str:
+def _markdown(report: dict[str, Any]) -> str:
     lines = [
         "# Atlas20 derivatives data audit",
         "",

@@ -1266,3 +1266,24 @@ def test_the_audit_passes_a_finished_last_day() -> None:
     ok, detail = audit.last_day_completeness(_week_panel(1.0))
 
     assert ok, detail
+
+
+def test_strict_zero_lag_panel_freshness_rejects_one_day_behind() -> None:
+    ok_default, _ = audit.panel_freshness(
+        pd.Timestamp("2026-09-22"), now=_SHANGHAI_EARLY_MORNING
+    )
+    ok_strict, detail_strict = audit.panel_freshness(
+        pd.Timestamp("2026-09-22"),
+        now=_SHANGHAI_EARLY_MORNING,
+        max_lag_days=0,
+    )
+    ok_current, _ = audit.panel_freshness(
+        pd.Timestamp("2026-09-23"),
+        now=_SHANGHAI_EARLY_MORNING,
+        max_lag_days=0,
+    )
+
+    assert ok_default is True
+    assert ok_strict is False
+    assert "limit 0d" in detail_strict
+    assert ok_current is True

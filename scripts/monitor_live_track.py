@@ -35,6 +35,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+from typing import Any
 
 import pandas as pd
 import requests
@@ -58,7 +59,7 @@ from atlas20.derivatives.live_journal import (  # noqa: E402
 )
 from atlas20.logging_utils import atomic_write_text, ensure_dir  # noqa: E402
 
-from scripts.audit_live_track import (  # noqa: E402
+from scripts.audit_live_track import (  # type: ignore[attr-defined]  # noqa: E402
     DEFAULT_JOURNAL_FILE,
     DEFAULT_MANIFEST_FILE,
     DEFAULT_TARGETS_FILE,
@@ -160,7 +161,7 @@ def _audit_command(
     return command
 
 
-def _audit_metrics(audit: dict) -> tuple[float | None, float | None]:
+def _audit_metrics(audit: dict[str, Any]) -> tuple[float | None, float | None]:
     def metric(key: str) -> float | None:
         value = audit.get(key)
         if value is None or value == "":
@@ -178,7 +179,7 @@ def _gross_ratio(*, gross: float, equity: float) -> float | None:
 
 
 def _audit_failure_details(
-    audit: dict,
+    audit: dict[str, Any],
     *,
     exit_code: int = 0,
     stderr: str = "",
@@ -193,7 +194,7 @@ def _audit_failure_details(
             diagnostic = stderr.strip()[-1_200:] or "未返回 stderr"
             return f"全链路核对进程失败（退出码 {exit_code}）：{diagnostic}"
         return "全链路核对失败（未返回明细；手动运行 make audit-live）"
-    def failed_label(row: dict) -> str:
+    def failed_label(row: dict[str, Any]) -> str:
         label = str(row.get("check") or "未命名检查").strip()
         # Older audit payloads named the check "…通过".  That reads as a
         # contradiction when the same row is being reported as a failure.
@@ -217,7 +218,7 @@ def _run_audit(
     journal_file: Path = DEFAULT_JOURNAL_FILE,
     prior_track_registry: Path | None = None,
     acknowledged_restatements: Path | None = None,
-) -> tuple[int, dict, str]:
+) -> tuple[int, dict[str, Any], str]:
     """Run the read-only audit in a subprocess and preserve failure diagnostics."""
 
     import tempfile
@@ -250,7 +251,7 @@ def _run_audit(
             )
         except subprocess.TimeoutExpired as exc:
             return 124, {}, f"audit timed out after {exc.timeout:g}s"
-        payload: dict = {}
+        payload: dict[str, Any] = {}
         stderr = proc.stderr.strip()
         if json_out.exists():
             try:
@@ -263,7 +264,9 @@ def _run_audit(
             temporary.cleanup()
 
 
-def _position_notional(positions: list[dict], symbol_map: dict[str, str]) -> dict[str, float]:
+def _position_notional(
+    positions: list[dict[str, Any]], symbol_map: dict[str, str]
+) -> dict[str, float]:
     by_symbol = symbol_to_asset_index(symbol_map)
     out: dict[str, float] = {}
     for row in positions:
@@ -276,8 +279,8 @@ def _position_notional(positions: list[dict], symbol_map: dict[str, str]) -> dic
 
 
 def _event_position_issues(
-    state: dict,
-    positions: list[dict],
+    state: dict[str, Any],
+    positions: list[dict[str, Any]],
     symbol_map: dict[str, str],
     specs: dict[str, ContractSpec],
 ) -> list[str]:
@@ -463,6 +466,41 @@ def _ledger_change(
     return equity - float(latest["equity"]) - flow
 
 
+def _send_monitor_telegram(message: str) -> bool:
+    """Deliver ``message`` to all configured Telegram chats with per-chat isolation."""
+
+    token = os.environ.get("ATLAS20_TELEGRAM_BOT_TOKEN", "")
+    chat_ids = _chat_ids(os.environ.get("ATLAS20_TELEGRAM_CHAT_ID"))
+    if not token or not chat_ids:
+        print(
+            "monitor: no telegram credentials in environment; alert not sent",
+            file=sys.stderr,
+        )
+        return False
+    api_base = os.environ.get(
+        "ATLAS20_TELEGRAM_API_BASE", "https://api.telegram.org"
+    )
+    ok = True
+    for chat_id in chat_ids:
+        try:
+            try:
+                send_telegram_message(
+                    message,
+                    token=token,
+                    chat_id=chat_id,
+                    api_base=api_base,
+                )
+            except TypeError:
+                send_telegram_message(message, token=token, chat_id=chat_id)
+        except Exception as exc:  # noqa: BLE001
+            ok = False
+            print(
+                f"monitor: failed to send Telegram alert to {chat_id}: {exc}",
+                file=sys.stderr,
+            )
+    return ok
+
+
 def _main(args: argparse.Namespace) -> int:
     now = datetime.now(timezone.utc)
 
@@ -591,13 +629,9 @@ def _main(args: argparse.Namespace) -> int:
         print(message)
 
     if issues or args.always_report:
-        token = os.environ.get("ATLAS20_TELEGRAM_BOT_TOKEN", "")
-        chat_ids = _chat_ids(os.environ.get("ATLAS20_TELEGRAM_CHAT_ID"))
-        if args.notify and token and chat_ids:
-            for chat_id in chat_ids:
-                send_telegram_message(message, token=token, chat_id=chat_id)
-        elif args.notify:
-            print("monitor: no telegram credentials in environment; alert not sent", file=sys.stderr)
+        if args.notify:
+            if not _send_monitor_telegram(message) and not issues:
+                return 1
 
     return 1 if issues else 0
 
@@ -606,7 +640,9 @@ def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     try:
         return _main(args)
-    except Exception as exc:
+    except (Exception, SystemExit) as exc:
+        if isinstance(exc, SystemExit) and exc.code in (None, 0):
+            return 0
         now = datetime.now(timezone.utc)
         issue = f"巡检进程异常：{type(exc).__name__}: {exc}"
         flags = {
@@ -632,16 +668,7 @@ def main(argv: list[str] | None = None) -> int:
         if not args.quiet:
             print(message)
         if args.notify:
-            token = os.environ.get("ATLAS20_TELEGRAM_BOT_TOKEN", "")
-            chat_ids = _chat_ids(os.environ.get("ATLAS20_TELEGRAM_CHAT_ID"))
-            if token and chat_ids:
-                for chat_id in chat_ids:
-                    send_telegram_message(message, token=token, chat_id=chat_id)
-            else:
-                print(
-                    "monitor: no telegram credentials in environment; alert not sent",
-                    file=sys.stderr,
-                )
+            _send_monitor_telegram(message)
         return 1
 
 

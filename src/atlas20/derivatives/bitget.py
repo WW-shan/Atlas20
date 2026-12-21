@@ -210,8 +210,9 @@ class BitgetClient:
                 if code not in _SUCCESS_CODES:
                     raise BitgetAPIError(f"Bitget {path} error {code}: {payload.get('msg', '')}")
                 self.request_count += 1
+                raw_req_time = payload.get("requestTime")
                 try:
-                    request_time_ms = int(payload.get("requestTime"))
+                    request_time_ms = int(raw_req_time) if raw_req_time is not None else 0
                 except (TypeError, ValueError):
                     request_time_ms = 0
                 if request_time_ms > 0:
@@ -223,7 +224,7 @@ class BitgetClient:
             if response.status_code in {429, 500, 502, 503, 504}:
                 last_error = requests.HTTPError(
                     f"Bitget {path} HTTP {response.status_code}: {response.text[:200]}",
-                    response=response,  # type: ignore[arg-type]
+                    response=response,
                 )
                 if attempt + 1 >= self.max_retries:
                     break
@@ -326,12 +327,25 @@ class BitgetClient:
         *,
         page_size: int = 100,
         max_pages: int = 20,
+        stop_before_timestamp: str | pd.Timestamp | None = None,
     ) -> pd.DataFrame:
-        """Fetch Bitget's public funding history (currently about 90 days)."""
+        """Fetch Bitget's public funding history (currently about 90 days).
+
+        When ``stop_before_timestamp`` is provided, paging stops early once a
+        page's oldest settlement reaches or precedes that timestamp after
+        verifying that Bitget returned settlement timestamps in descending
+        order.
+        """
         if page_size < 1 or page_size > 100:
             raise ValueError("page_size must be between 1 and 100")
+        stop_ts = (
+            _utc_timestamp(stop_before_timestamp)
+            if stop_before_timestamp is not None
+            else None
+        )
         frames: list[pd.DataFrame] = []
         request_times_ms: list[int] = []
+        prev_oldest_ms: int | None = None
         for page_no in range(1, max_pages + 1):
             payload = self._get(
                 "/api/v2/mix/market/history-fund-rate",
@@ -361,10 +375,41 @@ class BitgetClient:
                 raise BitgetAPIError("Bitget funding data is not an array or object")
             if not isinstance(page, list) or not page:
                 break
+            if stop_ts is not None:
+                raw_stamps_ms: list[int] = []
+                for index, row in enumerate(page):
+                    if not isinstance(row, dict):
+                        raise BitgetAPIError(f"Bitget funding row {index} is malformed")
+                    raw_stamp = row.get("fundingRateTimestamp", row.get("fundingTime"))
+                    if raw_stamp is None:
+                        raise BitgetAPIError(f"Bitget funding row {index} has no timestamp")
+                    try:
+                        raw_stamps_ms.append(int(raw_stamp))
+                    except (TypeError, ValueError, OverflowError) as exc:
+                        raise BitgetAPIError(
+                            f"Bitget funding row {index} timestamp is malformed: {exc}"
+                        ) from exc
+                is_descending = all(
+                    raw_stamps_ms[idx] >= raw_stamps_ms[idx + 1]
+                    for idx in range(len(raw_stamps_ms) - 1)
+                ) and (
+                    prev_oldest_ms is None
+                    or not raw_stamps_ms
+                    or raw_stamps_ms[0] <= prev_oldest_ms
+                )
+                if not is_descending:
+                    raise BitgetAPIError(
+                        f"Bitget {symbol.upper()} funding history timestamps are not "
+                        "in descending order; refusing early-stop"
+                    )
+                if raw_stamps_ms:
+                    prev_oldest_ms = raw_stamps_ms[-1]
             frame = funding_frame(page)
             if frame.empty:
                 break
             frames.append(frame)
+            if stop_ts is not None and pd.Timestamp(frame["funding_time"].min()) <= stop_ts:
+                break
         if not frames:
             empty = pd.DataFrame(columns=FUNDING_COLUMNS)
             empty.attrs["request_times_ms"] = request_times_ms

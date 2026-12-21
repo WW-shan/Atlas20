@@ -22,10 +22,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import tempfile
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -73,61 +76,9 @@ def check(name: str, ok: bool, detail: str, warn: bool = False) -> None:
 MAX_PANEL_LAG_DAYS = 1
 
 
-def cmc_market_cap_supply_report(cache_files: Collection[Path]) -> tuple[bool, str]:
-    """Validate CMC's reported cap without assuming an exact accounting identity.
-
-    CMC exposes ``marketCap`` and ``circulatingSupply`` as two independently
-    updated provider fields. During supply transitions (MKR's 2025 migration,
-    XRP's escrow releases, HTX's reconstruction) they can legitimately differ
-    from ``close * circulatingSupply`` by tens of percent even though the
-    reported market cap is the datum CMC ranks on. The old 1% equality warning
-    therefore flagged normal provider semantics, and it counted the same day
-    once per overlapping cache window.
-
-    This check deduplicates by (coin id, provider day), reports the residual as
-    a diagnostic, and fails only on an implausible >2x symmetric discrepancy.
-    Point-in-time rankings are separately checked against the exact same-day
-    CMC market-cap field.
-    """
-    newest: dict[tuple[str, str], tuple[int, str, float, float, float]] = {}
-    for path in sorted(
-        cache_files, key=lambda item: (item.stat().st_mtime_ns, item.name)
-    ):
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError, UnicodeDecodeError):
-            continue
-        if not isinstance(payload, list):
-            continue
-        coin_id = path.stem.split("_", 1)[0]
-        for row in payload:
-            if not isinstance(row, dict):
-                continue
-            quote = row.get("quote") or {}
-            close = quote.get("close")
-            cap = quote.get("marketCap")
-            supply = quote.get("circulatingSupply")
-            try:
-                close_f, cap_f, supply_f = float(close), float(cap), float(supply)
-            except (TypeError, ValueError):
-                continue
-            if not (
-                np.isfinite(close_f) and np.isfinite(cap_f) and np.isfinite(supply_f)
-            ):
-                continue
-            if close_f <= 0 or cap_f <= 0 or supply_f <= 0:
-                continue
-            day = str(row.get("timeOpen") or row.get("timeClose") or "")[:10]
-            if not day:
-                continue
-            newest[(coin_id, day)] = (
-                path.stat().st_mtime_ns,
-                day,
-                close_f,
-                cap_f,
-                supply_f,
-            )
-
+def _cmc_supply_verdict_from_newest(
+    newest: Mapping[tuple[str, str], tuple[int, str, float, float, float]],
+) -> tuple[bool, str]:
     total = len(newest)
     if not total:
         return False, "no usable CoinMarketCap market-cap/supply rows were found"
@@ -153,13 +104,231 @@ def cmc_market_cap_supply_report(cache_files: Collection[Path]) -> tuple[bool, s
     return not implausible, detail
 
 
+def _extract_cmc_window_summary(path: Path) -> dict[str, Any]:
+    """Parse one CMC history JSON once for integrity, supply, and survivorship checks."""
+
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
+        return {"status": "corrupt"}
+    if not payload:
+        return {"status": "empty"}
+    rows = (
+        payload
+        if isinstance(payload, list)
+        else ((payload.get("quotes") or []) if isinstance(payload, dict) else [])
+    )
+    is_list = isinstance(payload, list)
+    max_open = ""
+    supply_rows: dict[str, list[float]] = {}
+    cap_rows: dict[str, float] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        raw_open = row.get("timeOpen")
+        day_open = str(raw_open)[:10] if raw_open else ""
+        if day_open and day_open > max_open:
+            max_open = day_open
+        quote = row.get("quote") or {}
+        raw_cap = quote.get("marketCap")
+        if day_open and raw_cap is not None:
+            try:
+                cap_only = float(raw_cap)
+                if np.isfinite(cap_only) and cap_only > 0.0:
+                    prev_cap = cap_rows.get(day_open)
+                    if prev_cap is None or cap_only > prev_cap:
+                        cap_rows[day_open] = cap_only
+            except (TypeError, ValueError):
+                pass
+        if is_list:
+            close = quote.get("close")
+            supply = quote.get("circulatingSupply")
+            if close is None or raw_cap is None or supply is None:
+                continue
+            try:
+                close_f, cap_f, supply_f = float(close), float(raw_cap), float(supply)
+            except (TypeError, ValueError):
+                continue
+            if (
+                np.isfinite(close_f)
+                and np.isfinite(cap_f)
+                and np.isfinite(supply_f)
+                and close_f > 0.0
+                and cap_f > 0.0
+                and supply_f > 0.0
+            ):
+                day = day_open or str(row.get("timeClose") or "")[:10]
+                if day:
+                    supply_rows[day] = [close_f, cap_f, supply_f]
+    return {
+        "status": "ok",
+        "is_list": is_list,
+        "max_open": max_open,
+        "supply_rows": supply_rows,
+        "cap_rows": cap_rows,
+    }
+
+
+def _scan_cmc_cache_single_pass(
+    cache_files: Collection[Path],
+    *,
+    cache_path: Path | None = None,
+) -> tuple[
+    list[str],
+    list[str],
+    dict[int, list[tuple[int, int]]],
+    dict[int, pd.Timestamp],
+    tuple[bool, str],
+    dict[tuple[str, int], float],
+]:
+    """Single-pass (stat-cached) scan of CMC history JSONs replacing 3 full-tree passes."""
+
+    store: dict[str, Any] = {}
+    dirty = False
+    if cache_path is not None and cache_path.is_file():
+        try:
+            loaded = json.loads(cache_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                store = loaded
+        except (OSError, json.JSONDecodeError):
+            store = {}
+
+    corrupt: list[str] = []
+    empty: list[str] = []
+    windows: dict[int, list[tuple[int, int]]] = {}
+    last_print: dict[int, pd.Timestamp] = {}
+    summaries_with_meta: list[tuple[int, str, Path, dict[str, Any]]] = []
+
+    for path in sorted(cache_files):
+        try:
+            st = path.stat()
+        except OSError:
+            corrupt.append(path.name)
+            continue
+        sig = [st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino]
+        key = str(path.resolve())
+        entry = store.get(key)
+        if isinstance(entry, dict) and entry.get("sig") == sig:
+            summary = entry["val"]
+        else:
+            summary = _extract_cmc_window_summary(path)
+            store[key] = {"sig": sig, "val": summary}
+            dirty = True
+
+        status = summary.get("status")
+        if status == "corrupt":
+            corrupt.append(path.name)
+            continue
+        if status == "empty":
+            empty.append(path.name)
+            continue
+        parts = path.stem.split("_")
+        if len(parts) == 3:
+            cid_int = int(parts[0])
+            windows.setdefault(cid_int, []).append((int(parts[1]), int(parts[2])))
+            max_open = str(summary.get("max_open") or "")
+            if max_open:
+                newest_ts = pd.Timestamp(max_open)
+                prev_ts = last_print.get(cid_int)
+                last_print[cid_int] = max(newest_ts, prev_ts) if prev_ts is not None else newest_ts
+        summaries_with_meta.append((st.st_mtime_ns, path.name, path, summary))
+
+    if dirty and cache_path is not None:
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp_name = tempfile.mkstemp(
+                dir=cache_path.parent, prefix=f".{cache_path.name}.", suffix=".tmp"
+            )
+            os.close(fd)
+            tmp = Path(tmp_name)
+            try:
+                tmp.write_text(json.dumps(store, separators=(",", ":")), encoding="utf-8")
+                os.replace(tmp, cache_path)
+            finally:
+                tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    newest_supply: dict[tuple[str, str], tuple[int, str, float, float, float]] = {}
+    max_cap_by_date_coin: dict[tuple[str, int], float] = {}
+    for mtime_ns, _name, path, summary in sorted(
+        summaries_with_meta, key=lambda item: (item[0], item[1])
+    ):
+        stem0 = path.stem.split("_", 1)[0]
+        if summary.get("is_list"):
+            for day, vals in (summary.get("supply_rows") or {}).items():
+                newest_supply[(stem0, day)] = (
+                    mtime_ns,
+                    day,
+                    float(vals[0]),
+                    float(vals[1]),
+                    float(vals[2]),
+                )
+        try:
+            cid_cap = int(stem0)
+        except ValueError:
+            cid_cap = None
+        if cid_cap is not None:
+            for day, cap_val in (summary.get("cap_rows") or {}).items():
+                cap_f = float(cap_val)
+                prev = max_cap_by_date_coin.get((day, cid_cap))
+                if prev is None or cap_f > prev:
+                    max_cap_by_date_coin[(day, cid_cap)] = cap_f
+
+    supply_verdict = _cmc_supply_verdict_from_newest(newest_supply)
+    return corrupt, empty, windows, last_print, supply_verdict, max_cap_by_date_coin
+def cmc_market_cap_supply_report(
+    cache_files: Collection[Path],
+    *,
+    pre_scanned: tuple[Any, ...] | None = None,
+) -> tuple[bool, str]:
+    """Validate CMC's reported cap without assuming an exact accounting identity.
+
+    CMC exposes ``marketCap`` and ``circulatingSupply`` as two independently
+    updated provider fields. During supply transitions (MKR's 2025 migration,
+    XRP's escrow releases, HTX's reconstruction) they can legitimately differ
+    from ``close * circulatingSupply`` by tens of percent even though the
+    reported market cap is the datum CMC ranks on. The old 1% equality warning
+    therefore flagged normal provider semantics, and it counted the same day
+    once per overlapping cache window.
+
+    This check deduplicates by (coin id, provider day), reports the residual as
+    a diagnostic, and fails only on an implausible >2x symmetric discrepancy.
+    Point-in-time rankings are separately checked against the exact same-day
+    CMC market-cap field.
+    """
+    if pre_scanned is not None and len(pre_scanned) >= 5:
+        verdict = pre_scanned[4]
+        if isinstance(verdict, tuple) and len(verdict) == 2:
+            return bool(verdict[0]), str(verdict[1])
+    newest: dict[tuple[str, str], tuple[int, str, float, float, float]] = {}
+    for path in sorted(
+        cache_files, key=lambda item: (item.stat().st_mtime_ns, item.name)
+    ):
+        summary = _extract_cmc_window_summary(path)
+        if summary.get("status") != "ok" or not summary.get("is_list"):
+            continue
+        coin_id = path.stem.split("_", 1)[0]
+        mtime_ns = path.stat().st_mtime_ns
+        for day, vals in (summary.get("supply_rows") or {}).items():
+            newest[(coin_id, day)] = (
+                mtime_ns,
+                day,
+                float(vals[0]),
+                float(vals[1]),
+                float(vals[2]),
+            )
+    return _cmc_supply_verdict_from_newest(newest)
+
+
 def panel_freshness(
     last_date: pd.Timestamp,
     *,
     now: pd.Timestamp | None = None,
     end_date: str | pd.Timestamp | None = None,
+    max_lag_days: int = MAX_PANEL_LAG_DAYS,
 ) -> tuple[bool, str]:
-    """Is the panel's last day the latest completed UTC day (or one before)?
+    """Is the panel's last day the latest completed UTC day (or within ``max_lag_days``)?
 
     Measured in UTC because CMC's candles close at 00:00 UTC. The local date
     used before is a day ahead of UTC for eight hours a day on this host
@@ -168,6 +337,9 @@ def panel_freshness(
     purpose. A row *after* the reference belongs to a UTC day that has not
     closed, which can only be a partial print.
     """
+    if int(max_lag_days) < 0:
+        raise ValueError("max_lag_days must be non-negative")
+    limit = int(max_lag_days)
     reference = latest_completed_utc_day(now)
     if end_date is not None:
         reference = min(reference, pd.Timestamp(end_date).normalize())
@@ -175,11 +347,11 @@ def panel_freshness(
     behind = (reference - last).days
     detail = (
         f"last date={last.date()}, latest completed UTC day={reference.date()} "
-        f"({behind}d behind; limit {MAX_PANEL_LAG_DAYS}d)"
+        f"({behind}d behind; limit {limit}d)"
     )
     if behind < 0:
         return False, detail + "; the panel holds a UTC day that has not closed yet"
-    return behind <= MAX_PANEL_LAG_DAYS, detail
+    return behind <= limit, detail
 
 
 # An interior run longer than this stops looking like a provider outage day and
@@ -458,7 +630,7 @@ def panel_drift(persisted: pd.DataFrame, rebuilt: pd.DataFrame) -> tuple[bool, s
 
 
 def audit_processed_build(
-    config,
+    config: Any,
     *,
     rebuild: Callable[[], tuple[pd.DataFrame, pd.DataFrame]],
 ) -> PersistedBuild | None:
@@ -542,7 +714,7 @@ def engine_missing_return_probe(friction: FrictionConfig) -> tuple[bool, str]:
     dates = pd.date_range("2024-01-01", periods=4, freq="D")
     targets = {dates[0]: pd.Series({"a": 1.0})}
 
-    def _run(returns: pd.DataFrame):
+    def _run(returns: pd.DataFrame) -> Any:
         return run_backtest("probe", returns, targets, sectors, probe_friction, 100.0)
 
     try:
@@ -652,7 +824,7 @@ def leverage_refusal_probe(friction: FrictionConfig) -> tuple[bool, str]:
 
 def universe_audit_dates(
     index: pd.DatetimeIndex,
-    config,
+    config: Any,
     *,
     include_daily: bool = True,
 ) -> tuple[list[pd.Timestamp], dict[str, int]]:
@@ -1039,7 +1211,7 @@ def gap_fill_provenance_check(
     return ok, detail
 
 
-def raw_cmc_price_histories(config, raw_dir: Path) -> dict[str, pd.Series]:
+def raw_cmc_price_histories(config: Any, raw_dir: Path) -> dict[str, pd.Series]:
     """Every screened coin's CMC close, merged from the cache but *unfiltered*.
 
     Mirrors the processor's input to its level filter: the fetch-order merge
@@ -1169,7 +1341,12 @@ def _historical_only_mask(admitted: pd.DataFrame) -> pd.Series:
 
 
 def _overlap_days(value: object) -> int:
-    return int(value) if pd.notna(value) else 0
+    if value is None or not pd.notna(value):
+        return 0
+    try:
+        return int(float(str(value)))
+    except (TypeError, ValueError):
+        return 0
 
 
 def admitted_agreement_check(admitted: pd.DataFrame) -> tuple[bool, str, bool]:
@@ -1366,11 +1543,20 @@ def empty_tail_windows(
     return not unexplained, detail
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Audit the Atlas20 data chain")
     parser.add_argument("--config", default="config/base.yaml")
-    args = parser.parse_args()
+    parser.add_argument(
+        "--max-panel-lag-days",
+        type=int,
+        default=MAX_PANEL_LAG_DAYS,
+        help="maximum allowed UTC day lag for panel_daily.csv (0 for live preparation)",
+    )
+    args = parser.parse_args(argv)
+    if int(args.max_panel_lag_days) < 0:
+        raise SystemExit("--max-panel-lag-days must be non-negative")
 
+    RESULTS.clear()
     config = load_config(args.config)
     configure_logging("ERROR")
     raw_dir = config.resolve_path(config.paths.raw_dir)
@@ -1378,29 +1564,18 @@ def main() -> int:
     # ---------------------------------------------------------------- cache
     cache_dir = raw_dir / "coinmarketcap" / "history"
     cache_files = sorted(cache_dir.glob("*.json"))
-    corrupt: list[str] = []
-    empty: list[str] = []
-    windows: dict[int, list[tuple[int, int]]] = {}
-    last_print: dict[int, pd.Timestamp] = {}
-    for path in cache_files:
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            corrupt.append(path.name)
-            continue
-        if not payload:
-            empty.append(path.name)
-            continue
-        coin_id, start_ts, end_ts = path.stem.split("_")
-        windows.setdefault(int(coin_id), []).append((int(start_ts), int(end_ts)))
-        opened = [
-            str(row.get("timeOpen"))[:10]
-            for row in payload
-            if isinstance(row, dict) and row.get("timeOpen")
-        ]
-        if opened:
-            newest = pd.Timestamp(max(opened))
-            last_print[int(coin_id)] = max(newest, last_print.get(int(coin_id), newest))
+    cmc_audit_cache = Path(
+        os.environ.get("ATLAS20_CMC_AUDIT_CACHE_PATH")
+        or (Path(tempfile.gettempdir()) / f"atlas20_cmc_audit_cache_{os.getuid()}.json")
+    )
+    (
+        corrupt,
+        empty,
+        windows,
+        last_print,
+        (supply_ok, supply_detail),
+        max_cap_by_date_coin,
+    ) = _scan_cmc_cache_single_pass(cache_files, cache_path=cmc_audit_cache)
 
     check(
         "cmc cache: every file parses",
@@ -1432,6 +1607,9 @@ def main() -> int:
         f"{len(windows)} coins with cached history",
     )
 
+    binance_floor = float(config.providers.binance.min_daily_dollar_volume)
+    thin_rows: list[str] = []
+    covered_pairs: set[str] = set()
     for venue, label in (("gateio", "Gate.io"), ("binance", "Binance")):
         venue_dir = raw_dir / venue / "candles"
         venue_files = sorted(venue_dir.glob("*.json")) if venue_dir.exists() else []
@@ -1445,6 +1623,23 @@ def main() -> int:
                 continue
             if not payload or not isinstance(payload, list):
                 venue_empty.append(path.name)
+                continue
+            if venue == "binance":
+                liquid_days = 0
+                for row in payload:
+                    if not isinstance(row, (list, tuple)) or len(row) < 8:
+                        continue
+                    try:
+                        volume = float(row[7])
+                    except (TypeError, ValueError):
+                        continue
+                    if volume >= binance_floor:
+                        liquid_days += 1
+                        break
+                if liquid_days:
+                    covered_pairs.add(path.stem.split("_", 1)[0])
+                else:
+                    thin_rows.append(path.name)
         check(
             f"{venue} cache: every file parses",
             not venue_corrupt,
@@ -1457,14 +1652,6 @@ def main() -> int:
                 f"{len(venue_files)} files, empty={venue_empty[:5]}",
             )
         else:
-            # Binance legitimately answers [] for a pair it does not carry
-            # (BGB, HTX, KCS, OKB, CRO) or one it delisted before the cached
-            # window opens (XMR, EOS). Caching that negative result on purpose
-            # keeps the daily refresh from re-asking for a name that will never
-            # appear. The failure mode worth catching is the opposite one: a
-            # venue-wide block or outage would answer [] for *every* pair and
-            # silently remove the venue's vote, so require most cached pairs to
-            # carry data.
             carried = len(venue_files) - len(venue_empty)
             check(
                 f"{venue} cache: venue-wide empty responses are ruled out",
@@ -1478,39 +1665,6 @@ def main() -> int:
             f"{len(venue_files)} cached pair window(s) from {label}",
         )
 
-    # A venue vote is evidence only when the day behind it traded.  The
-    # retired Binance.US feed proved the cost of counting a $2/day print: it
-    # disagreed with CMC by double digits and blocked healthy assets.  The
-    # floor is applied when the candles are read, so the invariant to audit is
-    # that the newest *certifying* day of every pair clears it.
-    binance_floor = float(config.providers.binance.min_daily_dollar_volume)
-    binance_dir = raw_dir / "binance" / "candles"
-    thin_rows: list[str] = []
-    covered_pairs: set[str] = set()
-    for path in sorted(binance_dir.glob("*.json")) if binance_dir.exists() else []:
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            continue
-        if not isinstance(payload, list) or not payload:
-            continue
-        latest_row: list | None = None
-        liquid_days = 0
-        for row in payload:
-            if not isinstance(row, (list, tuple)) or len(row) < 8:
-                continue
-            try:
-                volume = float(row[7])
-            except (TypeError, ValueError):
-                continue
-            if volume >= binance_floor:
-                liquid_days += 1
-                if latest_row is None or int(row[0]) > int(latest_row[0]):
-                    latest_row = list(row)
-        if liquid_days:
-            covered_pairs.add(path.stem.split("_", 1)[0])
-        else:
-            thin_rows.append(path.name)
     check(
         "binance cache: every cached pair has a day above the volume floor",
         not thin_rows,
@@ -1614,7 +1768,6 @@ def main() -> int:
     # a deduplicated, order-of-magnitude sanity bound instead, while the
     # point-in-time rank check below proves every member uses the same-day CMC
     # market cap itself.
-    supply_ok, supply_detail = cmc_market_cap_supply_report(cache_files)
     check(
         "provider: market cap is usable and plausible against price x supply",
         supply_ok,
@@ -1881,52 +2034,29 @@ def main() -> int:
     for symbol, coin_id in config.universe.cmc_symbol_aliases.items():
         symbol_by_id.setdefault(int(coin_id), str(symbol).upper())
 
-    cap_frames: list[pd.DataFrame] = []
-    for path in cache_files:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-        rows = payload if isinstance(payload, list) else (payload.get("quotes") or [])
-        coin_id = int(path.stem.split("_", 1)[0])
-        records = [
-            {
-                "date": str(row.get("timeOpen"))[:10],
-                "cmc_id": coin_id,
-                "symbol": symbol_by_id.get(coin_id, str(coin_id)),
-                "market_cap": (row.get("quote") or {}).get("marketCap"),
-            }
-            for row in rows
-            if isinstance(row, dict)
-        ]
-        if records:
-            cap_frames.append(pd.DataFrame(records))
-
+    audit_date_strs = {pd.Timestamp(day).strftime("%Y-%m-%d") for day in audit_dates}
     missing_members: dict[str, int] = {}
-    if cap_frames:
-        caps = pd.concat(cap_frames, ignore_index=True)
-        caps = caps[caps["market_cap"].notna() & (caps["market_cap"] > 0)]
-        caps["date"] = pd.to_datetime(caps["date"])
-        caps = caps.sort_values("market_cap", ascending=False).drop_duplicates(
-            ["date", "cmc_id"]
-        )
-        caps["rank"] = caps.groupby("date").cumcount() + 1
-        true_top = caps[caps["rank"] <= config.universe.universe_size]
-        # Only decision dates matter: those are the days a strategy actually
-        # picks a portfolio. That is the same set every universe check uses -
-        # each configured rebalance frequency plus every day, because the
-        # phase-momentum champion re-ranks daily - not a sampled grid.
-        true_top = true_top[true_top["date"].isin(set(audit_dates))]
-        # Compare against the *panel*, not the ranked universe. A coin that is
-        # in the panel but fails the liquidity/turnover gate was filtered for
-        # tradability on purpose and the next name was promoted deliberately.
-        # Only a name the panel cannot carry at all is a survivorship hole.
-        panel_symbols = {str(value).upper() for value in panel["symbol"].unique()}
-        absent = true_top[~true_top["symbol"].str.upper().isin(panel_symbols)]
-        missing_members = {
-            str(k): int(v)
-            for k, v in absent.groupby("symbol")
-            .size()
-            .sort_values(ascending=False)
-            .items()
-        }
+    if max_cap_by_date_coin:
+        filtered_caps = [
+            (day, cid, symbol_by_id.get(cid, str(cid)), cap_val)
+            for (day, cid), cap_val in max_cap_by_date_coin.items()
+            if day in audit_date_strs
+        ]
+        if filtered_caps:
+            caps = pd.DataFrame(
+                filtered_caps, columns=["date", "cmc_id", "symbol", "market_cap"]
+            ).sort_values("market_cap", ascending=False)
+            caps["rank"] = caps.groupby("date").cumcount() + 1
+            true_top = caps[caps["rank"] <= config.universe.universe_size]
+            panel_symbols = {str(value).upper() for value in panel["symbol"].unique()}
+            absent = true_top[~true_top["symbol"].str.upper().isin(panel_symbols)]
+            missing_members = {
+                str(k): int(v)
+                for k, v in absent.groupby("symbol")
+                .size()
+                .sort_values(ascending=False)
+                .items()
+            }
 
     survivorship_ok, survivorship_detail = survivorship_verdict(
         missing_members, config.universe.cmc_policy_exclusions
@@ -2036,7 +2166,9 @@ def main() -> int:
     )
 
     fresh, freshness_detail = panel_freshness(
-        market.price.index.max(), end_date=config.end_date
+        market.price.index.max(),
+        end_date=config.end_date,
+        max_lag_days=int(args.max_panel_lag_days),
     )
     check(
         "freshness: panel reaches the latest completed UTC day", fresh, freshness_detail

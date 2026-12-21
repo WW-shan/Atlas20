@@ -16,7 +16,10 @@ from datetime import date, datetime, time, timedelta, timezone
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
+import tempfile
+import time as time_module
 from typing import Any, Iterable
 
 import numpy as np
@@ -30,6 +33,7 @@ from atlas20.derivatives.funding_cadence import (
 UTC = timezone.utc
 DEFAULT_EXECUTION_UTC = time(1, 5)
 DEFAULT_FUNDING_STALE_HOURS = 12.0
+_RECENT_WRITE_GUARD_NS = 2_000_000_000
 
 
 def _normalise_text(value: object) -> str:
@@ -72,7 +76,17 @@ def _as_utc(value: object) -> datetime:
         stamp = stamp.tz_localize("UTC")
     else:
         stamp = stamp.tz_convert("UTC")
-    return stamp.to_pydatetime()
+    py_dt: datetime = stamp.to_pydatetime()
+    return py_dt
+
+
+def _opt_float(value: object) -> float:
+    if value is None:
+        return float("nan")
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return float("nan")
 
 
 def required_last_mark_time(
@@ -95,7 +109,9 @@ def required_last_mark_time(
     return pd.Timestamp(last_completed, tz=UTC) + pd.Timedelta(hours=23)
 
 
-def _file_sha256(path: Path) -> str | None:
+def _file_sha256(path: Path, *, cache: GateSafeAuditCache | None = None) -> str | None:
+    if cache is not None:
+        return cache.maybe_sha256(path)
     if not path.is_file():
         return None
     digest = hashlib.sha256()
@@ -103,6 +119,479 @@ def _file_sha256(path: Path) -> str | None:
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+class GateSafeAuditCache:
+    """Stat-verified file summary and SHA-256 cache for ``audit_derivatives_data``.
+
+    Caches ONLY immutable per-file structural summaries and SHA-256 digests
+    keyed by ``(resolved_path, st_size, st_mtime_ns, st_ctime_ns, st_ino)``
+    (with an extra content-hash guard whenever a file's ``mtime`` is within 2
+    seconds of wall-clock ``now``, preventing coarse-filesystem tick races in
+    rapid unit tests).  Every ``now``/``publication_now``-dependent gate and
+    every contract/symbol-map/manifest/publication check runs LIVE on every
+    call, preserving 100% of ``DataAuditReport.checks`` and byte-for-byte
+    ``provenance["fingerprint"]`` equality.
+    """
+
+    def __init__(
+        self,
+        cache_path: Path | str | None = None,
+        *,
+        enabled: bool = True,
+    ) -> None:
+        self.enabled = bool(enabled)
+        self.cache_path = (
+            Path(cache_path) if (cache_path is not None and self.enabled) else None
+        )
+        self.store: dict[str, dict[str, Any]] = {}
+        self.dirty = False
+        if self.enabled and self.cache_path is not None and self.cache_path.is_file():
+            try:
+                loaded = json.loads(self.cache_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    self.store = loaded
+            except (OSError, json.JSONDecodeError):
+                self.store = {}
+
+    def save(self) -> None:
+        if not self.enabled or self.cache_path is None or not self.dirty:
+            return
+        try:
+            self.cache_path.parent.mkdir(parents=True, exist_ok=True)
+            fd, tmp_name = tempfile.mkstemp(
+                dir=self.cache_path.parent,
+                prefix=f".{self.cache_path.name}.",
+                suffix=".tmp",
+            )
+            os.close(fd)
+            tmp = Path(tmp_name)
+            try:
+                tmp.write_text(
+                    json.dumps(self.store, separators=(",", ":")),
+                    encoding="utf-8",
+                )
+                os.replace(tmp, self.cache_path)
+                self.dirty = False
+            finally:
+                tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    @staticmethod
+    def _stat_sig(path: Path) -> tuple[list[int], bool]:
+        st = path.stat()
+        sig = [st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino]
+        recent = abs(time_module.time_ns() - st.st_mtime_ns) < _RECENT_WRITE_GUARD_NS
+        return sig, recent
+
+    def sha256(self, path: Path) -> str:
+        if not self.enabled:
+            h = hashlib.sha256()
+            with path.open("rb") as handle:
+                for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                    h.update(chunk)
+            return h.hexdigest()
+        resolved = str(path.resolve())
+        key = f"sha::{resolved}"
+        sig, recent = self._stat_sig(path)
+        entry = self.store.get(key)
+        if not recent and entry is not None and entry.get("sig") == sig:
+            return str(entry["val"])
+        h = hashlib.sha256()
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                h.update(chunk)
+        val = h.hexdigest()
+        if entry is None or entry.get("sig") != sig or entry.get("val") != val:
+            self.store[key] = {"sig": sig, "val": val}
+            self.dirty = True
+        return val
+
+    def maybe_sha256(self, path: Path) -> str | None:
+        if not path.is_file():
+            return None
+        try:
+            return self.sha256(path)
+        except OSError:
+            return None
+
+    def _entry_key_token(self, path: Path) -> list[Any]:
+        sig, recent = self._stat_sig(path)
+        if recent:
+            return [*sig, self.sha256(path)]
+        return sig
+
+    def pub_identity(self, path: Path) -> str:
+        if not self.enabled:
+            return _funding_publication_data_identity(path)
+        resolved = str(path.resolve())
+        key = f"pubid::{resolved}"
+        token = self._entry_key_token(path)
+        entry = self.store.get(key)
+        if entry is not None and entry.get("sig") == token:
+            return str(entry["val"])
+        val = _funding_publication_data_identity(path)
+        self.store[key] = {"sig": token, "val": val}
+        self.dirty = True
+        return val
+
+    def panel_summary(self, path: Path) -> dict[str, Any] | None:
+        if not path.is_file():
+            return None
+        resolved = str(path.resolve())
+        key = f"panel_v2::{resolved}"
+        if self.enabled:
+            try:
+                token = self._entry_key_token(path)
+            except OSError:
+                return None
+            entry = self.store.get(key)
+            if entry is not None and entry.get("sig") == token:
+                cached_val = entry.get("val")
+                return dict(cached_val) if isinstance(cached_val, dict) else None
+        else:
+            token = []
+        try:
+            frame = pd.read_csv(path)
+        except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+            val: dict[str, Any] = {"readable": False, "error": str(exc)}
+            self.store[key] = {"sig": token, "val": val}
+            self.dirty = True
+            return val
+        required = {"date", "coin_id", "symbol", "price", "volume_usd", "market_cap"}
+        missing = sorted(required.difference(frame.columns))
+        if missing:
+            val = {"readable": True, "missing_cols": missing}
+            self.store[key] = {"sig": token, "val": val}
+            self.dirty = True
+            return val
+
+        work = frame.copy()
+        try:
+            work["date"] = pd.to_datetime(
+                work["date"], utc=True, format="ISO8601"
+            ).dt.normalize()
+        except (TypeError, ValueError):
+            work["date"] = pd.to_datetime(
+                work["date"], utc=True, format="mixed", errors="coerce"
+            ).dt.normalize()
+        work["coin_id"] = [_normalise_text(v) for v in work["coin_id"]]
+        work["symbol"] = [_normalise_text(v).upper() for v in work["symbol"]]
+        invalid_coin_id_count = int(work["coin_id"].eq("").sum())
+        invalid_symbol_count = int(work["symbol"].eq("").sum())
+        for col in ("price", "volume_usd", "market_cap"):
+            work[col] = pd.to_numeric(work[col], errors="coerce")
+        invalid_date = work["date"].isna()
+        invalid_date_count = int(invalid_date.sum())
+        work = work.loc[~invalid_date]
+        duplicate_count = int(work.duplicated(["date", "coin_id"], keep=False).sum())
+
+        if work.empty:
+            val = {
+                "readable": True,
+                "missing_cols": [],
+                "empty": True,
+                "invalid_coin_id_count": invalid_coin_id_count,
+                "invalid_symbol_count": invalid_symbol_count,
+                "invalid_date_count": invalid_date_count,
+                "duplicate_count": duplicate_count,
+            }
+            self.store[key] = {"sig": token, "val": val}
+            self.dirty = True
+            return val
+
+        prices = work["price"].to_numpy(dtype=float)
+        vols = work["volume_usd"].to_numpy(dtype=float)
+        caps = work["market_cap"].to_numpy(dtype=float)
+        invalid_price = ~np.isfinite(prices) | (prices <= 0.0)
+        invalid_vol = ~np.isfinite(vols) | (vols < 0.0)
+        invalid_cap = ~np.isfinite(caps) | (caps <= 0.0)
+        latest_ts = work["date"].max()
+        latest_mask = work["date"].eq(latest_ts).to_numpy()
+        latest_price_bad = int(invalid_price[latest_mask].sum())
+        latest_vol_bad = int(invalid_vol[latest_mask].sum())
+        latest_cap_bad = int(invalid_cap[latest_mask].sum())
+        hist_invalid_cap = invalid_cap & ~latest_mask
+        valid_cap_coins = set(work.loc[~invalid_cap, "coin_id"])
+        hist_invalid_coins = set(work.loc[hist_invalid_cap, "coin_id"])
+        unbacked_cap_coins = sorted(hist_invalid_coins.difference(valid_cap_coins))
+
+        by_day_counts = {
+            str(day_ts.date()): int(cnt)
+            for day_ts, cnt in work.groupby("date")["coin_id"].nunique().items()
+        }
+        latest_df = (
+            work.sort_values(["date", "coin_id"], kind="stable")
+            .drop_duplicates("coin_id", keep="last")
+            .set_index("coin_id")
+        )
+        latest_symbols = {
+            str(cid): _normalise_text(sym).upper()
+            for cid, sym in latest_df["symbol"].items()
+        }
+        val = {
+            "readable": True,
+            "missing_cols": [],
+            "empty": False,
+            "invalid_coin_id_count": invalid_coin_id_count,
+            "invalid_symbol_count": invalid_symbol_count,
+            "invalid_date_count": invalid_date_count,
+            "duplicate_count": duplicate_count,
+            "max_day_iso": str(latest_ts.date()),
+            "invalid_price_count": int(invalid_price.sum()),
+            "invalid_vol_count": int(invalid_vol.sum()),
+            "invalid_cap_count": int(invalid_cap.sum()),
+            "latest_price_bad": latest_price_bad,
+            "latest_vol_bad": latest_vol_bad,
+            "latest_cap_bad": latest_cap_bad,
+            "unbacked_cap_coins": unbacked_cap_coins,
+            "by_day_counts": by_day_counts,
+            "latest_symbols": latest_symbols,
+        }
+        self.store[key] = {"sig": token, "val": val}
+        self.dirty = True
+        return val
+
+    def candle_summary(self, path: Path) -> dict[str, Any]:
+        resolved = str(path.resolve())
+        key = f"candle_v2::{resolved}"
+        if self.enabled:
+            token = self._entry_key_token(path)
+            entry = self.store.get(key)
+            if entry is not None and entry.get("sig") == token:
+                cached_val = entry.get("val")
+                if isinstance(cached_val, dict):
+                    return dict(cached_val)
+        else:
+            token = []
+        try:
+            frame = pd.read_csv(path)
+        except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+            val: dict[str, Any] = {"readable": False, "error": str(exc)}
+            self.store[key] = {"sig": token, "val": val}
+            self.dirty = True
+            return val
+        missing = sorted(
+            {
+                "open_time",
+                "open",
+                "high",
+                "low",
+                "close",
+                "volume",
+                "quote_volume",
+            }.difference(frame.columns)
+        )
+        if missing:
+            val = {"readable": True, "missing_cols": missing}
+            self.store[key] = {"sig": token, "val": val}
+            self.dirty = True
+            return val
+
+        try:
+            stamps = pd.to_datetime(frame["open_time"], utc=True, format="ISO8601")
+        except (TypeError, ValueError):
+            stamps = pd.to_datetime(
+                frame["open_time"], utc=True, format="mixed", errors="coerce"
+            )
+        num_cols = ["open", "high", "low", "close", "volume", "quote_volume"]
+        if all(pd.api.types.is_numeric_dtype(frame[col]) for col in num_cols):
+            numeric = frame.loc[:, num_cols].astype(float)
+        else:
+            numeric = frame.loc[:, num_cols].apply(pd.to_numeric, errors="coerce")
+        num_arr = numeric.to_numpy(dtype=float)
+        valid = stamps.notna().to_numpy() & np.isfinite(num_arr).all(axis=1)
+        invalid_row_count = int((~valid).sum())
+        valid_stamps = stamps.loc[valid].reset_index(drop=True)
+        monotonic = bool(valid_stamps.is_monotonic_increasing)
+        non_hourly = valid_stamps[valid_stamps != valid_stamps.dt.floor("h")]
+        non_hourly_count = int(len(non_hourly))
+        first_non_hourly = str(non_hourly.iloc[0]) if non_hourly_count else None
+
+        valid_num = num_arr[valid]
+        idx = pd.DatetimeIndex(valid_stamps)
+        if not monotonic:
+            order = np.argsort(idx.as_unit("ns").asi8, kind="mergesort")
+            idx = idx[order]
+            valid_num = valid_num[order]
+        duplicate_count = int(idx.duplicated(keep=False).sum())
+
+        if len(idx) == 0:
+            val = {
+                "readable": True,
+                "missing_cols": [],
+                "empty": True,
+                "invalid_row_count": invalid_row_count,
+                "monotonic": monotonic,
+                "non_hourly_count": non_hourly_count,
+                "first_non_hourly": first_non_hourly,
+                "duplicate_count": duplicate_count,
+            }
+            self.store[key] = {"sig": token, "val": val}
+            self.dirty = True
+            return val
+
+        invalid_price = bool((valid_num[:, :4] <= 0.0).any())
+        o_a, h_a, l_a, c_a = (
+            valid_num[:, 0],
+            valid_num[:, 1],
+            valid_num[:, 2],
+            valid_num[:, 3],
+        )
+        invalid_ohlc = bool(
+            (h_a < np.maximum(np.maximum(o_a, c_a), l_a)).any()
+            or (l_a > np.minimum(np.minimum(o_a, c_a), h_a)).any()
+        )
+        invalid_vol_count = int((valid_num[:, 4:] < 0.0).any(axis=1).sum())
+        last_ts = pd.Timestamp(idx[-1])
+        first_ts = pd.Timestamp(idx[0])
+        recent_idx = idx[idx >= last_ts - pd.Timedelta(days=1)]
+        if len(recent_idx) > 1:
+            max_gap = float(
+                (np.diff(recent_idx.as_unit("ns").asi8) / 3_600_000_000_000.0).max()
+            )
+        else:
+            max_gap = 1.0
+        tail_cutoff = last_ts - pd.Timedelta(days=14)
+        tail_bars_iso = [str(pd.Timestamp(ts)) for ts in idx[idx >= tail_cutoff]]
+        val = {
+            "readable": True,
+            "missing_cols": [],
+            "empty": False,
+            "invalid_row_count": invalid_row_count,
+            "monotonic": monotonic,
+            "non_hourly_count": non_hourly_count,
+            "first_non_hourly": first_non_hourly,
+            "duplicate_count": duplicate_count,
+            "invalid_price": invalid_price,
+            "invalid_ohlc": invalid_ohlc,
+            "invalid_vol_count": invalid_vol_count,
+            "first_iso": str(first_ts),
+            "last_iso": str(last_ts),
+            "max_recent_gap_hours": max_gap,
+            "tail_cutoff_iso": str(tail_cutoff),
+            "tail_bars_iso": tail_bars_iso,
+        }
+        self.store[key] = {"sig": token, "val": val}
+        self.dirty = True
+        return val
+
+    def funding_summary(self, path: Path) -> dict[str, Any]:
+        resolved = str(path.resolve())
+        key = f"fund_v2::{resolved}"
+        if self.enabled:
+            token = self._entry_key_token(path)
+            entry = self.store.get(key)
+            if entry is not None and entry.get("sig") == token:
+                cached_val = entry.get("val")
+                if isinstance(cached_val, dict):
+                    return dict(cached_val)
+        else:
+            token = []
+        try:
+            frame = pd.read_csv(path)
+        except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+            val: dict[str, Any] = {"readable": False, "error": str(exc)}
+            self.store[key] = {"sig": token, "val": val}
+            self.dirty = True
+            return val
+        if not {"funding_time", "funding_rate"}.issubset(frame.columns):
+            val = {"readable": True, "has_req_cols": False}
+            self.store[key] = {"sig": token, "val": val}
+            self.dirty = True
+            return val
+        has_symbol_col = "symbol" in frame.columns
+        observed_symbols = (
+            sorted(
+                {
+                    str(v).strip().upper()
+                    for v in frame["symbol"].dropna().unique()
+                    if str(v).strip()
+                }
+            )
+            if has_symbol_col
+            else []
+        )
+        try:
+            stamps = pd.to_datetime(frame["funding_time"], utc=True, format="ISO8601")
+        except (TypeError, ValueError):
+            stamps = pd.to_datetime(
+                frame["funding_time"], utc=True, format="mixed", errors="coerce"
+            )
+        rates = pd.to_numeric(frame["funding_rate"], errors="coerce")
+        rates_arr = rates.to_numpy(dtype=float)
+        valid = stamps.notna().to_numpy() & np.isfinite(rates_arr)
+        invalid_row_count = int((~valid).sum())
+        valid_stamps = stamps.loc[valid].reset_index(drop=True)
+        monotonic = bool(valid_stamps.is_monotonic_increasing)
+        idx = pd.DatetimeIndex(valid_stamps)
+        valid_rates = rates_arr[valid]
+        order = np.argsort(idx.as_unit("ns").asi8, kind="mergesort")
+        idx = idx[order]
+        valid_rates = valid_rates[order]
+        duplicate_count = int(idx.duplicated().sum())
+        row_count = int(len(idx))
+        max_abs_rate = float(np.abs(valid_rates).max()) if row_count else None
+        first_iso = str(pd.Timestamp(idx[0])) if row_count else None
+        last_iso = str(pd.Timestamp(idx[-1])) if row_count else None
+        last_rate = float(valid_rates[-1]) if row_count else None
+        clean_ns = idx.as_unit("ns").asi8.tolist()
+        val = {
+            "readable": True,
+            "has_req_cols": True,
+            "has_symbol_col": has_symbol_col,
+            "observed_symbols": observed_symbols,
+            "invalid_row_count": invalid_row_count,
+            "monotonic": monotonic,
+            "duplicate_count": duplicate_count,
+            "row_count": row_count,
+            "max_abs_rate": max_abs_rate,
+            "first_iso": first_iso,
+            "last_iso": last_iso,
+            "last_rate": last_rate,
+            "clean_ns": clean_ns,
+        }
+        self.store[key] = {"sig": token, "val": val}
+        self.dirty = True
+        return val
+
+    def audit(
+        self,
+        raw_dir: str | Path,
+        panel_path: str | Path,
+        symbol_map_path: str | Path | None = None,
+        manifest_path: str | Path | None = None,
+        **kwargs: Any,
+    ) -> DataAuditReport:
+        return audit_derivatives_data(
+            raw_dir,
+            panel_path,
+            symbol_map_path,
+            manifest_path,
+            cache=self,
+            **kwargs,
+        )
+
+
+_DEFAULT_AUDIT_CACHE: GateSafeAuditCache | None = None
+_DEFAULT_AUDIT_CACHE_PATH: Path | None = None
+
+
+def default_audit_cache_path() -> Path:
+    configured = os.environ.get("ATLAS20_AUDIT_CACHE_PATH")
+    if configured:
+        return Path(configured)
+    return Path(tempfile.gettempdir()) / f"atlas20_gate_safe_audit_cache_{os.getuid()}.json"
+
+
+def default_audit_cache() -> GateSafeAuditCache:
+    global _DEFAULT_AUDIT_CACHE, _DEFAULT_AUDIT_CACHE_PATH
+    target_path = default_audit_cache_path()
+    if _DEFAULT_AUDIT_CACHE is None or _DEFAULT_AUDIT_CACHE_PATH != target_path:
+        _DEFAULT_AUDIT_CACHE = GateSafeAuditCache(target_path)
+        _DEFAULT_AUDIT_CACHE_PATH = target_path
+    return _DEFAULT_AUDIT_CACHE
 
 
 def _tree_fingerprint(paths: Iterable[Path], *, root: Path | None = None) -> str | None:
@@ -458,6 +947,7 @@ def _check_funding_publication(
     actual_rate: float,
     declared_interval: float,
     now: datetime,
+    cache: GateSafeAuditCache | None = None,
 ) -> None:
     """Verify that this funding snapshot was observed after its last print."""
 
@@ -470,7 +960,7 @@ def _check_funding_publication(
         )
         return
 
-    expected_hash = _file_sha256(funding_path)
+    expected_hash = _file_sha256(funding_path, cache=cache)
     observed_hash = str(entry.get("funding_sha256") or "")
     _check(
         report,
@@ -503,10 +993,7 @@ def _check_funding_publication(
         ),
     )
 
-    try:
-        reported_lag = float(entry.get("publication_lag_seconds"))
-    except (TypeError, ValueError):
-        reported_lag = float("nan")
+    reported_lag = _opt_float(entry.get("publication_lag_seconds"))
     actual_lag = (
         (_as_utc(verified_at) - _as_utc(actual_last)).total_seconds()
         if not pd.isna(verified_at)
@@ -533,20 +1020,14 @@ def _check_funding_publication(
         ),
     )
 
-    try:
-        evidence_rate = float(entry.get("funding_rate"))
-    except (TypeError, ValueError):
-        evidence_rate = float("nan")
+    evidence_rate = _opt_float(entry.get("funding_rate"))
     relation = str(entry.get("rate_relation") or "").strip().lower()
-    current_settlement: pd.Timestamp | pd.NaT
+    current_settlement: pd.Timestamp | Any
     try:
         current_settlement = pd.Timestamp(entry.get("current_settlement_time"))
     except (TypeError, ValueError):
         current_settlement = pd.NaT
-    try:
-        current_rate = float(entry.get("current_funding_rate"))
-    except (TypeError, ValueError):
-        current_rate = float("nan")
+    current_rate = _opt_float(entry.get("current_funding_rate"))
     current_rate_ok = True
     if (
         not pd.isna(current_settlement)
@@ -574,10 +1055,7 @@ def _check_funding_publication(
         ),
     )
 
-    try:
-        api_interval = float(entry.get("api_interval_hours"))
-    except (TypeError, ValueError):
-        api_interval = float("nan")
+    api_interval = _opt_float(entry.get("api_interval_hours"))
     interval_ok = bool(
         np.isfinite(declared_interval)
         and np.isfinite(api_interval)
@@ -609,6 +1087,7 @@ def _read_funding(
     now: datetime,
     publication_now: datetime,
     frozen_boundary: bool = False,
+    cache: GateSafeAuditCache | None = None,
 ) -> dict[str, dict[str, Any]]:
     manifest_path = raw_dir / "funding_manifest.json"
     manifest_payload: object = None
@@ -660,15 +1139,16 @@ def _read_funding(
         if not path.is_file():
             _check(report, f"funding.{asset}.exists", False, f"missing {path}")
             continue
-        try:
-            frame = pd.read_csv(path)
-        except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
-            _check(report, f"funding.{asset}.readable", False, str(exc))
+        fs = cache.funding_summary(path) if cache is not None else None
+        if fs is None:
+            fs = GateSafeAuditCache(None).funding_summary(path)
+        if not fs.get("readable", False):
+            _check(report, f"funding.{asset}.readable", False, str(fs.get("error") or "unreadable"))
             continue
-        if not {"funding_time", "funding_rate"}.issubset(frame.columns):
+        if not fs.get("has_req_cols", False):
             _check(report, f"funding.{asset}.columns", False, "missing funding_time/funding_rate")
             continue
-        if "symbol" not in frame.columns:
+        if not fs.get("has_symbol_col", False):
             _check(
                 report,
                 f"funding.{asset}.symbol",
@@ -678,51 +1158,47 @@ def _read_funding(
             )
         else:
             expected_symbol = str(row.get("bitget_symbol") or "").strip().upper()
-            observed_symbols = {
-                str(value).strip().upper()
-                for value in frame["symbol"].dropna().unique()
-                if str(value).strip()
-            }
+            observed_symbols_list: list[str] = list(fs.get("observed_symbols") or [])
             _check(
                 report,
                 f"funding.{asset}.symbol",
                 bool(expected_symbol)
-                and observed_symbols == {expected_symbol},
+                and set(observed_symbols_list) == {expected_symbol},
                 (
-                    f"symbol mismatch: file={sorted(observed_symbols)} "
+                    f"symbol mismatch: file={observed_symbols_list} "
                     f"map={expected_symbol or '<missing>'}"
                 ),
             )
-        stamps = pd.to_datetime(frame["funding_time"], utc=True, format="mixed", errors="coerce")
-        rates = pd.to_numeric(frame["funding_rate"], errors="coerce")
-        valid = stamps.notna() & rates.notna() & np.isfinite(rates.to_numpy(dtype=float))
-        _check(report, f"funding.{asset}.valid_rows", bool(valid.all()), f"{int((~valid).sum())} invalid row(s)")
-        valid_stamps = stamps.loc[valid].reset_index(drop=True)
+        invalid_rows = int(fs.get("invalid_row_count") or 0)
+        _check(report, f"funding.{asset}.valid_rows", invalid_rows == 0, f"{invalid_rows} invalid row(s)")
         _check(
             report,
             f"funding.{asset}.monotonic",
-            bool(valid_stamps.is_monotonic_increasing),
+            bool(fs.get("monotonic", False)),
             "funding_time is not monotonic",
         )
-        clean = pd.DataFrame({"funding_time": stamps[valid], "funding_rate": rates[valid]}).sort_values("funding_time")
-        _check(report, f"funding.{asset}.unique_time", not clean["funding_time"].duplicated().any(), f"{int(clean['funding_time'].duplicated().sum())} duplicate timestamp(s)")
-        if not clean.empty:
-            max_abs_rate = float(clean["funding_rate"].abs().max())
+        dup_count = int(fs.get("duplicate_count") or 0)
+        _check(
+            report,
+            f"funding.{asset}.unique_time",
+            dup_count == 0,
+            f"{dup_count} duplicate timestamp(s)",
+        )
+        clean_ns: list[int] = list(fs.get("clean_ns") or [])
+        clean_times = pd.DatetimeIndex(clean_ns, tz="UTC")
+        row_count = int(fs.get("row_count") or 0)
+        if row_count > 0:
+            max_abs_rate = float(fs.get("max_abs_rate") or 0.0)
             _check(
                 report,
                 f"funding.{asset}.rate_sanity",
                 np.isfinite(max_abs_rate) and max_abs_rate <= 0.10,
                 f"max |funding_rate|={max_abs_rate:.6g} exceeds 10% per settlement",
             )
-        last = clean["funding_time"].max() if not clean.empty else pd.NaT
+        last = pd.Timestamp(fs["last_iso"]) if fs.get("last_iso") else pd.NaT
         _check(
             report,
             f"funding.{asset}.no_future",
-            # A replay or retrospective monitor audits against a frozen
-            # boundary, while the cumulative funding cache legitimately
-            # contains newer published rows.  Treat those rows as archived
-            # history in that mode; a live audit still rejects a timestamp
-            # materially ahead of its own clock.
             bool(
                 pd.isna(last)
                 or _as_utc(last) <= _as_utc(now) + pd.Timedelta(hours=1)
@@ -747,8 +1223,8 @@ def _read_funding(
         interval = float(pd.to_numeric(row.get("fund_interval"), errors="coerce")) if pd.notna(row.get("fund_interval")) else float("nan")
         if asset.lower() in required_funding_assets:
             actual_rate = (
-                float(clean.sort_values("funding_time")["funding_rate"].iloc[-1])
-                if not clean.empty
+                float(fs["last_rate"])
+                if fs.get("last_rate") is not None
                 else float("nan")
             )
             _check_funding_publication(
@@ -760,22 +1236,17 @@ def _read_funding(
                 actual_rate=actual_rate,
                 declared_interval=interval,
                 now=publication_now,
+                cache=cache,
             )
         observed_interval: float | None = None
         interval_history_matches = False
         symbol_key = str(row.get("bitget_symbol") or "").strip().upper()
         allowed_intervals = snapshot_funding_intervals.get(symbol_key)
-        if np.isfinite(interval) and interval > 0.0 and len(clean) >= 2:
-            # The current contract snapshot only proves today's interval.
-            # Retained historical snapshots under contract_snapshots/ prove
-            # legitimate dynamic venue cadence switches (e.g. Bitget switching
-            # 4h -> 1h during extreme funding).  Without snapshot evidence of
-            # another cadence, every adjacent gap must strictly match the
-            # declared interval.
+        if np.isfinite(interval) and interval > 0.0 and row_count >= 2:
             now_utc = pd.Timestamp(_as_utc(now))
             cutoff = now_utc - pd.Timedelta(hours=1.0)
             analysis = analyze_funding_cadence(
-                pd.DatetimeIndex(clean["funding_time"]),
+                clean_times,
                 declared_interval_hours=interval,
                 allowed_intervals_hours=allowed_intervals,
                 now=now_utc,
@@ -796,7 +1267,7 @@ def _read_funding(
                     f"observed gap(s) {list(analysis.off_grid_gaps[:5])} are not multiples of "
                     f"declared {allowed_label}; interval may have changed"
                     if analysis.off_grid_gaps
-                    else f"all {len(clean) - 1} observed gaps are multiples of {allowed_label}"
+                    else f"all {row_count - 1} observed gaps are multiples of {allowed_label}"
                 ),
             )
             if not interval_history_matches:
@@ -815,12 +1286,12 @@ def _read_funding(
                     for seg in analysis.segments
                 )
                 history_detail = (
-                    f"all {len(clean) - 1} gaps match snapshot-proven cadence regimes "
+                    f"all {row_count - 1} gaps match snapshot-proven cadence regimes "
                     f"{regime_desc} (current {interval:g}h)"
                 )
             else:
                 history_detail = (
-                    f"all {len(clean) - 1} gaps match the declared {interval:g}h cadence"
+                    f"all {row_count - 1} gaps match the declared {interval:g}h cadence"
                 )
             _check(
                 report,
@@ -841,21 +1312,14 @@ def _read_funding(
                     f"funding gap {analysis.recent_largest_gap_hours:.2f}h exceeds interval {bound:.2f}h",
                 )
 
-            # A last-row freshness check alone cannot prove that every
-            # settlement was present: an old tail can look "fresh enough" for a
-            # slow interval while a settlement inside the live window is
-            # missing.  Build the expected schedule from the first observed
-            # leg through the last settlement that should already be published
-            # and prove every timestamp exists.  This is applied to the legs
-            # that can actually be held, not to the whole watchlist.
-            if asset.lower() in required_funding_assets and not clean.empty:
-                first = pd.Timestamp(clean["funding_time"].min())
+            if asset.lower() in required_funding_assets and row_count > 0:
+                first = pd.Timestamp(clean_times[0])
                 if cutoff >= first:
                     missing = list(analysis.missing_settlements)
                     expected_last = (
                         missing[-1]
                         if missing
-                        else pd.Timestamp(clean["funding_time"].max())
+                        else pd.Timestamp(clean_times[-1])
                     )
                     _check(
                         report,
@@ -868,12 +1332,6 @@ def _read_funding(
                             else f"all expected settlements present through {expected_last}"
                         ),
                     )
-        # Freshness is a same-snapshot property, not a wall-clock-only
-        # property.  A panel and funding tree fetched just before the next
-        # settlement are internally consistent; the execution gate separately
-        # proves that the snapshot was captured recently enough for this run.
-        # Otherwise every 01:05 run with a 00:00 settlement would fail the
-        # freshness bound while settlement coverage correctly demands the row.
         stale = False
         if pd.isna(last):
             stale = True
@@ -883,10 +1341,6 @@ def _read_funding(
                 stale_hours, interval if np.isfinite(interval) else 0.0
             )
         if asset.lower() in required_funding_assets:
-            # The required-leg settlement schedule above is the hard proof.
-            # An informational freshness warning can diagnose an old cache,
-            # but must not duplicate or contradict a complete settlement
-            # calendar at the current execution instant.
             _check(
                 report,
                 f"funding.{asset}.fresh",
@@ -907,7 +1361,7 @@ def _read_funding(
         publication_entry = publication_assets.get(asset)
         summary[asset] = {
             "last": None if pd.isna(last) else str(last),
-            "rows": int(len(clean)),
+            "rows": row_count,
             "stale": bool(stale),
             "observed_interval_hours": observed_interval,
             "interval_matches_contract": interval_history_matches,
@@ -968,6 +1422,426 @@ def _historical_assets_without_mark_coverage(
     return future
 
 
+def _audit_candle_file(
+    report: DataAuditReport,
+    *,
+    candle_path: Path,
+    check_prefix: str,
+    label: str,
+    moment: datetime,
+    historical_panel_day: date | None,
+    execution_utc: time,
+    cache: GateSafeAuditCache,
+) -> pd.Timestamp | None:
+    """Audit one mark or market candle CSV using stat-cached static summaries + live ``moment`` gates."""
+
+    cs = cache.candle_summary(candle_path) if historical_panel_day is None else None
+    if cs is not None and not cs.get("readable", False):
+        _check(report, f"{check_prefix}.readable", False, str(cs.get("error") or "unreadable"))
+        return None
+    if cs is not None and cs.get("missing_cols"):
+        missing = list(cs["missing_cols"])
+        _check(report, f"{check_prefix}.columns", False, f"missing columns {missing}")
+        return None
+    if cs is not None and cs.get("empty", False):
+        _check(report, f"{check_prefix}.columns", True, "required OHLCV columns present")
+        _check(
+            report,
+            f"{check_prefix}.valid_rows",
+            int(cs["invalid_row_count"]) == 0,
+            f"{int(cs['invalid_row_count'])} invalid row(s)",
+        )
+        _check(
+            report,
+            f"{check_prefix}.monotonic",
+            bool(cs["monotonic"]),
+            f"{label} open_time is not monotonic",
+        )
+        _check(
+            report,
+            f"{check_prefix}.hour_grid",
+            int(cs["non_hourly_count"]) == 0,
+            (
+                f"{int(cs['non_hourly_count'])} non-hourly {label} open_time row(s), "
+                f"first {cs['first_non_hourly']}"
+                if int(cs["non_hourly_count"])
+                else f"all {label} timestamps are on the UTC hour"
+            ),
+        )
+        _check(
+            report,
+            f"{check_prefix}.unique_time",
+            int(cs["duplicate_count"]) == 0,
+            f"{int(cs['duplicate_count'])} duplicate {label} timestamp(s)",
+        )
+        _check(report, f"{check_prefix}.no_future", True, f"0 future {label} timestamp(s)")
+        _check(report, f"{check_prefix}.positive", True, "non-positive OHLC value")
+        _check(report, f"{check_prefix}.ohlc", True, "invalid OHLC relationship")
+        _check(report, f"{check_prefix}.volume", True, f"0 invalid {label} volume row(s)")
+        return None
+
+    if cs is not None:
+        last_cached = pd.Timestamp(cs["last_iso"])
+        required_last = required_last_mark_time(moment, execution_utc=execution_utc)
+        tail_cutoff = pd.Timestamp(cs["tail_cutoff_iso"])
+        if last_cached <= pd.Timestamp(moment) and required_last >= tail_cutoff:
+            _check(report, f"{check_prefix}.columns", True, "required OHLCV columns present")
+            inv_rows = int(cs["invalid_row_count"])
+            _check(report, f"{check_prefix}.valid_rows", inv_rows == 0, f"{inv_rows} invalid row(s)")
+            _check(
+                report,
+                f"{check_prefix}.monotonic",
+                bool(cs["monotonic"]),
+                f"{label} open_time is not monotonic",
+            )
+            nh_cnt = int(cs["non_hourly_count"])
+            _check(
+                report,
+                f"{check_prefix}.hour_grid",
+                nh_cnt == 0,
+                (
+                    f"{nh_cnt} non-hourly {label} open_time row(s), first {cs['first_non_hourly']}"
+                    if nh_cnt
+                    else f"all {label} timestamps are on the UTC hour"
+                ),
+            )
+            dup_cnt = int(cs["duplicate_count"])
+            _check(
+                report,
+                f"{check_prefix}.unique_time",
+                dup_cnt == 0,
+                f"{dup_cnt} duplicate {label} timestamp(s)",
+            )
+            _check(report, f"{check_prefix}.no_future", True, f"0 future {label} timestamp(s)")
+            _check(
+                report,
+                f"{check_prefix}.positive",
+                not bool(cs["invalid_price"]),
+                "non-positive OHLC value",
+            )
+            _check(
+                report,
+                f"{check_prefix}.ohlc",
+                not bool(cs["invalid_ohlc"]),
+                "invalid OHLC relationship",
+            )
+            inv_vol = int(cs["invalid_vol_count"])
+            _check(
+                report,
+                f"{check_prefix}.volume",
+                inv_vol == 0,
+                f"{inv_vol} invalid {label} volume row(s)",
+            )
+            _check(
+                report,
+                f"{check_prefix}.last_bar",
+                last_cached >= required_last,
+                f"last {label} {last_cached} is before required {required_last}",
+            )
+            required_bar_present = str(required_last) in set(cs["tail_bars_iso"])
+            _check(
+                report,
+                f"{check_prefix}.required_bar",
+                required_bar_present,
+                f"required {label} bar {required_last} "
+                + ("present" if required_bar_present else "is missing"),
+            )
+            max_gap = float(cs["max_recent_gap_hours"])
+            _check(
+                report,
+                f"{check_prefix}.recent_gap",
+                max_gap <= 1.01,
+                f"max recent gap {max_gap:.2f}h",
+            )
+            return last_cached
+
+    try:
+        frame = pd.read_csv(candle_path)
+    except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+        _check(report, f"{check_prefix}.readable", False, str(exc))
+        return None
+    missing = sorted(
+        {
+            "open_time",
+            "open",
+            "high",
+            "low",
+            "close",
+            "volume",
+            "quote_volume",
+        }.difference(frame.columns)
+    )
+    _check(
+        report,
+        f"{check_prefix}.columns",
+        not missing,
+        f"missing columns {missing}" if missing else "required OHLCV columns present",
+    )
+    if missing:
+        return None
+    stamps = pd.to_datetime(frame["open_time"], utc=True, format="mixed", errors="coerce")
+    numeric = frame.loc[:, ["open", "high", "low", "close", "volume", "quote_volume"]].apply(
+        pd.to_numeric, errors="coerce"
+    )
+    valid = stamps.notna() & np.isfinite(numeric.to_numpy(dtype=float)).all(axis=1)
+    _check(report, f"{check_prefix}.valid_rows", bool(valid.all()), f"{int((~valid).sum())} invalid row(s)")
+    valid_stamps = stamps.loc[valid].reset_index(drop=True)
+    _check(
+        report,
+        f"{check_prefix}.monotonic",
+        bool(valid_stamps.is_monotonic_increasing),
+        f"{label} open_time is not monotonic",
+    )
+    non_hourly = valid_stamps[valid_stamps != valid_stamps.dt.floor("h")]
+    _check(
+        report,
+        f"{check_prefix}.hour_grid",
+        non_hourly.empty,
+        (
+            f"{len(non_hourly)} non-hourly {label} open_time row(s), "
+            f"first {non_hourly.iloc[0]}"
+            if not non_hourly.empty
+            else f"all {label} timestamps are on the UTC hour"
+        ),
+    )
+    clean = numeric.loc[valid].copy()
+    clean.index = pd.DatetimeIndex(stamps.loc[valid])
+    clean = clean.sort_index()
+    duplicate = clean.index.duplicated(keep=False)
+    _check(
+        report,
+        f"{check_prefix}.unique_time",
+        not duplicate.any(),
+        f"{int(duplicate.sum())} duplicate {label} timestamp(s)",
+    )
+    future = clean.index > pd.Timestamp(moment)
+    if historical_panel_day is not None:
+        clean = clean.loc[~future].copy()
+    else:
+        _check(
+            report,
+            f"{check_prefix}.no_future",
+            not future.any(),
+            f"{int(future.sum())} future {label} timestamp(s)",
+        )
+    invalid_price = (clean.loc[:, ["open", "high", "low", "close"]] <= 0.0).any().any()
+    invalid_ohlc = bool(
+        (clean["high"] < clean[["open", "close", "low"]].max(axis=1)).any()
+        or (clean["low"] > clean[["open", "close", "high"]].min(axis=1)).any()
+    )
+    _check(report, f"{check_prefix}.positive", not invalid_price, "non-positive OHLC value")
+    _check(report, f"{check_prefix}.ohlc", not invalid_ohlc, "invalid OHLC relationship")
+    invalid_volume = (clean.loc[:, ["volume", "quote_volume"]] < 0.0).any(axis=1)
+    _check(
+        report,
+        f"{check_prefix}.volume",
+        not invalid_volume.any(),
+        f"{int(invalid_volume.sum())} invalid {label} volume row(s)",
+    )
+    if clean.empty:
+        return None
+    last = pd.Timestamp(clean.index.max())
+    required_last = (
+        pd.Timestamp(historical_panel_day, tz="UTC") + pd.Timedelta(hours=23)
+        if historical_panel_day is not None
+        else required_last_mark_time(moment, execution_utc=execution_utc)
+    )
+    _check(
+        report,
+        f"{check_prefix}.last_bar",
+        last >= required_last,
+        f"last {label} {last} is before required {required_last}",
+    )
+    required_bar_present = required_last in clean.index
+    _check(
+        report,
+        f"{check_prefix}.required_bar",
+        required_bar_present,
+        f"required {label} bar {required_last} "
+        + ("present" if required_bar_present else "is missing"),
+    )
+    recent = clean.loc[clean.index >= last - pd.Timedelta(days=1)]
+    gaps = recent.index.to_series().diff().dropna().dt.total_seconds().div(3600.0)
+    max_gap = float(gaps.max()) if not gaps.empty else 1.0
+    _check(report, f"{check_prefix}.recent_gap", max_gap <= 1.01, f"max recent gap {max_gap:.2f}h")
+    return last
+
+
+def _audit_panel_with_cache(
+    panel_file: Path,
+    symbol_map: pd.DataFrame | None,
+    report: DataAuditReport,
+    *,
+    moment: datetime,
+    expected_panel_day: date | None,
+    historical_panel_day: date | None,
+    min_panel_assets: int,
+    cache: GateSafeAuditCache,
+) -> None:
+    if expected_panel_day is not None and historical_panel_day is not None:
+        raise ValueError(
+            "expected_panel_day and historical_panel_day are mutually exclusive"
+        )
+    if historical_panel_day is None:
+        if not panel_file.is_file():
+            _check(report, "panel.exists", False, f"missing panel {panel_file}")
+            return
+        ps = cache.panel_summary(panel_file)
+        if ps is not None:
+            if not ps.get("readable", False):
+                _check(report, "panel.readable", False, str(ps.get("error") or "unreadable"))
+                return
+            missing_cols = list(ps.get("missing_cols") or [])
+            _check(
+                report,
+                "panel.columns",
+                not missing_cols,
+                f"missing columns {missing_cols}" if missing_cols else "all required columns present",
+            )
+            if missing_cols:
+                return
+            max_day_iso = ps.get("max_day_iso")
+            has_future = (
+                max_day_iso is not None
+                and pd.Timestamp(str(max_day_iso)) > pd.Timestamp(moment).normalize().tz_localize(None)
+            )
+            if not has_future:
+                inv_cid = int(ps.get("invalid_coin_id_count") or 0)
+                inv_sym = int(ps.get("invalid_symbol_count") or 0)
+                inv_dt = int(ps.get("invalid_date_count") or 0)
+                dup_cnt = int(ps.get("duplicate_count") or 0)
+                _check(report, "panel.valid_coin_ids", inv_cid == 0, f"{inv_cid} missing/non-finite coin id row(s)")
+                _check(report, "panel.valid_symbols", inv_sym == 0, f"{inv_sym} missing/non-finite symbol row(s)")
+                _check(report, "panel.valid_dates", inv_dt == 0, f"{inv_dt} invalid date row(s)")
+                _check(report, "panel.unique_date_asset", dup_cnt == 0, f"{dup_cnt} duplicate (date, coin_id) row(s)")
+                if not ps.get("empty", False):
+                    _check(report, "panel.no_future_dates", True, "0 future row(s)")
+                    inv_price = int(ps.get("invalid_price_count") or 0)
+                    inv_vol = int(ps.get("invalid_vol_count") or 0)
+                    inv_cap = int(ps.get("invalid_cap_count") or 0)
+                    lat_price_bad = int(ps.get("latest_price_bad") or 0)
+                    lat_vol_bad = int(ps.get("latest_vol_bad") or 0)
+                    lat_cap_bad = int(ps.get("latest_cap_bad") or 0)
+                    unbacked = list(ps.get("unbacked_cap_coins") or [])
+                    _check(report, "panel.valid_price", inv_price == 0, f"{inv_price} non-positive/non-finite price row(s)", hard=False)
+                    _check(report, "panel.valid_volume", inv_vol == 0, f"{inv_vol} negative/non-finite volume row(s)", hard=False)
+                    market_cap_ok = lat_cap_bad == 0 and not unbacked
+                    if lat_cap_bad > 0:
+                        market_cap_detail = f"{lat_cap_bad} invalid latest market-cap row(s)"
+                    elif inv_cap > 0:
+                        market_cap_detail = (
+                            f"{inv_cap} historical market-cap row(s) are unrankable; "
+                            "all latest rows and affected assets retain a real positive cap"
+                        )
+                    else:
+                        market_cap_detail = "all market-cap rows are positive and finite"
+                    _check(report, "panel.valid_market_cap", market_cap_ok, market_cap_detail, hard=False)
+                    _check(report, "panel.latest_price", lat_price_bad == 0, f"{lat_price_bad} non-positive/non-finite latest price row(s)")
+                    _check(report, "panel.latest_volume", lat_vol_bad == 0, f"{lat_vol_bad} negative/non-finite latest volume row(s)")
+                    _check(report, "panel.latest_market_cap", lat_cap_bad == 0, f"{lat_cap_bad} non-positive/non-finite latest market-cap row(s)")
+
+                if symbol_map is not None:
+                    latest_symbols: dict[str, str] = dict(ps.get("latest_symbols") or {})
+                    mapped = symbol_map.drop_duplicates("coin_id", keep="last").set_index("coin_id", drop=False)
+                    missing_mapped = sorted(set(latest_symbols).difference(mapped.index.astype(str)))
+                    _check(
+                        report,
+                        "symbol_map.latest_panel_coverage",
+                        not missing_mapped,
+                        f"latest panel asset(s) absent from symbol map: {missing_mapped}"
+                        if missing_mapped
+                        else "all latest panel assets mapped",
+                    )
+                    drift: list[str] = []
+                    for coin_id, panel_symbol in latest_symbols.items():
+                        if coin_id not in mapped.index:
+                            continue
+                        row = mapped.loc[coin_id]
+                        mapped_symbol = str(row.get("panel_symbol") or "").strip().upper()
+                        if panel_symbol != mapped_symbol:
+                            drift.append(f"{coin_id}:{mapped_symbol or '<missing>'}->{panel_symbol or '<missing>'}")
+                    _check(
+                        report,
+                        "symbol_map.latest_panel_symbols",
+                        not drift,
+                        "panel symbol drift: " + ", ".join(sorted(drift)) if drift else "panel symbols current",
+                    )
+
+                if not ps.get("empty", False) and max_day_iso is not None:
+                    latest = date.fromisoformat(str(max_day_iso))
+                    audited_day = (
+                        expected_panel_day
+                        if expected_panel_day is not None
+                        else moment.date() - timedelta(days=1)
+                    )
+                    _check(
+                        report,
+                        "panel.last_completed_day",
+                        latest == audited_day,
+                        f"panel does not reach the last completed UTC day {audited_day} (latest {latest})"
+                        if latest != audited_day
+                        else f"panel reaches {audited_day}",
+                    )
+                    by_day_counts = ps.get("by_day_counts") or {}
+                    audited_assets = int(by_day_counts.get(str(audited_day), 0))
+                    _check(
+                        report,
+                        "panel.min_assets",
+                        audited_assets >= int(min_panel_assets),
+                        f"{audited_assets} asset(s) on {audited_day}, require {min_panel_assets}",
+                    )
+                    report.summary["panel_latest"] = str(latest)
+                    report.summary["panel_latest_assets"] = int(by_day_counts.get(str(latest), 0))
+                    report.summary["panel_audited_day"] = str(audited_day)
+                    report.summary["panel_audited_day_assets"] = audited_assets
+                return
+
+    panel = _read_panel(
+        panel_file, report, moment, historical=historical_panel_day is not None
+    )
+    if panel is not None and symbol_map is not None:
+        _check_panel_symbol_alignment(panel, symbol_map, report)
+    if panel is not None and not panel.empty:
+        latest = panel["date"].max().date()
+        if historical_panel_day is not None:
+            audited_day = historical_panel_day
+            present = bool((panel["date"] == pd.Timestamp(audited_day, tz="UTC")).any())
+            _check(
+                report,
+                "panel.historical_day_present",
+                present,
+                f"panel does not contain historical day {audited_day}",
+            )
+        else:
+            audited_day = (
+                expected_panel_day
+                if expected_panel_day is not None
+                else moment.date() - timedelta(days=1)
+            )
+            _check(
+                report,
+                "panel.last_completed_day",
+                latest == audited_day,
+                f"panel does not reach the last completed UTC day {audited_day} (latest {latest})"
+                if latest != audited_day
+                else f"panel reaches {audited_day}",
+            )
+        audited = panel.loc[panel["date"] == pd.Timestamp(audited_day, tz="UTC")]
+        audited_assets = int(audited["coin_id"].nunique())
+        _check(
+            report,
+            "panel.min_assets",
+            audited_assets >= int(min_panel_assets),
+            f"{audited_assets} asset(s) on {audited_day}, require {min_panel_assets}",
+        )
+        report.summary["panel_latest"] = str(latest)
+        report.summary["panel_latest_assets"] = int(
+            panel.loc[panel["date"] == pd.Timestamp(latest, tz="UTC"), "coin_id"].nunique()
+        )
+        report.summary["panel_audited_day"] = str(audited_day)
+        report.summary["panel_audited_day_assets"] = audited_assets
+
+
 def audit_derivatives_data(
     raw_dir: str | Path,
     panel_path: str | Path,
@@ -984,15 +1858,26 @@ def audit_derivatives_data(
     required_leverage: float = 2.0,
     required_funding_assets: Iterable[str] | None = None,
     require_all_funding_fresh: bool = False,
+    require_market_candles: bool | None = None,
     execution_utc: time = DEFAULT_EXECUTION_UTC,
     funding_stale_hours: float = DEFAULT_FUNDING_STALE_HOURS,
     publication_now: datetime | None = None,
+    cache: GateSafeAuditCache | bool | None = None,
+    cache_path: str | Path | None = None,
 ) -> DataAuditReport:
-    """Audit one live derivatives data snapshot without changing any file."""
+    """Audit one live derivatives data snapshot without changing any data file."""
 
     raw = Path(raw_dir)
     panel_file = Path(panel_path)
     symbol_file = Path(symbol_map_path) if symbol_map_path is not None else raw / "symbol_map.csv"
+    if isinstance(cache, GateSafeAuditCache):
+        active_cache = cache
+    elif cache is False:
+        active_cache = GateSafeAuditCache(None, enabled=False)
+    elif cache_path is not None:
+        active_cache = GateSafeAuditCache(cache_path)
+    else:
+        active_cache = default_audit_cache()
     moment = _as_utc(now or datetime.now(UTC))
     required_moment = _as_utc(required_through) if required_through is not None else moment
     publication_moment = _as_utc(publication_now or datetime.now(UTC))
@@ -1018,6 +1903,26 @@ def audit_derivatives_data(
             else required_leverage_assets
         )
     }
+    manifest_obj: dict[str, Any] | None = None
+    if manifest_path is not None and Path(manifest_path).is_file():
+        try:
+            parsed_manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+            if isinstance(parsed_manifest, dict):
+                manifest_obj = parsed_manifest
+        except (OSError, json.JSONDecodeError):
+            manifest_obj = None
+    market_required = (
+        bool(require_market_candles)
+        if require_market_candles is not None
+        else bool(
+            manifest_obj is not None
+            and (
+                str(manifest_obj.get("fill_price_source") or "") == "bitget_market_1h_open"
+                or bool(manifest_obj.get("market_fill_fingerprint"))
+            )
+        )
+    )
+
     report = DataAuditReport(passed=False)
     report.summary["now"] = moment.isoformat()
     report.summary["publication_now"] = publication_moment.isoformat()
@@ -1030,66 +1935,23 @@ def audit_derivatives_data(
             tzinfo=UTC,
         )
     report.summary["required_through"] = required_moment.isoformat()
-    panel = _read_panel(panel_file, report, moment, historical=historical_panel_day is not None)
     symbol_map = _read_symbol_map(symbol_file, report)
     contracts = _read_contracts(raw / "contracts.json", report)
-    if panel is not None and symbol_map is not None:
-        _check_panel_symbol_alignment(panel, symbol_map, report)
-    if panel is not None and not panel.empty:
-        if expected_panel_day is not None and historical_panel_day is not None:
-            raise ValueError(
-                "expected_panel_day and historical_panel_day are mutually exclusive"
-            )
-        latest = panel["date"].max().date()
-        if historical_panel_day is not None:
-            # A historical replay only needs the requested completed day to be
-            # present in the current, cumulative panel.  It must not reject a
-            # newer panel: that would make every archived-date audit fail once
-            # the daily refresh advances.  The live exact-day gate below stays
-            # unchanged.
-            audited_day = historical_panel_day
-            present = bool(
-                (panel["date"] == pd.Timestamp(audited_day, tz="UTC")).any()
-            )
-            _check(
-                report,
-                "panel.historical_day_present",
-                present,
-                f"panel does not contain historical day {audited_day}",
-            )
-        else:
-            audited_day = (
-                expected_panel_day
-                if expected_panel_day is not None
-                else moment.date() - timedelta(days=1)
-            )
-            _check(
-                report,
-                "panel.last_completed_day",
-                latest == audited_day,
-                f"panel does not reach the last completed UTC day {audited_day} (latest {latest})"
-                if latest != audited_day
-                else f"panel reaches {audited_day}",
-            )
-        audited = panel.loc[
-            panel["date"] == pd.Timestamp(audited_day, tz="UTC")
-        ]
-        audited_assets = int(audited["coin_id"].nunique())
-        _check(
-            report,
-            "panel.min_assets",
-            audited_assets >= int(min_panel_assets),
-            f"{audited_assets} asset(s) on {audited_day}, require {min_panel_assets}",
-        )
-        report.summary["panel_latest"] = str(latest)
-        report.summary["panel_latest_assets"] = int(
-            panel.loc[panel["date"] == pd.Timestamp(latest, tz="UTC"), "coin_id"].nunique()
-        )
-        report.summary["panel_audited_day"] = str(audited_day)
-        report.summary["panel_audited_day_assets"] = audited_assets
+    _audit_panel_with_cache(
+        panel_file,
+        symbol_map,
+        report,
+        moment=moment,
+        expected_panel_day=expected_panel_day,
+        historical_panel_day=historical_panel_day,
+        min_panel_assets=min_panel_assets,
+        cache=active_cache,
+    )
 
-    marks: dict[str, pd.DataFrame] = {}
+    mark_lasts: dict[str, pd.Timestamp] = {}
+    market_lasts: dict[str, pd.Timestamp] = {}
     mark_paths: list[Path] = []
+    market_paths: list[Path] = []
     uncovered_assets: set[str] = set()
     if symbol_map is not None and historical_panel_day is not None:
         uncovered_assets = _historical_assets_without_mark_coverage(
@@ -1148,16 +2010,13 @@ def audit_derivatives_data(
                     and contract_symbol == f"{contract_base}{contract_quote}",
                     f"symbol={contract_symbol or 'missing'} vs baseCoin+quoteCoin={contract_base or '?'}+{contract_quote or '?'}",
                 )
-                try:
-                    min_lever = float(contract.get("minLever"))
-                    max_lever = float(contract.get("maxLever"))
-                    min_qty = float(contract.get("minTradeNum"))
-                    min_usdt = float(contract.get("minTradeUSDT"))
-                    step = float(contract.get("sizeMultiplier"))
-                    taker = float(contract.get("takerFeeRate"))
-                    interval = float(contract.get("fundInterval"))
-                except (TypeError, ValueError):
-                    min_lever = max_lever = min_qty = min_usdt = step = taker = interval = float("nan")
+                min_lever = _opt_float(contract.get("minLever"))
+                max_lever = _opt_float(contract.get("maxLever"))
+                min_qty = _opt_float(contract.get("minTradeNum"))
+                min_usdt = _opt_float(contract.get("minTradeUSDT"))
+                step = _opt_float(contract.get("sizeMultiplier"))
+                taker = _opt_float(contract.get("takerFeeRate"))
+                interval = _opt_float(contract.get("fundInterval"))
                 _check(report, f"contracts.{asset}.normal", status == "normal", f"status={status or 'missing'}")
                 _check(report, f"contracts.{asset}.perpetual", kind == "perpetual", f"type={kind or 'missing'}")
                 _check(report, f"contracts.{asset}.two_x", np.isfinite(min_lever) and np.isfinite(max_lever) and min_lever <= 2.0 <= max_lever, f"leverage range {min_lever:g}..{max_lever:g}" if np.isfinite(min_lever) and np.isfinite(max_lever) else "missing leverage")
@@ -1177,19 +2036,12 @@ def audit_derivatives_data(
                     )
                 _check(report, f"contracts.{asset}.steps", all(np.isfinite(v) and v > 0.0 for v in (min_qty, min_usdt, step, interval)), "min quantity/notional, size step and funding interval must be positive")
                 _check(report, f"contracts.{asset}.taker_fee", np.isfinite(taker) and taker >= 0.0, f"taker fee={taker:g}" if np.isfinite(taker) else "missing taker fee")
-                # The symbol map drives the offline engine's quantity rounding
-                # and funding calendar.  If those fields drift from the venue
-                # contract snapshot, a backtest can be quantized against one
-                # exchange rule while the live executor uses another.
                 for map_key, contract_key, contract_value in (
                     ("fund_interval", "fundInterval", interval),
                     ("min_trade_usdt", "minTradeUSDT", min_usdt),
                     ("size_multiplier", "sizeMultiplier", step),
                 ):
-                    try:
-                        mapped_value = float(row.get(map_key))
-                    except (TypeError, ValueError):
-                        mapped_value = float("nan")
+                    mapped_value = _opt_float(row.get(map_key))
                     _check(
                         report,
                         f"contracts.{asset}.{map_key}_matches",
@@ -1208,108 +2060,51 @@ def audit_derivatives_data(
             mark_paths.append(mark_path)
             if not mark_path.is_file():
                 _check(report, f"marks.{asset}.exists", False, f"missing {mark_path}")
-                continue
-            try:
-                frame = pd.read_csv(mark_path)
-            except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
-                _check(report, f"marks.{asset}.readable", False, str(exc))
-                continue
-            missing = sorted(
-                {
-                    "open_time",
-                    "open",
-                    "high",
-                    "low",
-                    "close",
-                    "volume",
-                    "quote_volume",
-                }.difference(frame.columns)
-            )
-            _check(report, f"marks.{asset}.columns", not missing, f"missing columns {missing}" if missing else "required OHLCV columns present")
-            if missing:
-                continue
-            stamps = pd.to_datetime(frame["open_time"], utc=True, format="mixed", errors="coerce")
-            numeric = frame.loc[:, ["open", "high", "low", "close", "volume", "quote_volume"]].apply(pd.to_numeric, errors="coerce")
-            valid = stamps.notna() & np.isfinite(
-                numeric.to_numpy(dtype=float)
-            ).all(axis=1)
-            _check(report, f"marks.{asset}.valid_rows", bool(valid.all()), f"{int((~valid).sum())} invalid row(s)")
-            valid_stamps = stamps.loc[valid].reset_index(drop=True)
-            _check(
-                report,
-                f"marks.{asset}.monotonic",
-                bool(valid_stamps.is_monotonic_increasing),
-                "mark open_time is not monotonic",
-            )
-            non_hourly = valid_stamps[valid_stamps != valid_stamps.dt.floor("h")]
-            _check(
-                report,
-                f"marks.{asset}.hour_grid",
-                non_hourly.empty,
-                (
-                    f"{len(non_hourly)} non-hourly mark open_time row(s), "
-                    f"first {non_hourly.iloc[0]}"
-                    if not non_hourly.empty
-                    else "all mark timestamps are on the UTC hour"
-                ),
-            )
-            clean = numeric.loc[valid].copy()
-            clean.index = pd.DatetimeIndex(stamps.loc[valid])
-            clean = clean.sort_index()
-            duplicate = clean.index.duplicated(keep=False)
-            _check(report, f"marks.{asset}.unique_time", not duplicate.any(), f"{int(duplicate.sum())} duplicate mark timestamp(s)")
-            future = clean.index > pd.Timestamp(moment)
-            if historical_panel_day is not None:
-                clean = clean.loc[~future].copy()
             else:
-                _check(report, f"marks.{asset}.no_future", not future.any(), f"{int(future.sum())} future mark timestamp(s)")
-            invalid_price = (
-                clean.loc[:, ["open", "high", "low", "close"]] <= 0.0
-            ).any().any()
-            invalid_ohlc = bool((clean["high"] < clean[["open", "close", "low"]].max(axis=1)).any() or (clean["low"] > clean[["open", "close", "high"]].min(axis=1)).any())
-            _check(report, f"marks.{asset}.positive", not invalid_price, "non-positive OHLC value")
-            _check(report, f"marks.{asset}.ohlc", not invalid_ohlc, "invalid OHLC relationship")
-            invalid_volume = (clean.loc[:, ["volume", "quote_volume"]] < 0.0).any(axis=1)
-            _check(
-                report,
-                f"marks.{asset}.volume",
-                not invalid_volume.any(),
-                f"{int(invalid_volume.sum())} invalid mark volume row(s)",
-            )
-            if not clean.empty:
-                last = pd.Timestamp(clean.index.max())
-                # At/after the fill minute the live chain can only have the
-                # last *completed* hourly bar; the 01:00 bar that starts at
-                # the same minute is used later by the retrospective engine,
-                # not by the live data refresh.  Requiring it here would make
-                # every 09:05 Beijing run fail until 02:00 UTC.
-                required_last = (
-                    pd.Timestamp(historical_panel_day, tz="UTC")
-                    + pd.Timedelta(hours=23)
-                    if historical_panel_day is not None
-                    else required_last_mark_time(
-                        moment,
-                        execution_utc=execution_utc,
-                    )
+                last_mark_ts = _audit_candle_file(
+                    report,
+                    candle_path=mark_path,
+                    check_prefix=f"marks.{asset}",
+                    label="mark",
+                    moment=moment,
+                    historical_panel_day=historical_panel_day,
+                    execution_utc=execution_utc,
+                    cache=active_cache,
                 )
-                _check(report, f"marks.{asset}.last_bar", last >= required_last, f"last mark {last} is before required {required_last}")
-                required_bar_present = required_last in clean.index
+                if last_mark_ts is not None:
+                    mark_lasts[asset] = last_mark_ts
+
+            market_path = raw / "candles" / f"{symbol}_market.csv"
+            if market_path.is_file():
+                market_paths.append(market_path)
+                last_market_ts = _audit_candle_file(
+                    report,
+                    candle_path=market_path,
+                    check_prefix=f"marks.{asset}.market",
+                    label="market",
+                    moment=moment,
+                    historical_panel_day=historical_panel_day,
+                    execution_utc=execution_utc,
+                    cache=active_cache,
+                )
+                if last_market_ts is not None:
+                    market_lasts[asset] = last_market_ts
+            elif market_required:
                 _check(
                     report,
-                    f"marks.{asset}.required_bar",
-                    required_bar_present,
-                    f"required mark bar {required_last} "
-                    + ("present" if required_bar_present else "is missing"),
+                    f"marks.{asset}.market_exists",
+                    False,
+                    f"missing {market_path}",
                 )
-                recent = clean.loc[clean.index >= last - pd.Timedelta(days=1)]
-                gaps = recent.index.to_series().diff().dropna().dt.total_seconds().div(3600.0)
-                max_gap = float(gaps.max()) if not gaps.empty else 1.0
-                _check(report, f"marks.{asset}.recent_gap", max_gap <= 1.01, f"max recent gap {max_gap:.2f}h")
-                marks[asset] = clean
+
     if mark_paths:
-        report.summary["mark_assets"] = len(marks)
-        if marks:
-            report.summary["last_mark"] = str(max(frame.index.max() for frame in marks.values()))
+        report.summary["mark_assets"] = len(mark_lasts)
+        if mark_lasts:
+            report.summary["last_mark"] = str(max(mark_lasts.values()))
+    if market_paths or market_required:
+        report.summary["market_assets"] = len(market_lasts)
+        if market_lasts:
+            report.summary["last_market"] = str(max(market_lasts.values()))
 
     funding_summary: dict[str, dict[str, Any]] = {}
     if symbol_map is not None:
@@ -1325,6 +2120,7 @@ def audit_derivatives_data(
             publication_now=publication_moment,
             frozen_boundary=historical_panel_day is not None
             or (required_through is not None and required_moment < moment),
+            cache=active_cache,
         )
     report.summary["funding"] = funding_summary
 
@@ -1341,7 +2137,7 @@ def audit_derivatives_data(
     ]
     provenance_paths = [path for path in files if path.is_file()]
     file_hashes = {
-        _provenance_name(path, raw): _file_sha256(path)
+        _provenance_name(path, raw): _file_sha256(path, cache=active_cache)
         for path in provenance_paths
     }
     fingerprint_paths = [
@@ -1351,13 +2147,12 @@ def audit_derivatives_data(
     ]
     publication_path = raw / "funding_publication.json"
     fingerprint_payload = "\n".join(
-        f"{_provenance_name(path, raw)}\0{_file_sha256(path)}"
+        f"{_provenance_name(path, raw)}\0{file_hashes[_provenance_name(path, raw)]}"
         for path in sorted(fingerprint_paths, key=lambda item: _provenance_name(item, raw))
     ).encode()
     if publication_path.is_file():
-        fingerprint_payload += (
-            f"\nfunding_publication.json\0{_funding_publication_data_identity(publication_path)}"
-        ).encode()
+        pub_id = active_cache.pub_identity(publication_path)
+        fingerprint_payload += f"\nfunding_publication.json\0{pub_id}".encode()
     report.provenance = {
         "raw_dir": str(raw),
         "panel_path": str(panel_file),
@@ -1369,8 +2164,28 @@ def audit_derivatives_data(
             else None
         ),
     }
+    if market_paths or market_required:
+        market_file_hashes = {
+            _provenance_name(path, raw): _file_sha256(path, cache=active_cache)
+            for path in market_paths
+            if path.is_file()
+        }
+        market_payload = "\n".join(
+            f"{name}\0{digest}"
+            for name, digest in sorted(market_file_hashes.items())
+            if digest is not None
+        ).encode()
+        report.provenance["market_files"] = market_file_hashes
+        report.provenance["market_fingerprint"] = (
+            "sha256:" + hashlib.sha256(market_payload).hexdigest()
+            if market_payload
+            else None
+        )
     if manifest_path is not None and Path(manifest_path).is_file():
-        report.provenance["manifest_sha256"] = _file_sha256(Path(manifest_path))
+        report.provenance["manifest_sha256"] = _file_sha256(
+            Path(manifest_path), cache=active_cache
+        )
+    active_cache.save()
     report.passed = not report.hard_failures
     report.summary["checks"] = len(report.checks)
     report.summary["hard_failures"] = len(report.hard_failures)
@@ -1378,4 +2193,11 @@ def audit_derivatives_data(
     return report
 
 
-__all__ = ["DataAuditReport", "audit_derivatives_data"]
+__all__ = [
+    "DataAuditReport",
+    "GateSafeAuditCache",
+    "audit_derivatives_data",
+    "default_audit_cache",
+    "default_audit_cache_path",
+    "required_last_mark_time",
+]

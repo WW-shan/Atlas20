@@ -16,10 +16,15 @@ import json
 import math
 from pathlib import Path
 
+import numpy as np
 import pandas as pd
 
 STANDARD_FUNDING_INTERVALS_HOURS: frozenset[float] = frozenset({1.0, 2.0, 4.0, 8.0})
 _MIN_HISTORICAL_REGIME_GAPS = 2
+_SNAPSHOT_INTERVALS_CACHE: dict[
+    tuple[str, tuple[tuple[str, int, int, int], ...]],
+    dict[str, frozenset[float]],
+] = {}
 
 
 @dataclass(frozen=True)
@@ -95,8 +100,23 @@ def load_snapshot_funding_intervals(raw_dir: Path) -> dict[str, set[float]]:
     if snapshot_dir.is_dir():
         paths.extend(sorted(snapshot_dir.glob("contracts_*.json")))
 
-    observed: dict[str, set[float]] = {}
+    sig_items: list[tuple[str, int, int, int]] = []
+    valid_paths: list[Path] = []
     for path in paths:
+        try:
+            st = path.stat()
+        except OSError:
+            continue
+        valid_paths.append(path)
+        sig_items.append((str(path.resolve()), st.st_size, st.st_mtime_ns, st.st_ino))
+
+    cache_key = (str(raw_path.resolve()), tuple(sig_items))
+    cached = _SNAPSHOT_INTERVALS_CACHE.get(cache_key)
+    if cached is not None:
+        return {symbol: set(intervals) for symbol, intervals in cached.items()}
+
+    observed: dict[str, set[float]] = {}
+    for path in valid_paths:
         try:
             payload = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
@@ -114,6 +134,12 @@ def load_snapshot_funding_intervals(raw_dir: Path) -> dict[str, set[float]]:
                 continue
             if math.isfinite(hours) and hours > 0.0:
                 observed.setdefault(symbol, set()).add(hours)
+
+    if len(_SNAPSHOT_INTERVALS_CACHE) >= 64:
+        _SNAPSHOT_INTERVALS_CACHE.clear()
+    _SNAPSHOT_INTERVALS_CACHE[cache_key] = {
+        symbol: frozenset(intervals) for symbol, intervals in observed.items()
+    }
     return observed
 
 
@@ -215,9 +241,19 @@ def analyze_funding_cadence(
     allowed = tuple(sorted(allowed_set))
     multi_regime_allowed = len(allowed) > 1
 
-    sorted_times = pd.DatetimeIndex(sorted(set(times)))
+    idx = pd.DatetimeIndex(times)
+    orig_tz = idx.tz
+    if idx.isna().any():
+        idx = idx.dropna()
+    utc_ns = (idx.tz_convert("UTC") if orig_tz is not None else idx).as_unit("ns").asi8
+    ns_unique = np.unique(utc_ns)
+    sorted_times = (
+        pd.DatetimeIndex(ns_unique, tz="UTC").tz_convert(orig_tz)
+        if orig_tz is not None
+        else pd.DatetimeIndex(ns_unique)
+    )
     if len(sorted_times) < 2:
-        missing = (
+        missing_single = (
             _tail_missing_settlements(
                 pd.Timestamp(sorted_times[-1]),
                 required_end=required_end,
@@ -240,42 +276,75 @@ def analyze_funding_cadence(
             recent_gap_ok=True,
             recent_largest_gap_hours=None,
             recent_allowed_max_hours=declared,
-            missing_settlements=missing,
+            missing_settlements=missing_single,
         )
 
-    gaps = [
-        float((pd.Timestamp(sorted_times[i]) - pd.Timestamp(sorted_times[i - 1])).total_seconds() / 3600.0)
-        for i in range(1, len(sorted_times))
-    ]
+    gaps_arr = np.diff(ns_unique) / 3_600_000_000_000.0
+    gaps = gaps_arr.tolist()
 
     if not multi_regime_allowed:
-        off_grid = tuple(
-            gap
-            for gap in gaps
-            if abs(gap / declared - round(gap / declared)) > 1e-9
-        )
+        ratios = gaps_arr / declared
+        off_mask = np.abs(ratios - np.round(ratios)) > 1e-9
+        off_grid = tuple(float(gap) for gap in gaps_arr[off_mask])
     else:
-        off_grid = tuple(
-            gap
-            for gap in gaps
-            if not any(
-                abs(gap / candidate - round(gap / candidate)) <= 1e-9
-                for candidate in allowed
-            )
-        )
+        ok_any = np.zeros(len(gaps_arr), dtype=bool)
+        for candidate in allowed:
+            ratios = gaps_arr / candidate
+            ok_any |= np.abs(ratios - np.round(ratios)) <= 1e-9
+        off_grid = tuple(float(gap) for gap in gaps_arr[~ok_any])
 
-    gap_minutes = [
-        int(round(gap * 60.0)) for gap in gaps if math.isfinite(gap) and gap > 0.0
-    ]
+    valid_pos = gaps_arr[np.isfinite(gaps_arr) & (gaps_arr > 0.0)]
     observed_interval: float | None = None
-    if gap_minutes:
-        observed_minutes = 0
-        for minutes in gap_minutes:
-            observed_minutes = math.gcd(observed_minutes, abs(minutes))
+    if valid_pos.size > 0:
+        mins = np.rint(valid_pos * 60.0).astype(np.int64)
+        observed_minutes = int(np.gcd.reduce(np.abs(mins)))
         if observed_minutes > 0:
             observed_interval = observed_minutes / 60.0
 
-    segments, off_cadence = _build_segments(sorted_times, gaps, allowed, tol=0.25)
+    segments: list[CadenceSegment] = []
+    off_cadence: list[float] = []
+    cur_matched: float | None = None
+    cur_start_idx = 0
+    cur_end_idx = 0
+    cur_count = 0
+    for index, gap in enumerate(gaps):
+        if not math.isfinite(gap) or gap <= 0.0:
+            off_cadence.append(float(gap))
+            continue
+        matched = _match_interval(gap, allowed, tol=0.25)
+        if matched is None:
+            off_cadence.append(float(gap))
+            continue
+        if (
+            cur_matched is not None
+            and math.isclose(cur_matched, matched, abs_tol=1e-9)
+            and cur_end_idx == index
+        ):
+            cur_end_idx = index + 1
+            cur_count += 1
+        else:
+            if cur_matched is not None:
+                segments.append(
+                    CadenceSegment(
+                        interval_hours=cur_matched,
+                        gap_count=cur_count,
+                        start=pd.Timestamp(sorted_times[cur_start_idx]),
+                        end=pd.Timestamp(sorted_times[cur_end_idx]),
+                    )
+                )
+            cur_matched = matched
+            cur_start_idx = index
+            cur_end_idx = index + 1
+            cur_count = 1
+    if cur_matched is not None:
+        segments.append(
+            CadenceSegment(
+                interval_hours=cur_matched,
+                gap_count=cur_count,
+                start=pd.Timestamp(sorted_times[cur_start_idx]),
+                end=pd.Timestamp(sorted_times[cur_end_idx]),
+            )
+        )
 
     isolated_regime_gaps: list[float] = []
     if multi_regime_allowed and len(segments) > 1:
@@ -329,13 +398,15 @@ def analyze_funding_cadence(
     recent_allowed_max: float | None = declared
     if now is not None:
         recent_cutoff = pd.Timestamp(now) - pd.Timedelta(days=recent_window_days)
-        recent_pairs = [
-            (pd.Timestamp(sorted_times[i - 1]), pd.Timestamp(sorted_times[i]), gaps[i - 1])
-            for i in range(1, len(sorted_times))
-            if pd.Timestamp(sorted_times[i - 1]) >= recent_cutoff
-        ]
-        if recent_pairs:
-            recent_largest_gap = max(gap for _, _, gap in recent_pairs)
+        cutoff_ns = (
+            recent_cutoff.tz_convert("UTC").as_unit("ns").value
+            if recent_cutoff.tzinfo is not None
+            else recent_cutoff.as_unit("ns").value
+        )
+        rec_idx = int(np.searchsorted(ns_unique[:-1], cutoff_ns, side="left"))
+        if rec_idx < len(gaps_arr):
+            rec_gaps = gaps_arr[rec_idx:]
+            recent_largest_gap = float(rec_gaps.max())
             if not multi_regime_allowed:
                 recent_allowed_max = declared
                 recent_gap_ok = recent_largest_gap <= declared + 0.01
@@ -352,8 +423,8 @@ def analyze_funding_cadence(
                     not off_cadence
                     and not isolated_regime_gaps
                     and all(
-                        _match_interval(gap, allowed, tol=0.01) is not None
-                        for _, _, gap in recent_pairs
+                        _match_interval(float(gap), allowed, tol=0.01) is not None
+                        for gap in rec_gaps
                     )
                 )
 
@@ -374,12 +445,16 @@ def analyze_funding_cadence(
                         end=expected_last,
                         freq=pd.Timedelta(hours=declared),
                     )
-                    observed_set = set(sorted_times)
-                    missing.extend(
-                        pd.Timestamp(stamp)
-                        for stamp in expected
-                        if pd.Timestamp(stamp) not in observed_set
+                    expected_ns = (
+                        expected.tz_convert("UTC").as_unit("ns").asi8
+                        if expected.tz is not None
+                        else expected.as_unit("ns").asi8
                     )
+                    present_mask = np.isin(expected_ns, ns_unique, assume_unique=True)
+                    if not present_mask.all():
+                        missing.extend(
+                            pd.Timestamp(stamp) for stamp in expected[~present_mask]
+                        )
     else:
         # Check internal missing timestamps wherever an off-cadence gap occurred
         # and then check tail completeness at the current declared interval.

@@ -20,6 +20,7 @@ PROTECT_SCRIPT = ROOT / "ops" / "protect_live_logs.sh"
 LOG_NAMES = (
     "atlas20-derivatives-execute.log",
     "atlas20-derivatives-prepare.log",
+    "atlas20-keep-awake.log",
     "atlas20-live-monitor.log",
     "atlas20-log-protect.log",
 )
@@ -134,4 +135,14 @@ def test_retired_refresh_logs_are_not_recreated() -> None:
     assert "atlas20-derivatives-refresh.log" not in script
     assert "atlas20-derivatives-prepare.log" in script
     assert "atlas20-derivatives-execute.log" in script
+    assert "atlas20-keep-awake.log" in script
     assert "atlas20-live-monitor.log" in script
+
+
+def test_every_checked_in_launchd_plist_log_is_protected() -> None:
+    expected = set()
+    for plist_path in sorted((ROOT / "ops").glob("com.atlas20.*.plist")):
+        payload = plistlib.loads(plist_path.read_bytes())
+        expected.add(Path(payload["StandardOutPath"]).name)
+        expected.add(Path(payload["StandardErrorPath"]).name)
+    assert expected == set(LOG_NAMES)

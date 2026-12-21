@@ -1608,3 +1608,43 @@ def test_snapshot_proven_funding_cadence_return_1h_to_4h_passes(
     assert report.passed is True, report.hard_failures
     assert report.summary["funding"]["bitcoin"]["observed_interval_hours"] == 4.0
     assert report.summary["funding"]["bitcoin"]["interval_matches_contract"] is True
+
+
+def test_market_candle_audit_detects_corrupt_ohlc_and_records_market_fingerprint(
+    tmp_path: Path,
+) -> None:
+    paths = _fixture(tmp_path)
+    mark_path = paths["raw"] / "candles" / "BTCUSDT_mark.csv"
+    market_path = paths["raw"] / "candles" / "BTCUSDT_market.csv"
+    frame = pd.read_csv(mark_path)
+    frame.to_csv(market_path, index=False)
+
+    clean = _audit(paths)
+    assert clean.passed is True, clean.hard_failures
+    assert "candles/BTCUSDT_market.csv" in clean.provenance["market_files"]
+    assert clean.provenance["market_fingerprint"].startswith("sha256:")
+
+    # Corrupt OHLC on *_market.csv must fail closed.
+    bad = frame.copy()
+    bad.loc[0, "low"] = 200.0
+    bad.to_csv(market_path, index=False)
+    corrupt = _audit(paths)
+    assert corrupt.passed is False
+    assert any("marks.bitcoin.market.ohlc" in item for item in corrupt.hard_failures)
+
+
+def test_audit_cli_target_assets_ignore_flat_close_rows(tmp_path: Path) -> None:
+    from scripts.audit_derivatives_data import _required_short_assets, _target_assets
+
+    targets = tmp_path / "oos_targets.csv"
+    pd.DataFrame(
+        [
+            {"signal_date": "2026-12-09", "asset": "delisted-coin", "target_weight": -0.25},
+            {"signal_date": "2026-12-10", "asset": "delisted-coin", "target_weight": 0.0},
+            {"signal_date": "2026-12-10", "asset": "bitcoin", "target_weight": 0.25},
+            {"signal_date": "2026-12-10", "asset": "ripple", "target_weight": -0.125},
+        ]
+    ).to_csv(targets, index=False)
+
+    assert _target_assets(targets) == {"bitcoin", "ripple"}
+    assert _required_short_assets(targets) == {"ripple"}

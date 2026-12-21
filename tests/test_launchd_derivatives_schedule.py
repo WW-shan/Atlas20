@@ -1,11 +1,12 @@
-"""The macOS launchd jobs must trade and check *after* the close, not before.
+"""The macOS launchd jobs must prepare, trade and check *after* the close.
 
 launchd reads ``StartCalendarInterval`` in the host's local time zone, not
-UTC. The checked-in plists target this workstation (Asia/Shanghai, UTC+8). The
-primary fire is now 09:05 Beijing = 01:05 UTC, the live fast path, with
-01:35/03:05/03:35/04:35/06:35 UTC fires retained as fallback and catch-up. Getting this conversion wrong would silently trade a day
-early, so the schedule is pinned here the same way the refresh and probe jobs
-are; the read-only monitor follows the same rule one window later.
+UTC. The checked-in plists target this workstation (Asia/Shanghai, UTC+8):
+08:18 Beijing = 00:18 UTC pre-fill preparation (no orders), a single 09:05
+Beijing = 01:05 UTC execution attempt, and a 19:00 Beijing = 11:00 UTC
+read-only health monitor. Getting this conversion wrong would silently trade a
+day early, so the schedule and ``RunAtLoad=false`` safety contracts are pinned
+here alongside ``make install-launchd`` / ``make status-launchd``.
 """
 
 from __future__ import annotations
@@ -15,10 +16,15 @@ import os
 import plistlib
 from pathlib import Path
 import shutil
+import stat
 import subprocess
+import sys
 from zoneinfo import ZoneInfo
 
+import pytest
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+PREPARE_PLIST = PROJECT_ROOT / "ops" / "com.atlas20.derivatives-prepare.plist"
 EXECUTE_PLIST = PROJECT_ROOT / "ops" / "com.atlas20.derivatives-execute.plist"
 MONITOR_PLIST = PROJECT_ROOT / "ops" / "com.atlas20.live-monitor.plist"
 # The zone of the machine the checked-in plists are installed on.
@@ -92,7 +98,7 @@ def test_execution_wrapper_requires_the_preparation_receipt() -> None:
     assert '/usr/bin/make "$LIVE_TARGET"' in script
     assert "derivatives-live-ls104:" not in makefile.split("prepare-live-ls104:", 1)[0].split("execute-live-plan-ls104:", 1)[1]
     prepare = PROJECT_ROOT / "ops" / "com.atlas20.derivatives-prepare.plist"
-    assert _scheduled_utc_times(prepare) == [(0, 5)]
+    assert _scheduled_utc_times(prepare) == [(0, 18)]
 
 
 def test_live_chain_alias_preserves_manual_prepare_then_execute_order() -> None:
@@ -144,6 +150,15 @@ def _assert_launchd_contract(
     assert payload["StandardOutPath"].startswith("/")
     assert payload["StandardOutPath"].endswith(f"Library/Logs/{log_name}")
     assert payload["StandardErrorPath"] == payload["StandardOutPath"]
+
+
+def test_prepare_plist_runs_the_wrapper_outside_shell_rc_files():
+    _assert_launchd_contract(
+        PREPARE_PLIST,
+        PROJECT_ROOT / "ops" / "run_derivatives_prepare.sh",
+        "atlas20-derivatives-prepare.log",
+        run_at_load=False,
+    )
 
 
 def test_execute_plist_runs_the_wrapper_outside_shell_rc_files():
@@ -214,7 +229,11 @@ def test_persisted_track_profile_is_versioned_inside_the_project() -> None:
         if line.strip() and not line.lstrip().startswith("#")
     ]
     assert profile_lines == ["ATLAS20_TRACK_PROFILE=ls104-g175-m090"]
-    for wrapper in ("run_derivatives_daily.sh", "run_live_monitor.sh"):
+    for wrapper in (
+        "run_derivatives_prepare.sh",
+        "run_derivatives_daily.sh",
+        "run_live_monitor.sh",
+    ):
         script = (PROJECT_ROOT / "ops" / wrapper).read_text(encoding="utf-8")
         assert 'TRACK_ENV="$PROJECT_ROOT/config/track.env"' in script
         assert 'TRACK_ENV="$CONFIG_DIR/track.env"' not in script
@@ -257,6 +276,7 @@ def test_wrappers_fail_closed_without_a_track_profile(tmp_path: Path) -> None:
         shells.append(zsh)
 
     wrapper_shells = {
+        "run_derivatives_prepare.sh": shells,
         "run_derivatives_daily.sh": shells,
         # Keep the POSIX path covered even on macOS, where zsh exists. This
         # catches shell builtins that work in launchd but not under CI's sh.
@@ -288,7 +308,9 @@ def test_manual_full_chain_invokes_sequential_submakes() -> None:
 
 def test_manual_wrapper_forwards_make_arguments() -> None:
     script = (PROJECT_ROOT / "ops" / "run_derivatives_daily.sh").read_text()
-    assert 'exec /usr/bin/make "$LIVE_TARGET" "$@"' in script
+    assert '/usr/bin/make "$LIVE_TARGET" "$@"' in script
+    assert "scripts/notify_live_failure.py" in script
+    assert 'exit "$daily_rc"' in script
 
 
 def test_prepare_wrapper_forwards_make_arguments_and_notifies_on_failure(
@@ -304,13 +326,13 @@ def test_prepare_wrapper_forwards_make_arguments_and_notifies_on_failure(
     assert "status=$?" not in script
 
     message = format_stage_failure_message(
-        stage="08:05 盘前准备",
+        stage="08:18 盘前准备",
         profile="ls104-g175-m090",
         exit_code=3,
-        now=datetime(2026, 12, 10, 0, 15, tzinfo=timezone.utc),
+        now=datetime(2026, 12, 10, 0, 25, tzinfo=timezone.utc),
         log_hint="~/Library/Logs/atlas20-derivatives-prepare.log",
     )
-    assert "08:05 盘前准备失败" in message
+    assert "08:18 盘前准备失败" in message
     assert "LS104-G175-M090" in message
     assert "退出码：3" in message
 
@@ -333,6 +355,7 @@ def test_prepare_wrapper_forwards_make_arguments_and_notifies_on_failure(
         **os.environ,
         "ATLAS20_CONFIG_DIR": str(cfg),
         "ATLAS20_TRACK_PROFILE": "ls104-g175-m090",
+        "ATLAS20_EXECUTION_LOCK_FILE": str(tmp_path / "exec.lock"),
     }
     for shell in shells:
         ok = subprocess.run(
@@ -370,7 +393,7 @@ def test_prepare_wrapper_forwards_make_arguments_and_notifies_on_failure(
             f"{Path(shell).name} expected make exit 2, got {fail.returncode}: "
             f"stdout={fail.stdout!r} stderr={fail.stderr!r}"
         )
-        assert "08:05 盘前准备失败" in fail.stdout
+        assert "08:18 盘前准备失败" in fail.stdout
         assert "read-only variable" not in fail.stderr
 
 
@@ -390,3 +413,300 @@ def test_manual_catchup_isolates_execute_args_from_top50_readiness() -> None:
     assert "--wait-for-live-funding-seconds" in output
     assert "--execution-utc 01:05" in output
     assert "--max-attempts" in output
+
+
+def test_bare_manual_catchup_defaults_allow_late_execution() -> None:
+    output = subprocess.check_output(
+        ["make", "-n", "derivatives-live-ls104"],
+        cwd=PROJECT_ROOT,
+        text=True,
+    )
+    readiness_block = output.split("scripts/run_top50_readiness.py", 1)[1].split(
+        "scripts/run_ls45_live_signal.py", 1
+    )[0]
+    execute_block = output.split("scripts/execute_live_plan.py", 1)[1]
+    assert "--allow-late-execution" not in readiness_block
+    assert "--allow-late-execution" in execute_block
+    assert "--max-panel-lag-days 0" in output
+
+
+def test_all_ops_scripts_are_executable_and_clean_under_sh_and_zsh() -> None:
+    scripts = (
+        "run_derivatives_prepare.sh",
+        "run_derivatives_daily.sh",
+        "run_live_monitor.sh",
+        "protect_live_logs.sh",
+    )
+    shells = [shutil.which("sh") or "/bin/sh"]
+    zsh = shutil.which("zsh")
+    if zsh is not None:
+        shells.append(zsh)
+    for name in scripts:
+        path = PROJECT_ROOT / "ops" / name
+        assert path.is_file()
+        assert os.access(path, os.X_OK), f"{name} must have chmod +x"
+        text = path.read_text(encoding="utf-8")
+        assert "status=$?" not in text
+        for shell in shells:
+            proc = subprocess.run(
+                [shell, "-n", str(path)],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            assert proc.returncode == 0, (
+                f"{name} failed syntax check under {Path(shell).name}: {proc.stderr}"
+            )
+
+
+def test_monitor_wrapper_enforces_tz_preserves_silence_when_healthy_and_alerts_on_crash(
+    tmp_path: Path,
+) -> None:
+    project = tmp_path / "project"
+    (project / "config").mkdir(parents=True)
+    (project / "scripts").mkdir(parents=True)
+    (project / "config" / "track.env").write_text(
+        "ATLAS20_TRACK_PROFILE=ls104-g175-m090\n",
+        encoding="utf-8",
+    )
+    stub_monitor = project / "scripts" / "monitor_live_track.py"
+    stub_monitor.write_text(
+        "import os, pathlib, sys\n"
+        "mode = os.environ.get('STUB_MONITOR_MODE', 'healthy')\n"
+        "args = sys.argv[1:]\n"
+        "out = pathlib.Path(args[args.index('--out') + 1])\n"
+        "if mode == 'healthy':\n"
+        "    out.parent.mkdir(parents=True, exist_ok=True)\n"
+        "    tmp = out.with_suffix('.tmp')\n"
+        "    tmp.write_text('{\"issues\": []}', encoding='utf-8')\n"
+        "    tmp.replace(out)\n"
+        "    raise SystemExit(0)\n"
+        "if mode == 'unhealthy_handled':\n"
+        "    out.parent.mkdir(parents=True, exist_ok=True)\n"
+        "    tmp = out.with_suffix('.tmp')\n"
+        "    tmp.write_text('{\"issues\": [\"drift\"]}', encoding='utf-8')\n"
+        "    tmp.replace(out)\n"
+        "    raise SystemExit(1)\n"
+        "if mode == 'import_crash':\n"
+        "    raise SystemExit(1)\n"
+        "raise SystemExit(2)\n",
+        encoding="utf-8",
+    )
+
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "bitget.env").write_text("", encoding="utf-8")
+    (cfg / "telegram.env").write_text("", encoding="utf-8")
+
+    python_bin = str(Path(sys.executable))
+    base_env = {
+        **os.environ,
+        "ATLAS20_PROJECT_ROOT": str(project),
+        "ATLAS20_CONFIG_DIR": str(cfg),
+        "ATLAS20_MONITOR_PYTHON": python_bin,
+    }
+    base_env.pop("ATLAS20_TRACK_PROFILE", None)
+
+    shells = [shutil.which("sh") or "/bin/sh"]
+    zsh = shutil.which("zsh")
+    if zsh is not None:
+        shells.append(zsh)
+
+    wrapper = PROJECT_ROOT / "ops" / "run_live_monitor.sh"
+    for shell in shells:
+        # 1. Healthy: exit 0, silence = healthy (no wrapper failure alert).
+        healthy = subprocess.run(
+            [shell, str(wrapper)],
+            cwd=PROJECT_ROOT,
+            env={**base_env, "STUB_MONITOR_MODE": "healthy"},
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert healthy.returncode == 0, healthy.stderr
+        assert "19:00 只读巡检失败" not in healthy.stdout
+
+        # 2. Normal unhealthy detection (fresh health.json written + monitor notified):
+        #    exits 1 without emitting a duplicate wrapper failure alert.
+        handled = subprocess.run(
+            [shell, str(wrapper)],
+            cwd=PROJECT_ROOT,
+            env={**base_env, "STUB_MONITOR_MODE": "unhealthy_handled"},
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert handled.returncode == 1
+        assert "19:00 只读巡检失败" not in handled.stdout
+
+        # 3. Unexpected Python/import crash (exit 1 without fresh health.json):
+        #    must NOT fail silently; wrapper emits stage failure alert!
+        crash = subprocess.run(
+            [shell, str(wrapper)],
+            cwd=PROJECT_ROOT,
+            env={**base_env, "STUB_MONITOR_MODE": "import_crash"},
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert crash.returncode == 1
+        assert "19:00 只读巡检失败" in crash.stdout
+
+        # 4. Missing/broken .venv python: fails closed with exit 127 + alert.
+        missing_venv = subprocess.run(
+            [shell, str(wrapper)],
+            cwd=PROJECT_ROOT,
+            env={**base_env, "ATLAS20_MONITOR_PYTHON": str(tmp_path / "no_venv_python")},
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert missing_venv.returncode == 127
+        assert "19:00 只读巡检失败" in missing_venv.stdout
+
+        # 5. Timezone mismatch on macOS: fails closed with exit 1 + alert.
+        tz_bad = subprocess.run(
+            [shell, str(wrapper)],
+            cwd=PROJECT_ROOT,
+            env={
+                **base_env,
+                "TZ": "UTC",
+                "ATLAS20_ENFORCE_SHANGHAI_TZ": "1",
+            },
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert tz_bad.returncode == 1
+        assert "expected +0800" in tz_bad.stderr
+        assert "19:00 只读巡检失败" in tz_bad.stdout
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="plutil and launchd targets are macOS-only")
+def test_makefile_install_and_status_launchd_sync_validate_and_guard_run_at_load(
+    tmp_path: Path,
+) -> None:
+    agents_dir = tmp_path / "LaunchAgents"
+    state_dir = tmp_path / "loaded"
+    state_dir.mkdir()
+    calls_log = tmp_path / "launchctl_calls.log"
+    fake_launchctl = tmp_path / "fake_launchctl.sh"
+    fake_launchctl.write_text(
+        "#!/bin/sh\n"
+        "set -eu\n"
+        f"STATE_DIR={str(state_dir)!r}\n"
+        f"LOG={str(calls_log)!r}\n"
+        'printf "%s\\n" "$*" >> "$LOG"\n'
+        'cmd="$1"\n'
+        'case "$cmd" in\n'
+        "  bootout)\n"
+        '    label="${2##*/}"\n'
+        '    rm -f "$STATE_DIR/$label"\n'
+        "    exit 0\n"
+        "    ;;\n"
+        "  bootstrap)\n"
+        '    plist="$3"\n'
+        '    base="$(basename "$plist")"\n'
+        '    label="${base%.plist}"\n'
+        '    : > "$STATE_DIR/$label"\n'
+        "    exit 0\n"
+        "    ;;\n"
+        "  print)\n"
+        '    label="${2##*/}"\n'
+        '    if [ -f "$STATE_DIR/$label" ]; then\n'
+        '      printf "\\tstate = not running\\n\\truns = 1\\n\\tlast exit code = 0\\n"\n'
+        "      exit 0\n"
+        "    fi\n"
+        "    exit 113\n"
+        "    ;;\n"
+        "  *) exit 2 ;;\n"
+        "esac\n",
+        encoding="utf-8",
+    )
+    fake_launchctl.chmod(0o755)
+
+    install = subprocess.run(
+        [
+            "make",
+            "install-launchd",
+            f"LAUNCHCTL={fake_launchctl}",
+            "LAUNCHD_DOMAIN=gui/501",
+            f"LAUNCHD_AGENTS_DIR={agents_dir}",
+            "LAUNCHD_PROTECT_LOGS=0",
+        ],
+        cwd=PROJECT_ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert install.returncode == 0, install.stderr
+
+    checked_in = sorted((PROJECT_ROOT / "ops").glob("com.atlas20.*.plist"))
+    assert len(checked_in) == 5
+    for src in checked_in:
+        dst = agents_dir / src.name
+        assert dst.is_file()
+        assert dst.read_bytes() == src.read_bytes()
+        assert stat.S_IMODE(dst.stat().st_mode) == 0o644
+
+    status_ok = subprocess.run(
+        [
+            "make",
+            "status-launchd",
+            f"LAUNCHCTL={fake_launchctl}",
+            "LAUNCHD_DOMAIN=gui/501",
+            f"LAUNCHD_AGENTS_DIR={agents_dir}",
+        ],
+        cwd=PROJECT_ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert status_ok.returncode == 0, status_ok.stderr
+
+    # Drift detection: mutating an installed plist makes status-launchd fail closed.
+    drifted = agents_dir / "com.atlas20.derivatives-prepare.plist"
+    drifted.write_text(
+        drifted.read_text(encoding="utf-8").replace("<integer>18</integer>", "<integer>5</integer>"),
+        encoding="utf-8",
+    )
+    status_drift = subprocess.run(
+        [
+            "make",
+            "status-launchd",
+            f"LAUNCHCTL={fake_launchctl}",
+            "LAUNCHD_DOMAIN=gui/501",
+            f"LAUNCHD_AGENTS_DIR={agents_dir}",
+        ],
+        cwd=PROJECT_ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert status_drift.returncode != 0
+    assert "[DRIFT]" in status_drift.stderr
+
+    # RunAtLoad safety gate: refusing to bootstrap if any scheduled job sets RunAtLoad=true.
+    bad_plist = tmp_path / "com.atlas20.derivatives-execute.plist"
+    bad_payload = plistlib.loads(EXECUTE_PLIST.read_bytes())
+    bad_payload["RunAtLoad"] = True
+    bad_plist.write_bytes(plistlib.dumps(bad_payload))
+    guarded_dir = tmp_path / "GuardedAgents"
+    bad_install = subprocess.run(
+        [
+            "make",
+            "install-launchd",
+            f"LAUNCHCTL={fake_launchctl}",
+            "LAUNCHD_DOMAIN=gui/501",
+            f"LAUNCHD_AGENTS_DIR={guarded_dir}",
+            f"LAUNCHD_PLISTS={bad_plist}",
+            "LAUNCHD_PROTECT_LOGS=0",
+        ],
+        cwd=PROJECT_ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert bad_install.returncode != 0
+    assert "RunAtLoad must be false" in bad_install.stderr
+    assert not guarded_dir.exists()

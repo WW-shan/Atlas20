@@ -3,7 +3,7 @@ PYTHON := $(VENV)/bin/python
 PIP := $(PYTHON) -m pip
 VENV_STAMP := $(VENV)/.installed
 
-.PHONY: setup dev test test-fast lint typecheck build docker-build backup storage openapi load-test protect-logs clean record-capital-flow derivatives-live derivatives-live-data derivatives-ls45-signal derivatives-ls104-signal top50-readiness top50-readiness-unlocked top50-readiness-check derivatives-notify-ls104 derivatives-live-ls104 execution-plan-live-ls104 execute-plan-ls104 execute-live-plan-ls104 protect-live-ls104 reconcile-live-ls104 audit-data audit-data-chain audit-data-ls104 audit-market-cap-gaps audit-signal audit-signal-ls104 audit-symbols audit-symbols-ls104 audit-live audit-live-ls104 audit-accounting-ls104 audit-contract-specs-ls104 audit-funding-semantics-ls104 audit-funding-publication-boundary-ls104
+.PHONY: setup dev test test-fast lint typecheck build docker-build backup storage openapi load-test protect-logs install-launchd status-launchd clean record-capital-flow derivatives-live derivatives-live-data derivatives-ls45-signal derivatives-ls104-signal top50-readiness top50-readiness-unlocked top50-readiness-check derivatives-notify-ls104 derivatives-live-ls104 prepare-live-ls104 publish-live-preparation-ls104 execution-plan-live-ls104 execute-plan-ls104 execute-live-plan-ls104 protect-live-ls104 reconcile-live-ls104 audit-data audit-data-chain audit-data-ls104 audit-market-cap-gaps audit-signal audit-signal-ls104 audit-symbols audit-symbols-ls104 audit-live audit-live-ls104 audit-accounting-ls104 audit-contract-specs-ls104 audit-funding-semantics-ls104 audit-funding-publication-boundary-ls104
 
 $(PYTHON):
 	python -m venv $(VENV)
@@ -65,13 +65,13 @@ refresh-data: $(VENV_STAMP)
 TOP50_READINESS_STATE ?= data/top50_readiness_state.json
 TOP50_READINESS_REPORTS ?= reports/top50_data_readiness
 TOP50_READINESS_LOCK ?= data/derivatives_execution.lock
+TOP50_READINESS_LOCK_ARGS = $(if $(ATLAS20_EXECUTION_LOCK_HELD),--no-lock,--lock-file $(TOP50_READINESS_LOCK) --wait-seconds 900)
 
 top50-readiness: $(VENV_STAMP)
 	$(PYTHON) scripts/run_top50_readiness.py \
 		--state-file $(TOP50_READINESS_STATE) \
 		--reports-dir $(TOP50_READINESS_REPORTS) \
-		--lock-file $(TOP50_READINESS_LOCK) \
-		--wait-seconds 900 $(ARGS)
+		$(TOP50_READINESS_LOCK_ARGS) $(ARGS)
 
 top50-readiness-unlocked: $(VENV_STAMP)
 	$(PYTHON) scripts/run_top50_readiness.py \
@@ -139,6 +139,8 @@ LS104_PLAN_STATE ?= data/ls45_g175_plan_state.json
 LS104_PREPARED ?= reports/ls45_live_g175_live/prepared.json
 LS104_TELEGRAM_STATE ?= data/ls45_g175_telegram_state.json
 LS104_BOOTSTRAP_ARG = $(if $(wildcard $(LS104_STATE)),,--bootstrap-track)
+LS104_EXTRA_EXEC_ARGS ?=
+AUDIT_DATA_CHAIN_ARGS ?=
 LS104_PRIOR_ORDER_REGISTRY ?= reports/ls45_live_g175_live/prior_track_order_registry.json
 LS104_ACKNOWLEDGED_RESTATEMENTS ?= reports/ls45_live_g175_live/acknowledged_restatements.json
 LS104_TRACK_PROFILE = $(if $(ATLAS20_TRACK_PROFILE),$(ATLAS20_TRACK_PROFILE),$(shell [ -r config/track.env ] && sh -c '. ./config/track.env && printf "%s" "$$ATLAS20_TRACK_PROFILE"' 2>/dev/null))
@@ -250,9 +252,9 @@ execute-live-plan-ls104: $(VENV_STAMP)
 		--lock-wait-seconds $(LS104_LOCK_WAIT_SECONDS) \
 		--leverage 4.0 \
 		--max-gross-multiple 1.75 \
-		--max-margin-utilization 0.90 $(LS104_BOOTSTRAP_ARG) $(ARGS)
+		--max-margin-utilization 0.90 $(LS104_BOOTSTRAP_ARG) $(LS104_EXTRA_EXEC_ARGS) $(ARGS)
 
-# 08:05 Beijing: prepare and audit the exact book used at the 09:05 fill.
+# 08:18 Beijing: prepare and audit the exact book used at the 09:05 fill.
 # No order-placing command belongs to this target. Publication is the final
 # action, so a failed refresh, signal or audit cannot produce a valid receipt.
 prepare-live-ls104: $(VENV_STAMP)
@@ -260,7 +262,7 @@ prepare-live-ls104: $(VENV_STAMP)
 	$(MAKE) derivatives-live-data
 	$(MAKE) top50-readiness ARGS=
 	$(MAKE) derivatives-ls104-signal
-	$(MAKE) audit-data-chain
+	$(MAKE) audit-data-chain AUDIT_DATA_CHAIN_ARGS="--max-panel-lag-days 0"
 	$(MAKE) audit-data-ls104
 	$(MAKE) audit-symbols-ls104
 	$(MAKE) audit-contract-specs-ls104
@@ -280,7 +282,7 @@ publish-live-preparation-ls104: $(VENV_STAMP)
 # calls only execute-live-plan-ls104 with its preparation binding enabled.
 derivatives-live-ls104: $(VENV_STAMP)
 	$(MAKE) prepare-live-ls104 ARGS=
-	$(MAKE) execute-live-plan-ls104
+	$(MAKE) execute-live-plan-ls104 LS104_EXTRA_EXEC_ARGS="$(if $(findstring --allow-late-execution,$(ARGS)),,--allow-late-execution)"
 
 # Legacy L125 research refresher. The live chain above no longer calls these
 # targets; they remain only for reproducing the previous research track.
@@ -405,7 +407,7 @@ audit-data: $(VENV_STAMP)
 # point-in-time universe, provider cross-checks, feed continuity and engine
 # missing-return policy from the rebuilt canonical panel.
 audit-data-chain: $(VENV_STAMP)
-	$(PYTHON) scripts/audit_data_chain.py --config config/base.yaml
+	$(PYTHON) scripts/audit_data_chain.py --config config/base.yaml $(AUDIT_DATA_CHAIN_ARGS)
 
 # Prove the live target book is the same computation as the reviewed
 # backtest (rebuild both, compare every overlapping target event).
@@ -417,6 +419,82 @@ audit-signal: $(VENV_STAMP)
 # five minutes; this target is for immediate application and troubleshooting.
 protect-logs:
 	/bin/sh ops/protect_live_logs.sh
+
+LAUNCHCTL ?= /bin/launchctl
+LAUNCHD_DOMAIN ?= gui/$(shell id -u)
+LAUNCHD_AGENTS_DIR ?= $(HOME)/Library/LaunchAgents
+LAUNCHD_PLISTS ?= $(sort $(wildcard ops/com.atlas20.*.plist))
+LAUNCHD_SCRIPTS ?= ops/run_derivatives_prepare.sh ops/run_derivatives_daily.sh ops/run_live_monitor.sh ops/protect_live_logs.sh
+LAUNCHD_PROTECT_LOGS ?= 1
+LAUNCHD_PYTHON := $(if $(wildcard $(PYTHON)),$(PYTHON),python3)
+
+# Sync checked-in macOS LaunchAgents into ~/Library/LaunchAgents (0644),
+# validate plist/shell syntax and RunAtLoad=false safety gates on all
+# calendar-scheduled jobs, and reload cleanly via bootout + bootstrap.
+install-launchd:
+	@test "$$(uname -s)" = "Darwin" || (echo "install-launchd is macOS-only" >&2; exit 1)
+	@test -n "$(LAUNCHD_PLISTS)" || (echo "no ops/com.atlas20.*.plist files found" >&2; exit 1)
+	plutil -lint $(LAUNCHD_PLISTS)
+	@for script in $(LAUNCHD_SCRIPTS); do \
+		test -x "$$script" || (echo "$$script must be executable (chmod +x)" >&2; exit 1); \
+		/bin/sh -n "$$script"; \
+		/bin/zsh -n "$$script"; \
+	done
+	@$(LAUNCHD_PYTHON) -c 'import pathlib, plistlib, sys; scheduled = {"com.atlas20.derivatives-prepare", "com.atlas20.derivatives-execute", "com.atlas20.live-monitor"}; bad = [data.get("Label", raw) for raw in sys.argv[1:] for data in [plistlib.loads(pathlib.Path(raw).read_bytes())] if data.get("Label", "") in scheduled and (data.get("RunAtLoad") is not False or bool(data.get("KeepAlive")))]; bad and sys.exit(f"refusing to bootstrap {bad[0]}: RunAtLoad must be false and KeepAlive unset")' $(LAUNCHD_PLISTS)
+	mkdir -p "$(LAUNCHD_AGENTS_DIR)"
+	@for plist in $(LAUNCHD_PLISTS); do \
+		base=$$(basename "$$plist"); \
+		dest="$(LAUNCHD_AGENTS_DIR)/$$base"; \
+		label=$${base%.plist}; \
+		/usr/bin/install -m 0644 "$$plist" "$$dest"; \
+		plutil -lint -s "$$dest"; \
+		cmp -s "$$plist" "$$dest" || (echo "installed plist drifted after copy: $$dest" >&2; exit 1); \
+		"$(LAUNCHCTL)" bootout "$(LAUNCHD_DOMAIN)/$$label" >/dev/null 2>&1 || true; \
+		attempt=0; \
+		while "$(LAUNCHCTL)" print "$(LAUNCHD_DOMAIN)/$$label" >/dev/null 2>&1; do \
+			attempt=$$((attempt + 1)); \
+			if [ "$$attempt" -ge 30 ]; then break; fi; \
+			sleep 0.1; \
+		done; \
+		"$(LAUNCHCTL)" bootstrap "$(LAUNCHD_DOMAIN)" "$$dest"; \
+		echo "reloaded $(LAUNCHD_DOMAIN)/$$label -> $$dest"; \
+	done
+	@if [ "$(LAUNCHD_PROTECT_LOGS)" = "1" ]; then /bin/sh ops/protect_live_logs.sh; fi
+
+status-launchd:
+	@test "$$(uname -s)" = "Darwin" || (echo "status-launchd is macOS-only" >&2; exit 1)
+	@test -n "$(LAUNCHD_PLISTS)" || (echo "no ops/com.atlas20.*.plist files found" >&2; exit 1)
+	plutil -lint -s $(LAUNCHD_PLISTS)
+	@status_ok=1; \
+	for plist in $(LAUNCHD_PLISTS); do \
+		base=$$(basename "$$plist"); \
+		dest="$(LAUNCHD_AGENTS_DIR)/$$base"; \
+		label=$${base%.plist}; \
+		if [ ! -f "$$dest" ]; then \
+			echo "[MISSING] $$dest" >&2; \
+			status_ok=0; \
+			continue; \
+		fi; \
+		plutil -lint -s "$$dest" || status_ok=0; \
+		perms=$$(stat -f '%Lp' "$$dest"); \
+		if [ "$$perms" != "644" ]; then \
+			echo "[PERMS] $$dest has mode $$perms (expected 644)" >&2; \
+			status_ok=0; \
+		fi; \
+		if ! diff -u "$$dest" "$$plist"; then \
+			echo "[DRIFT] $$dest differs from $$plist" >&2; \
+			status_ok=0; \
+		fi; \
+		if out=$$("$(LAUNCHCTL)" print "$(LAUNCHD_DOMAIN)/$$label" 2>&1); then \
+			summary=$$(printf '%s\n' "$$out" | awk '/^\t(state|pid|runs|last exit code|run interval) = / { sub(/^\t/, ""); printf "%s; ", $$0 }'); \
+			summary=$${summary%; }; \
+			echo "[OK] $(LAUNCHD_DOMAIN)/$$label ($$summary)"; \
+		else \
+			echo "[UNLOADED] $(LAUNCHD_DOMAIN)/$$label" >&2; \
+			status_ok=0; \
+		fi; \
+	done; \
+	test "$$status_ok" = "1"
 
 derivatives-notify: $(VENV_STAMP)
 	$(PYTHON) scripts/send_derivatives_signal.py --spec $(or $(SIGNAL_SPEC),$(LS104_SPEC))

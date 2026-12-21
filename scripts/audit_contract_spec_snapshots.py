@@ -24,6 +24,7 @@ from typing import Any, Iterable
 import pandas as pd
 
 from atlas20.derivatives.funding_cadence import is_standard_funding_interval
+from atlas20.logging_utils import atomic_write_text
 
 DEFAULT_SNAPSHOT_PATHS = (
     Path("data/raw/bitget_derivatives/contracts.json"),
@@ -203,7 +204,9 @@ def _compare(
                 reason = f"{field} changed across retained observations"
                 if field == "maxLever":
                     try:
-                        levers = [float(value) for value in values.values()]
+                        if any(value is None for value in values.values()):
+                            raise ValueError("missing maxLever")
+                        levers = [float(str(value)) for value in values.values()]
                     except (TypeError, ValueError):
                         levers = []
                     if (
@@ -379,10 +382,9 @@ def main(argv: list[str] | None = None) -> int:
         required_leverage=float(args.required_leverage),
         traded_symbols=traded_symbols,
     )
-    args.json_out.parent.mkdir(parents=True, exist_ok=True)
-    args.json_out.write_text(
+    atomic_write_text(
+        args.json_out,
         json.dumps(result, indent=2, sort_keys=True) + "\n",
-        encoding="utf-8",
     )
     print(
         f"contract spec snapshots: {'PASS' if result['passed'] else 'FAIL'} "

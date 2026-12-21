@@ -14,12 +14,23 @@ _MARK_COLUMNS = ["open", "high", "low", "close"]
 
 
 def _as_utc_index(values: Iterable[object]) -> pd.DatetimeIndex:
-    index = pd.DatetimeIndex([pd.Timestamp(value) for value in values])
-    if index.tz is None:
-        index = index.tz_localize("UTC")
-    else:
-        index = index.tz_convert("UTC")
-    return index
+    if isinstance(values, pd.DatetimeIndex):
+        return (
+            values.tz_localize("UTC")
+            if values.tz is None
+            else values.tz_convert("UTC")
+        )
+    seq: object = (
+        values
+        if isinstance(values, (pd.Series, pd.Index, np.ndarray, list, tuple))
+        else list(values)
+    )
+    if isinstance(seq, (list, tuple)) and not seq:
+        return pd.DatetimeIndex([], tz="UTC")
+    try:
+        return pd.DatetimeIndex(pd.to_datetime(seq, utc=True, format="ISO8601"))
+    except (TypeError, ValueError):
+        return pd.DatetimeIndex(pd.to_datetime(seq, utc=True, format="mixed"))
 
 
 def _selected_map(symbol_map: pd.DataFrame, coins: Iterable[str] | None) -> pd.DataFrame:
@@ -66,9 +77,11 @@ def load_mark_candles(
         missing = set(_MARK_COLUMNS).difference(frame.columns)
         if missing:
             raise ValueError(f"{path}: missing mark columns {sorted(missing)}")
-        frame = frame.copy()
         open_times = _as_utc_index(frame["open_time"])
-        frame = frame.loc[:, _MARK_COLUMNS].apply(pd.to_numeric, errors="coerce")
+        if all(pd.api.types.is_numeric_dtype(frame[col]) for col in _MARK_COLUMNS):
+            frame = frame.loc[:, _MARK_COLUMNS].astype(float)
+        else:
+            frame = frame.loc[:, _MARK_COLUMNS].apply(pd.to_numeric, errors="coerce")
         frame["_open_time"] = open_times
         if not np.isfinite(frame.loc[:, _MARK_COLUMNS].to_numpy(dtype=float)).all():
             raise ValueError(
@@ -136,7 +149,14 @@ def load_bitget_funding(
         frame = pd.read_csv(path)
         if frame.empty or not {"funding_time", "funding_rate"}.issubset(frame.columns):
             continue
-        index = pd.to_datetime(frame["funding_time"], utc=True, errors="coerce")
+        try:
+            index = pd.to_datetime(
+                frame["funding_time"], utc=True, format="ISO8601"
+            )
+        except (TypeError, ValueError):
+            index = pd.to_datetime(
+                frame["funding_time"], utc=True, errors="coerce"
+            )
         rate = pd.to_numeric(frame["funding_rate"], errors="coerce")
         if not np.isfinite(rate.to_numpy(dtype=float)).all():
             raise ValueError(f"{path}: funding contains a missing or non-finite value")

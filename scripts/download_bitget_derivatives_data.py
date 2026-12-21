@@ -20,19 +20,23 @@ Usage::
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, time, timezone
 import hashlib
+import inspect
 import json
 import math
 import os
 from pathlib import Path
 import sys
 import tempfile
+import threading
 import time as time_module
 from typing import Any, Callable
 
 import numpy as np
 import pandas as pd
+import requests
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SRC_DIR = PROJECT_ROOT / "src"
@@ -97,6 +101,80 @@ DEFAULT_TYPES = ("mark", "index", "market")
 _WINDOW_DAYS = 89
 DEFAULT_FUNDING_REFRESH_HOURS = 12.0
 MAX_RETRYABLE_MARK_TAIL_LAG = pd.Timedelta(hours=3)
+DEFAULT_MAX_WORKERS = 8
+_STATE_FLUSH_INTERVAL = 32
+
+
+def _supports_parallel_client(client: Any, max_workers: int) -> bool:
+    if max_workers <= 1:
+        return False
+    if getattr(client, "thread_safe", False):
+        return True
+    return isinstance(client, BitgetClient) and type(client.session) is requests.Session
+
+
+def _make_worker_client_getter(
+    client: Any,
+) -> tuple[Callable[[], Any], Callable[[], None]]:
+    """Create isolated thread-local ``BitgetClient`` instances for worker pools."""
+
+    if not (isinstance(client, BitgetClient) and type(client.session) is requests.Session):
+        return (lambda: client), (lambda: None)
+
+    tls = threading.local()
+    lock = threading.Lock()
+    clones: list[BitgetClient] = []
+
+    def get_client() -> BitgetClient:
+        worker_client = getattr(tls, "client", None)
+        if worker_client is None:
+            worker_client = BitgetClient(
+                base_url=client.base_url,
+                timeout_seconds=client.timeout_seconds,
+                max_retries=client.max_retries,
+                retry_backoff_seconds=client.retry_backoff_seconds,
+                rate_limit_seconds=client.rate_limit_seconds,
+            )
+            tls.client = worker_client
+            with lock:
+                clones.append(worker_client)
+        return worker_client
+
+    def finalize() -> None:
+        total_requests = sum(item.request_count for item in clones)
+        client.request_count += total_requests
+        req_times = [
+            item.last_request_time_ms
+            for item in clones
+            if item.last_request_time_ms is not None
+        ]
+        if req_times:
+            client.last_request_time_ms = max(req_times)
+        for item in clones:
+            item.session.close()
+
+    return get_client, finalize
+
+
+def _call_fetch_funding_history(
+    client: Any,
+    symbol: str,
+    *,
+    stop_before_timestamp: pd.Timestamp | None = None,
+) -> pd.DataFrame:
+    fetch_fn = client.fetch_funding_history
+    if stop_before_timestamp is not None:
+        try:
+            params = inspect.signature(fetch_fn).parameters
+            accepts_stop = "stop_before_timestamp" in params or any(
+                param.kind == inspect.Parameter.VAR_KEYWORD
+                for param in params.values()
+            )
+        except (TypeError, ValueError):
+            accepts_stop = isinstance(client, BitgetClient)
+        if accepts_stop:
+            return fetch_fn(symbol, stop_before_timestamp=stop_before_timestamp)
+    return fetch_fn(symbol)
 
 
 def _read_panel(path: Path) -> pd.DataFrame:
@@ -280,7 +358,7 @@ def _window_needs_refresh(window_end: pd.Timestamp, now: pd.Timestamp) -> bool:
         current = current.tz_localize("UTC")
     else:
         current = current.tz_convert("UTC")
-    return end > current.floor("h")
+    return bool(end > current.floor("h"))
 
 
 def _mark_times(path: Path) -> pd.DatetimeIndex | None:
@@ -336,24 +414,47 @@ def _refresh_mark_tails(
     output_dir: Path,
     *,
     required_last: pd.Timestamp,
+    max_workers: int = DEFAULT_MAX_WORKERS,
 ) -> None:
     """Fetch only the two hours before the required bar and merge it atomically."""
 
     start = pd.Timestamp(required_last) - pd.Timedelta(hours=2)
     end = pd.Timestamp(required_last) + pd.Timedelta(hours=1)
+    fetched: dict[str, pd.DataFrame] = {}
+    if len(symbols) > 1 and _supports_parallel_client(client, max_workers):
+        get_worker_client, finalize_workers = _make_worker_client_getter(client)
+
+        def _fetch_one(sym: str) -> tuple[str, pd.DataFrame | None, Exception | None]:
+            try:
+                return sym, get_worker_client().fetch_history_candles(sym, "mark", start, end), None
+            except Exception as exc:  # noqa: BLE001
+                return sym, None, exc
+
+        try:
+            with ThreadPoolExecutor(max_workers=min(int(max_workers), len(symbols))) as pool:
+                for sym, frame_res, err in pool.map(_fetch_one, symbols):
+                    if err is not None:
+                        LOGGER.warning("live mark tail refresh %s failed: %s", sym, err)
+                    elif frame_res is not None:
+                        fetched[sym] = frame_res
+        finally:
+            finalize_workers()
+    else:
+        for symbol in symbols:
+            try:
+                fetched[symbol] = client.fetch_history_candles(symbol, "mark", start, end)
+            except Exception as exc:  # noqa: BLE001 - the next bounded poll can retry
+                LOGGER.warning("live mark tail refresh %s failed: %s", symbol, exc)
+
     for symbol in symbols:
+        frame = fetched.get(symbol)
+        if frame is None or frame.empty:
+            continue
         path = output_dir / "candles" / f"{symbol}_mark.csv"
         try:
             existing = pd.read_csv(path)
         except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError):
             existing = pd.DataFrame(columns=CANDLE_COLUMNS)
-        try:
-            frame = client.fetch_history_candles(symbol, "mark", start, end)
-        except Exception as exc:  # noqa: BLE001 - the next bounded poll can retry
-            LOGGER.warning("live mark tail refresh %s failed: %s", symbol, exc)
-            continue
-        if frame.empty:
-            continue
         _write_csv_atomic(_merge_candles(existing, frame), path)
 
 
@@ -432,6 +533,7 @@ def _wait_for_live_funding_settlement(
     cutoff: pd.Timestamp,
     max_wait_seconds: float,
     poll_seconds: float,
+    max_workers: int = DEFAULT_MAX_WORKERS,
     sleep_fn: Callable[[float], None] = time_module.sleep,
     clock_fn: Callable[[], float] = time_module.monotonic,
 ) -> list[str]:
@@ -460,7 +562,13 @@ def _wait_for_live_funding_settlement(
         subset = symbol_map.loc[
             symbol_map["coin_id"].astype(str).isin(set(lagging))
         ].copy()
-        _download_funding(client, subset, output_dir, force=True)
+        _download_funding(
+            client,
+            subset,
+            output_dir,
+            force=True,
+            max_workers=max_workers,
+        )
 
 
 def _wait_for_live_mark_tail(
@@ -471,6 +579,7 @@ def _wait_for_live_mark_tail(
     required_last: pd.Timestamp,
     max_wait_seconds: float,
     poll_seconds: float,
+    max_workers: int = DEFAULT_MAX_WORKERS,
     sleep_fn: Callable[[float], None] = time_module.sleep,
     clock_fn: Callable[[], float] = time_module.monotonic,
 ) -> list[str]:
@@ -508,6 +617,7 @@ def _wait_for_live_mark_tail(
             retryable,
             output_dir,
             required_last=required,
+            max_workers=max_workers,
         )
 
 
@@ -734,8 +844,10 @@ def _funding_publication_covers_cache(
 
 
 def _timestamp_ms(value: object) -> pd.Timestamp | None:
+    if value is None:
+        return None
     try:
-        milliseconds = int(float(value))
+        milliseconds = int(float(str(value)))
     except (TypeError, ValueError, OverflowError):
         return None
     if milliseconds <= 0:
@@ -756,9 +868,13 @@ def _current_funding_observation(
     """
 
     next_update = _timestamp_ms(row.get("nextUpdate"))
+    raw_interval = row.get("fundingRateInterval")
+    raw_rate = row.get("lastFundingRate")
+    if raw_interval is None or raw_rate is None:
+        return None, None, None
     try:
-        interval = float(row.get("fundingRateInterval"))
-        rate = float(row.get("lastFundingRate"))
+        interval = float(raw_interval)
+        rate = float(raw_rate)
     except (TypeError, ValueError):
         return None, None, None
     if (
@@ -817,6 +933,67 @@ def _normalise_funding_frame(
     )
 
 
+def _fetch_funding_remote_pair(
+    worker_client: Any,
+    *,
+    coin_id: str,
+    symbol: str,
+    stop_before_timestamp: pd.Timestamp | None,
+) -> dict[str, Any]:
+    history_request_time_ms: int | None = None
+    history_frame = pd.DataFrame(columns=["symbol", "funding_time", "funding_rate"])
+    history_error: str | None = None
+    try:
+        history_frame = _call_fetch_funding_history(
+            worker_client,
+            symbol,
+            stop_before_timestamp=stop_before_timestamp,
+        )
+        raw_history_time = history_frame.attrs.get("request_time_ms")
+        if raw_history_time is None:
+            raw_history_time = getattr(worker_client, "last_request_time_ms", None)
+        if raw_history_time is not None:
+            history_request_time_ms = int(raw_history_time)
+    except Exception as exc:  # noqa: BLE001 - one bad contract must not abort the audit
+        history_error = str(exc)
+        LOGGER.warning("funding history %s (%s) failed: %s", coin_id, symbol, exc)
+
+    current_row: dict[str, Any] = {}
+    current_request_time_ms: int | None = None
+    current_error: str | None = None
+    current_settlement: pd.Timestamp | None = None
+    current_rate: float | None = None
+    api_interval_hours: float | None = None
+    current_funding_fn = getattr(worker_client, "fetch_current_funding", None)
+    if callable(current_funding_fn):
+        try:
+            raw_current = current_funding_fn(symbol)
+            if isinstance(raw_current, dict):
+                current_row = dict(raw_current)
+            raw_current_time = getattr(worker_client, "last_request_time_ms", None)
+            if raw_current_time is not None:
+                current_request_time_ms = int(raw_current_time)
+            current_settlement, current_rate, api_interval_hours = (
+                _current_funding_observation(current_row)
+            )
+        except Exception as exc:  # noqa: BLE001 - history remains usable
+            current_error = str(exc)
+            LOGGER.warning("current funding %s (%s) failed: %s", coin_id, symbol, exc)
+    else:
+        current_error = "fetch_current_funding is unavailable"
+
+    return {
+        "history_frame": history_frame,
+        "history_request_time_ms": history_request_time_ms,
+        "history_error": history_error,
+        "current_request_time_ms": current_request_time_ms,
+        "current_error": current_error,
+        "current_settlement": current_settlement,
+        "current_rate": current_rate,
+        "api_interval_hours": api_interval_hours,
+    }
+
+
 def _download_funding(
     client: BitgetClient,
     symbol_map: pd.DataFrame,
@@ -824,6 +1001,7 @@ def _download_funding(
     *,
     force: bool,
     now: pd.Timestamp | None = None,
+    max_workers: int = DEFAULT_MAX_WORKERS,
 ) -> dict[str, Any]:
     """Refresh stale funding caches while retaining older local history.
 
@@ -846,6 +1024,8 @@ def _download_funding(
     previous_publication = _load_funding_publication(publication_path)
     publication_entries: dict[str, Any] = {}
     manifest: dict[str, Any] = {}
+    stale_items: list[dict[str, Any]] = []
+
     for record in symbol_map.to_dict("records"):
         if not record.get("bitget_symbol"):
             continue
@@ -880,11 +1060,6 @@ def _download_funding(
             == (str(last_cached) if not pd.isna(last_cached) else "")
             else None
         )
-        # Freshness follows the settlement schedule, not an invented grace
-        # period.  Once the next settlement is due, both endpoints must be
-        # queried even when the prior row is only seconds older than one
-        # interval.  Provider publication lag is an execution retry problem;
-        # it must never suppress the request that could already succeed.
         if not pd.isna(last_cached) and interval_hours > 0.0:
             next_expected = pd.Timestamp(last_cached) + pd.Timedelta(
                 hours=interval_hours
@@ -925,35 +1100,91 @@ def _download_funding(
                 if preserved_entry is not None:
                     publication_entries[coin_id] = preserved_entry
                 continue
-        def cached_entry(error: str | None = None) -> dict[str, Any]:
-            entry: dict[str, Any] = {
+        stop_before = (
+            pd.Timestamp(last_cached)
+            if not force and not pd.isna(last_cached)
+            else None
+        )
+        stale_items.append(
+            {
+                "coin_id": coin_id,
                 "symbol": symbol,
-                "rows": int(len(cached)),
-                "first": str(cached["funding_time"].min()),
-                "last": str(cached["funding_time"].max()),
+                "path": path,
+                "cached": cached,
+                "interval_hours": interval_hours,
+                "preserved_entry": preserved_entry,
+                "stop_before": stop_before,
+            }
+        )
+
+    fetched_by_coin: dict[str, dict[str, Any]] = {}
+    if len(stale_items) > 1 and _supports_parallel_client(client, max_workers):
+        get_worker_client, finalize_workers = _make_worker_client_getter(client)
+
+        def _run_item(item: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+            return (
+                str(item["coin_id"]),
+                _fetch_funding_remote_pair(
+                    get_worker_client(),
+                    coin_id=str(item["coin_id"]),
+                    symbol=str(item["symbol"]),
+                    stop_before_timestamp=item["stop_before"],
+                ),
+            )
+
+        try:
+            with ThreadPoolExecutor(
+                max_workers=min(int(max_workers), len(stale_items))
+            ) as pool:
+                for cid, res in pool.map(_run_item, stale_items):
+                    fetched_by_coin[cid] = res
+        finally:
+            finalize_workers()
+    else:
+        for item in stale_items:
+            cid = str(item["coin_id"])
+            fetched_by_coin[cid] = _fetch_funding_remote_pair(
+                client,
+                coin_id=cid,
+                symbol=str(item["symbol"]),
+                stop_before_timestamp=item["stop_before"],
+            )
+
+    for item in stale_items:
+        coin_id = str(item["coin_id"])
+        symbol = str(item["symbol"])
+        path = item["path"]
+        cached = item["cached"]
+        interval_hours = float(item["interval_hours"])
+        preserved_entry = item["preserved_entry"]
+        remote = fetched_by_coin[coin_id]
+
+        def cached_entry(
+            error: str | None = None,
+            *,
+            _sym: str = symbol,
+            _cached: pd.DataFrame = cached,
+        ) -> dict[str, Any]:
+            entry: dict[str, Any] = {
+                "symbol": _sym,
+                "rows": int(len(_cached)),
+                "first": str(_cached["funding_time"].min()),
+                "last": str(_cached["funding_time"].max()),
                 "cached": True,
             }
             if error is not None:
                 entry["refresh_error"] = error
             return entry
 
-        history_request_time_ms: int | None = None
-        history_frame = pd.DataFrame(
-            columns=["symbol", "funding_time", "funding_rate"]
-        )
-        history_error: str | None = None
-        try:
-            history_frame = client.fetch_funding_history(symbol)
-            raw_history_time = history_frame.attrs.get("request_time_ms")
-            if raw_history_time is None:
-                raw_history_time = getattr(client, "last_request_time_ms", None)
-            if raw_history_time is not None:
-                history_request_time_ms = int(raw_history_time)
-        except Exception as exc:  # noqa: BLE001 - one bad contract must not abort the audit
-            history_error = str(exc)
-            LOGGER.warning(
-                "funding history %s (%s) failed: %s", coin_id, symbol, exc
-            )
+        history_frame = remote["history_frame"]
+        history_request_time_ms = remote["history_request_time_ms"]
+        history_error = remote["history_error"]
+        current_request_time_ms = remote["current_request_time_ms"]
+        current_error = remote["current_error"]
+        current_settlement = remote["current_settlement"]
+        current_rate = remote["current_rate"]
+        api_interval_hours = remote["api_interval_hours"]
+
         if history_frame.empty:
             if history_error is None:
                 history_error = "no funding rows returned"
@@ -968,7 +1199,7 @@ def _download_funding(
             if not history_frame.empty
             else pd.NaT
         )
-        frames = [item for item in (cached, history_frame) if not item.empty]
+        frames = [part for part in (cached, history_frame) if not part.empty]
         merged = (
             pd.concat(frames, ignore_index=True)
             if frames
@@ -980,32 +1211,6 @@ def _download_funding(
             values=["symbol", "funding_rate"],
             label=f"funding merge {coin_id}",
         )
-
-        current_row: dict[str, Any] = {}
-        current_request_time_ms: int | None = None
-        current_error: str | None = None
-        current_settlement: pd.Timestamp | None = None
-        current_rate: float | None = None
-        api_interval_hours: float | None = None
-        current_funding_fn = getattr(client, "fetch_current_funding", None)
-        if callable(current_funding_fn):
-            try:
-                raw_current = current_funding_fn(symbol)
-                if isinstance(raw_current, dict):
-                    current_row = dict(raw_current)
-                raw_current_time = getattr(client, "last_request_time_ms", None)
-                if raw_current_time is not None:
-                    current_request_time_ms = int(raw_current_time)
-                current_settlement, current_rate, api_interval_hours = (
-                    _current_funding_observation(current_row)
-                )
-            except Exception as exc:  # noqa: BLE001 - history remains usable
-                current_error = str(exc)
-                LOGGER.warning(
-                    "current funding %s (%s) failed: %s", coin_id, symbol, exc
-                )
-        else:
-            current_error = "fetch_current_funding is unavailable"
 
         if history_frame.empty and current_settlement is None:
             errors = [error for error in (history_error, current_error) if error]
@@ -1067,12 +1272,12 @@ def _download_funding(
                         else "current_fund_rate"
                     )
             elif current_settlement == history_last:
-                existing_rate = (
+                existing_rate_opt: float | None = (
                     float(existing["funding_rate"].iloc[-1])
                     if not existing.empty
                     else None
                 )
-                if existing_rate is None:
+                if existing_rate_opt is None:
                     merged = pd.concat(
                         [
                             merged,
@@ -1089,7 +1294,7 @@ def _download_funding(
                     rate_relation = "fallback"
                     latest_source = "current_fund_rate"
                 elif math.isclose(
-                    existing_rate,
+                    existing_rate_opt,
                     current_rate,
                     rel_tol=1e-12,
                     abs_tol=1e-12,
@@ -1350,6 +1555,12 @@ def main() -> None:
         ),
     )
     parser.add_argument(
+        "--max-workers",
+        type=int,
+        default=DEFAULT_MAX_WORKERS,
+        help="bounded worker threads for public Bitget funding and candle GETs",
+    )
+    parser.add_argument(
         "--execution-utc",
         type=_parse_clock,
         default=time(1, 5),
@@ -1368,6 +1579,8 @@ def main() -> None:
         raise SystemExit("--client-retries must be at least 1")
     if args.retry_backoff_seconds < 0:
         raise SystemExit("--retry-backoff-seconds must be non-negative")
+    if args.max_workers < 1:
+        raise SystemExit("--max-workers must be at least 1")
     if args.wait_for_live_mark_seconds < 0:
         raise SystemExit("--wait-for-live-mark-seconds must be non-negative")
     if args.wait_for_live_funding_seconds < 0:
@@ -1431,6 +1644,7 @@ def main() -> None:
             required_last=required_last,
             max_wait_seconds=float(args.wait_for_live_mark_seconds),
             poll_seconds=float(args.wait_for_live_mark_poll_seconds),
+            max_workers=int(args.max_workers),
         )
         if stale_marks:
             raise SystemExit(
@@ -1474,7 +1688,13 @@ def main() -> None:
         raise SystemExit("no Bitget contracts selected")
 
     if not args.skip_funding:
-        _download_funding(client, selected, output_dir, force=args.force)
+        _download_funding(
+            client,
+            selected,
+            output_dir,
+            force=args.force,
+            max_workers=int(args.max_workers),
+        )
         if args.wait_for_live_funding_seconds > 0.0:
             funding_cutoff = _required_funding_cutoff(
                 pd.Timestamp.now(tz="UTC"),
@@ -1488,6 +1708,7 @@ def main() -> None:
                 cutoff=funding_cutoff,
                 max_wait_seconds=float(args.wait_for_live_funding_seconds),
                 poll_seconds=float(args.wait_for_live_mark_poll_seconds),
+                max_workers=int(args.max_workers),
             )
             if stale_funding:
                 raise SystemExit(
@@ -1508,60 +1729,163 @@ def main() -> None:
     LOGGER.info("candle windows: %s x %s symbols x %s types", len(windows), len(selected), len(types))
 
     coverage_rows: list[dict[str, Any]] = []
-    for record in selected.to_dict("records"):
-        coin_id = str(record["coin_id"])
-        symbol = str(record["bitget_symbol"])
-        for candle_type in types:
-            state_key = f"{symbol}_{candle_type}"
-            window_state: dict[str, Any] = state.setdefault(state_key, {})
-            path = candle_dir / f"{symbol}_{candle_type}.csv"
-            if path.exists() and not args.force:
-                try:
-                    existing = pd.read_csv(path)
-                except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
-                    LOGGER.warning("cached candles %s are unreadable (%s); refetching", path, exc)
+    state_dirty = False
+    dirty_updates = 0
+    series_items: list[dict[str, Any]] = []
+    fetch_jobs: list[tuple[str, str, pd.Timestamp, pd.Timestamp, str]] = []
+
+    try:
+        for record in selected.to_dict("records"):
+            coin_id = str(record["coin_id"])
+            symbol = str(record["bitget_symbol"])
+            for candle_type in types:
+                state_key = f"{symbol}_{candle_type}"
+                window_state: dict[str, Any] = state.setdefault(state_key, {})
+                path = candle_dir / f"{symbol}_{candle_type}.csv"
+                if path.exists() and not args.force:
+                    try:
+                        existing = pd.read_csv(path)
+                    except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
+                        LOGGER.warning("cached candles %s are unreadable (%s); refetching", path, exc)
+                        existing = pd.DataFrame(columns=CANDLE_COLUMNS)
+                else:
                     existing = pd.DataFrame(columns=CANDLE_COLUMNS)
-            else:
-                existing = pd.DataFrame(columns=CANDLE_COLUMNS)
-            for window_start, window_end in windows:
-                key = window_start.isoformat()
-                cached_status = window_state.get(key, {}).get("status")
-                if _window_needs_refresh(window_end, now):
-                    cached_status = None
-                if not args.force and cached_status in {"complete", "missing", "partial"}:
-                    cached_frame = existing.loc[
-                        (pd.to_datetime(existing["open_time"], utc=True) >= window_start)
-                        & (pd.to_datetime(existing["open_time"], utc=True) < window_end)
-                    ]
-                    actual_status, _ = _window_status(
-                        cached_frame,
-                        window_start,
-                        window_end,
+
+                existing_times = (
+                    pd.to_datetime(existing["open_time"], utc=True)
+                    if not existing.empty and "open_time" in existing.columns
+                    else pd.Series(dtype="datetime64[ns, UTC]")
+                )
+                pending_windows: list[tuple[pd.Timestamp, pd.Timestamp]] = []
+                for window_start, window_end in windows:
+                    key = window_start.isoformat()
+                    cached_status = window_state.get(key, {}).get("status")
+                    if _window_needs_refresh(window_end, now):
+                        cached_status = None
+                    if not args.force and cached_status in {"complete", "missing", "partial"}:
+                        cached_frame = existing.loc[
+                            (existing_times >= window_start) & (existing_times < window_end)
+                        ]
+                        actual_status, _ = _window_status(
+                            cached_frame,
+                            window_start,
+                            window_end,
+                        )
+                        if not _cached_window_needs_refetch(cached_status, actual_status):
+                            if window_state[key].get("status") != actual_status:
+                                window_state[key]["status"] = actual_status
+                                state_dirty = True
+                                dirty_updates += 1
+                            continue
+                    pending_windows.append((window_start, window_end))
+                    fetch_jobs.append((coin_id, symbol, window_start, window_end, candle_type))
+
+                series_items.append(
+                    {
+                        "coin_id": coin_id,
+                        "symbol": symbol,
+                        "candle_type": candle_type,
+                        "window_state": window_state,
+                        "path": path,
+                        "existing": existing,
+                        "pending_windows": pending_windows,
+                    }
+                )
+
+        prefetched_windows: dict[
+            tuple[str, str, str], tuple[pd.DataFrame | None, Exception | None]
+        ] = {}
+        use_parallel_candles = (
+            args.max_requests == 0
+            and len(fetch_jobs) > 1
+            and _supports_parallel_client(client, int(args.max_workers))
+        )
+        if use_parallel_candles:
+            get_worker_client, finalize_workers = _make_worker_client_getter(client)
+
+            def _fetch_candle_job(
+                job: tuple[str, str, pd.Timestamp, pd.Timestamp, str],
+            ) -> tuple[tuple[str, str, str], tuple[pd.DataFrame | None, Exception | None]]:
+                cid, sym, w_start, w_end, c_type = job
+                job_key = (sym, c_type, w_start.isoformat())
+                try:
+                    frm = get_worker_client().fetch_history_candles(
+                        sym, c_type, w_start, w_end
                     )
-                    if not _cached_window_needs_refetch(cached_status, actual_status):
-                        window_state[key]["status"] = actual_status
-                        _save_state(state_path, state)
-                        continue
+                    return job_key, (frm, None)
+                except Exception as exc:  # noqa: BLE001
+                    LOGGER.warning("%s %s %s failed: %s", cid, sym, c_type, exc)
+                    return job_key, (None, exc)
+
+            try:
+                with ThreadPoolExecutor(
+                    max_workers=min(int(args.max_workers), len(fetch_jobs))
+                ) as pool:
+                    for job_key, job_res in pool.map(_fetch_candle_job, fetch_jobs):
+                        prefetched_windows[job_key] = job_res
+            finally:
+                finalize_workers()
+
+        for item in series_items:
+            coin_id = str(item["coin_id"])
+            symbol = str(item["symbol"])
+            candle_type = str(item["candle_type"])
+            window_state = item["window_state"]
+            path = item["path"]
+            existing = item["existing"]
+            pending_windows = item["pending_windows"]
+            wrote_changes = bool(args.force or not path.exists())
+
+            for window_start, window_end in pending_windows:
+                key = window_start.isoformat()
                 if args.max_requests > 0 and client.request_count >= args.max_requests:
                     LOGGER.warning("request budget reached at %s %s", symbol, candle_type)
                     break
-                try:
-                    frame = client.fetch_history_candles(symbol, candle_type, window_start, window_end)
-                except Exception as exc:  # noqa: BLE001 - keep the audit moving across contracts
-                    LOGGER.warning("%s %s %s failed: %s", coin_id, symbol, candle_type, exc)
-                    window_state[key] = {"status": "error", "error": str(exc)}
-                    _save_state(state_path, state)
-                    continue
+                job_key = (symbol, candle_type, key)
+                if use_parallel_candles and job_key in prefetched_windows:
+                    frame_opt, err = prefetched_windows[job_key]
+                    if err is not None:
+                        window_state[key] = {"status": "error", "error": str(err)}
+                        state_dirty = True
+                        dirty_updates += 1
+                        continue
+                    assert frame_opt is not None
+                    frame = frame_opt
+                else:
+                    try:
+                        frame = client.fetch_history_candles(
+                            symbol, candle_type, window_start, window_end
+                        )
+                    except Exception as exc:  # noqa: BLE001 - keep the audit moving across contracts
+                        LOGGER.warning("%s %s %s failed: %s", coin_id, symbol, candle_type, exc)
+                        window_state[key] = {"status": "error", "error": str(exc)}
+                        state_dirty = True
+                        dirty_updates += 1
+                        if dirty_updates >= _STATE_FLUSH_INTERVAL:
+                            _save_state(state_path, state)
+                            state_dirty = False
+                            dirty_updates = 0
+                        continue
                 existing = _merge_candles(existing, frame)
+                wrote_changes = True
                 status, expected_rows = _window_status(frame, window_start, window_end)
                 window_state[key] = {
                     "status": status,
                     "rows": int(len(frame)),
                     "expected_rows": int(expected_rows),
                 }
-                _save_state(state_path, state)
-            _write_csv_atomic(existing, path)
-            coverage_rows.append(_coverage_row(coin_id, symbol, candle_type, existing, window_state, windows))
+                state_dirty = True
+                dirty_updates += 1
+                if dirty_updates >= _STATE_FLUSH_INTERVAL:
+                    _save_state(state_path, state)
+                    state_dirty = False
+                    dirty_updates = 0
+
+            if wrote_changes:
+                _write_csv_atomic(existing, path)
+            coverage_rows.append(
+                _coverage_row(coin_id, symbol, candle_type, existing, window_state, windows)
+            )
             last_open = existing["open_time"].max() if not existing.empty else "missing"
             LOGGER.info(
                 "%s %s: %s rows, last=%s, %s complete windows, %s missing",
@@ -1572,6 +1896,9 @@ def main() -> None:
                 window_state and sum(1 for value in window_state.values() if value.get("status") == "complete"),
                 sum(1 for value in window_state.values() if value.get("status") == "missing"),
             )
+    finally:
+        if state_dirty:
+            _save_state(state_path, state)
 
     if args.wait_for_live_mark_seconds > 0.0:
         required_last = required_last_mark_time(
@@ -1586,6 +1913,7 @@ def main() -> None:
             required_last=required_last,
             max_wait_seconds=float(args.wait_for_live_mark_seconds),
             poll_seconds=float(args.wait_for_live_mark_poll_seconds),
+            max_workers=int(args.max_workers),
         )
         for row in coverage_rows:
             if row.get("candle_type") != "mark":

@@ -12,12 +12,14 @@ day. It never treats stale or partial data as a successful handoff.
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from filelock import FileLock, Timeout
+import json
 from pathlib import Path
 import sys
 import time
 
+import numpy as np
 import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +43,98 @@ from scripts import build_datasets, download_data  # noqa: E402
 DEFAULT_CONFIG = "config/base.yaml"
 DEFAULT_LOCK = PROJECT_ROOT / "data" / ".daily-refresh.lock"
 _STALE_CROSSCHECK_REASONS = frozenset({"secondary_stale", "latest_primary_unverified"})
+_ANCHOR_CMC_COINS: tuple[tuple[str, str, int], ...] = (
+    ("bitcoin", "BTC", 1),
+    ("ethereum", "ETH", 1027),
+)
+_ACTIVE_RETRY_GATE: tuple[date, bool] | None = None
+
+
+def _cmc_anchors_have_completed_day(
+    config_path: str,
+    target_day: date,
+) -> tuple[bool, list[str]]:
+    """Fast pre-build check that CMC raw cache has materialized ``target_day`` on BTC/ETH.
+
+    When ``refresh_daily_data`` runs early (before CMC finalizes ``D-1``) and
+    has retry attempts remaining, checking the newest cached JSON window for
+    ``bitcoin`` and ``ethereum`` (<2ms) avoids wasting ~205s rebuilding
+    ``panel_daily.csv`` across 33k+ JSON files on an incomplete provider day.
+    If no local CMC history directory or anchor cache files exist (e.g., in
+    synthetic unit tests), returns ``(True, [])`` so ``build_datasets`` runs
+    normally.
+    """
+
+    try:
+        cfg = load_config(config_path)
+    except Exception:  # noqa: BLE001
+        return True, []
+    cmc_root = cfg.resolve_path(cfg.paths.raw_dir) / "coinmarketcap"
+    history_dir = cmc_root / "history"
+    if not history_dir.is_dir():
+        return True, []
+
+    id_by_symbol: dict[str, int] = {}
+    id_map_path = cmc_root / "id_map.json"
+    if id_map_path.is_file():
+        try:
+            raw_map = json.loads(id_map_path.read_text(encoding="utf-8"))
+            if isinstance(raw_map, dict):
+                for sym, cid in raw_map.items():
+                    try:
+                        id_by_symbol[str(sym).upper()] = int(cid)
+                    except (TypeError, ValueError):
+                        continue
+        except (OSError, json.JSONDecodeError):
+            pass
+
+    target_iso = target_day.isoformat()
+    any_anchor_files = False
+    missing_anchors: list[str] = []
+    for coin_id, symbol, default_cmc_id in _ANCHOR_CMC_COINS:
+        cmc_id = id_by_symbol.get(symbol, default_cmc_id)
+        files = sorted(
+            history_dir.glob(f"{cmc_id}_*.json"),
+            key=lambda item: item.stat().st_mtime_ns,
+            reverse=True,
+        )
+        if not files:
+            continue
+        any_anchor_files = True
+        found = False
+        for path in files:
+            try:
+                payload = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+                continue
+            if not isinstance(payload, list):
+                continue
+            for row in payload:
+                if not isinstance(row, dict):
+                    continue
+                if str(row.get("timeOpen") or "")[:10] != target_iso:
+                    continue
+                quote = row.get("quote") or {}
+                raw_close = quote.get("close")
+                raw_cap = quote.get("marketCap")
+                if raw_close is None or raw_cap is None:
+                    continue
+                try:
+                    close_f = float(raw_close)
+                    cap_f = float(raw_cap)
+                except (TypeError, ValueError):
+                    continue
+                if np.isfinite(close_f) and close_f > 0.0 and np.isfinite(cap_f) and cap_f > 0.0:
+                    found = True
+                    break
+            if found:
+                break
+        if not found:
+            missing_anchors.append(coin_id)
+
+    if not any_anchor_files:
+        return True, []
+    return not missing_anchors, missing_anchors
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -88,7 +182,7 @@ def panel_path_for(config_path: str) -> Path:
     """The processed panel the strategy reads, resolved the same way it does."""
 
     config = load_config(config_path)
-    return config.resolve_path(config.paths.processed_dir) / PANEL_FILENAME
+    return Path(config.resolve_path(config.paths.processed_dir)) / PANEL_FILENAME
 
 
 def _panel_incomplete_reason(panel: Path) -> str | None:
@@ -165,6 +259,21 @@ def run_refresh(config_path: str, *, force: bool = False) -> None:
     if force:
         download_args.append("--force")
     download_data.main(download_args)
+    gate = _ACTIVE_RETRY_GATE
+    if gate is not None:
+        target_day, retries_remaining = gate
+        if retries_remaining:
+            anchors_ready, missing_anchors = _cmc_anchors_have_completed_day(
+                config_path, target_day
+            )
+            if not anchors_ready:
+                print(
+                    "CMC anchor finality check: "
+                    f"{', '.join(missing_anchors)} missing {target_day.isoformat()}; "
+                    "skipping build_datasets before retry",
+                    file=sys.stderr,
+                )
+                return
     build_datasets.main(["--config", config_path])
 
 
@@ -208,7 +317,15 @@ def main(argv: list[str] | None = None) -> int:
                 f"{last_completed_utc_day(now).isoformat()} is the last completed UTC day"
             )
             try:
-                run_refresh(args.config, force=attempt_force)
+                global _ACTIVE_RETRY_GATE
+                _ACTIVE_RETRY_GATE = (
+                    last_completed_utc_day(now),
+                    attempt < max_attempts,
+                )
+                try:
+                    run_refresh(args.config, force=attempt_force)
+                finally:
+                    _ACTIVE_RETRY_GATE = None
             except Exception as exc:  # noqa: BLE001 - retry bounded transient failures, fail closed on final attempt
                 if attempt >= max_attempts:
                     raise

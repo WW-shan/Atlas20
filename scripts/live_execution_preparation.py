@@ -12,10 +12,66 @@ from typing import Any
 from atlas20.logging_utils import atomic_write_text
 
 VERSION = 1
+_DEFAULT_WARMUP_MARK_DIR = Path("data/raw/bitget_derivatives/merged_20261009")
+_DEFAULT_WARMUP_MARKET_DIR = Path("data/raw/bitget_derivatives/merged_market_20261009")
 
 
 def _sha256(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
+
+
+def _file_sha256_fast(path: Path) -> str:
+    try:
+        from atlas20.derivatives.data_audit import default_audit_cache
+
+        return default_audit_cache().sha256(path)
+    except Exception:  # noqa: BLE001
+        h = hashlib.sha256()
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                h.update(chunk)
+        return h.hexdigest()
+
+
+def _fingerprint_from_file_map(files: dict[str, Any]) -> str:
+    payload = "\n".join(
+        f"{name}\0{digest}" for name, digest in sorted(files.items())
+    ).encode()
+    return "sha256:" + hashlib.sha256(payload).hexdigest()
+
+
+def _verify_manifest_tree_files(
+    *,
+    files_map: dict[str, Any],
+    root_by_prefix: dict[str, Path | None],
+    label: str,
+) -> None:
+    for rel_key, expected_digest in sorted(files_map.items()):
+        resolved_file: Path | None = None
+        for prefix, root_dir in root_by_prefix.items():
+            if root_dir is None:
+                continue
+            if prefix == "":
+                resolved_file = root_dir / rel_key
+                break
+            if rel_key.startswith(prefix):
+                resolved_file = root_dir / rel_key[len(prefix) :]
+                break
+        if resolved_file is None:
+            continue
+        root_check = resolved_file.parents[1] if len(resolved_file.parents) >= 2 else resolved_file.parent
+        if not root_check.is_dir():
+            continue
+        if not resolved_file.is_file():
+            raise ValueError(
+                f"{label} missing file referenced by manifest: {resolved_file}"
+            )
+        actual_digest = _file_sha256_fast(resolved_file)
+        if actual_digest != str(expected_digest):
+            raise ValueError(
+                f"{label} file hash mismatch for {rel_key}: "
+                f"manifest={expected_digest}, current={actual_digest}"
+            )
 
 
 def _timestamp(value: object, *, field: str) -> datetime:
@@ -57,13 +113,93 @@ def _commitments(targets_file: Path, manifest_file: Path) -> dict[str, str]:
     fingerprint = str(manifest.get("data_fingerprint") or "")
     if not fingerprint.startswith("sha256:"):
         raise ValueError("cannot prepare without manifest data_fingerprint")
-    return {
+    commitments: dict[str, str] = {
         "targets_sha256": targets_hash,
         "manifest_sha256": _sha256(manifest_bytes),
         "data_fingerprint": fingerprint,
         "signal_end_date": signal_end,
         "execution_day": execution_day,
     }
+
+    raw_warmup_fp = manifest.get("warmup_data_fingerprint")
+    has_warmup = (
+        raw_warmup_fp is not None and str(raw_warmup_fp).strip() != ""
+    ) or int(manifest.get("warmup_mark_file_count") or 0) > 0
+    if has_warmup:
+        warmup_fp = str(raw_warmup_fp or "")
+        if not warmup_fp.startswith("sha256:"):
+            raise ValueError(
+                "cannot prepare without valid manifest warmup_data_fingerprint"
+            )
+        warmup_files = manifest.get("warmup_mark_files")
+        if isinstance(warmup_files, dict) and warmup_files:
+            if _fingerprint_from_file_map(warmup_files) != warmup_fp:
+                raise ValueError(
+                    "manifest warmup_data_fingerprint does not match warmup_mark_files"
+                )
+            raw_warmup_dir = manifest.get("warmup_raw_dir")
+            warmup_dir = (
+                Path(str(raw_warmup_dir))
+                if raw_warmup_dir
+                else (_DEFAULT_WARMUP_MARK_DIR if _DEFAULT_WARMUP_MARK_DIR.is_dir() else None)
+            )
+            _verify_manifest_tree_files(
+                files_map=warmup_files,
+                root_by_prefix={"": warmup_dir},
+                label="warmup_data_fingerprint",
+            )
+        commitments["warmup_data_fingerprint"] = warmup_fp
+
+    raw_market_fp = manifest.get("market_fill_fingerprint")
+    requires_market_fp = (
+        str(manifest.get("fill_price_source") or "") == "bitget_market_1h_open"
+    )
+    if (
+        raw_market_fp is not None and str(raw_market_fp).strip() != ""
+    ) or requires_market_fp:
+        market_fp = str(raw_market_fp or "")
+        if not market_fp.startswith("sha256:"):
+            raise ValueError(
+                "cannot prepare without valid manifest market_fill_fingerprint"
+            )
+        market_prov = manifest.get("market_fill_provenance")
+        market_files = manifest.get("market_fill_files")
+        if not isinstance(market_files, dict) and isinstance(market_prov, dict):
+            cand_files = market_prov.get("files")
+            if isinstance(cand_files, dict):
+                market_files = cand_files
+        if isinstance(market_files, dict) and market_files:
+            if _fingerprint_from_file_map(market_files) != market_fp:
+                raise ValueError(
+                    "manifest market_fill_fingerprint does not match market_fill_files"
+                )
+            exec_dir_raw = (
+                (market_prov.get("execution_dir") if isinstance(market_prov, dict) else None)
+                or manifest.get("market_raw_dir")
+                or manifest.get("raw_dir")
+            )
+            warm_mkt_raw = (
+                (market_prov.get("warmup_dir") if isinstance(market_prov, dict) else None)
+                or manifest.get("warmup_market_raw_dir")
+            )
+            exec_dir = Path(str(exec_dir_raw)) if exec_dir_raw else None
+            warm_mkt_dir = (
+                Path(str(warm_mkt_raw))
+                if warm_mkt_raw
+                else (_DEFAULT_WARMUP_MARKET_DIR if _DEFAULT_WARMUP_MARKET_DIR.is_dir() else None)
+            )
+            _verify_manifest_tree_files(
+                files_map=market_files,
+                root_by_prefix={
+                    "execution/": exec_dir,
+                    "warmup/": warm_mkt_dir,
+                    "": exec_dir,
+                },
+                label="market_fill_fingerprint",
+            )
+        commitments["market_fill_fingerprint"] = market_fp
+
+    return commitments
 
 
 def publish_preparation(
@@ -146,9 +282,14 @@ def require_preparation(
             f"prepared receipt execution_day={payload.get('execution_day')} != {expected_day}"
         )
     actual = _commitments(targets_file, manifest_file)
-    for key in ("targets_sha256", "manifest_sha256", "data_fingerprint", "signal_end_date", "execution_day"):
-        if payload.get(key) != actual[key]:
+    for key, expected_value in actual.items():
+        if payload.get(key) != expected_value:
             raise ValueError(f"prepared receipt {key} does not match the current frozen inputs")
+    for extra_key in ("warmup_data_fingerprint", "market_fill_fingerprint"):
+        if extra_key in payload and extra_key not in actual:
+            raise ValueError(
+                f"prepared receipt {extra_key} does not match the current frozen inputs"
+            )
     unsigned = {key: value for key, value in payload.items() if key != "receipt_sha256"}
     expected_hash = _sha256(json.dumps(unsigned, sort_keys=True, separators=(",", ":")).encode("utf-8"))
     if payload.get("receipt_sha256") != expected_hash:

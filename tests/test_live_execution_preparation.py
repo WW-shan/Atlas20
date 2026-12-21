@@ -129,3 +129,83 @@ def test_receipt_rejects_a_future_preparation_timestamp(tmp_path: Path) -> None:
             spec="spec",
             execution_day="2026-12-10",
         )
+
+
+def test_receipt_binds_and_verifies_warmup_and_market_fill_fingerprints(
+    tmp_path: Path,
+) -> None:
+    from scripts.live_execution_preparation import _fingerprint_from_file_map
+
+    root = tmp_path / "h9a"
+    warmup_candles = root / "warmup" / "candles"
+    live_candles = root / "live" / "candles"
+    warmup_candles.mkdir(parents=True)
+    live_candles.mkdir(parents=True)
+
+    warmup_mark = warmup_candles / "BTCUSDT_mark.csv"
+    warmup_mark.write_text("open_time,close\n2026-12-09T23:00:00Z,100.0\n", encoding="utf-8")
+    warmup_sha = hashlib.sha256(warmup_mark.read_bytes()).hexdigest()
+    warmup_files = {"candles/BTCUSDT_mark.csv": warmup_sha}
+    warmup_fp = _fingerprint_from_file_map(warmup_files)
+
+    live_market = live_candles / "BTCUSDT_market.csv"
+    live_market.write_text("open_time,open\n2026-12-10T01:00:00Z,101.0\n", encoding="utf-8")
+    market_sha = hashlib.sha256(live_market.read_bytes()).hexdigest()
+    market_files = {"execution/candles/BTCUSDT_market.csv": market_sha}
+    market_fp = _fingerprint_from_file_map(market_files)
+
+    targets = root / "targets.csv"
+    targets.write_text("signal_date,asset,target_weight\n2026-12-09,bitcoin,-0.1\n", encoding="utf-8")
+    targets_hash = hashlib.sha256(targets.read_bytes()).hexdigest()
+
+    manifest = root / "manifest.json"
+    manifest.write_text(
+        json.dumps(
+            {
+                "signal_end_date": "2026-12-09",
+                "index_end_date": "2026-12-09",
+                "targets_sha256": targets_hash,
+                "data_fingerprint": "sha256:data",
+                "warmup_raw_dir": str(root / "warmup"),
+                "warmup_data_fingerprint": warmup_fp,
+                "warmup_mark_files": warmup_files,
+                "raw_dir": str(root / "live"),
+                "market_fill_fingerprint": market_fp,
+                "market_fill_files": market_files,
+            }
+        ),
+        encoding="utf-8",
+    )
+    receipt = root / "prepared.json"
+    published = publish_preparation(
+        receipt_path=receipt,
+        targets_file=targets,
+        manifest_file=manifest,
+        track="ls104-g175-m090",
+        spec="spec",
+        prepared_at="2026-12-10T00:25:00+00:00",
+    )
+    assert published["warmup_data_fingerprint"] == warmup_fp
+    assert published["market_fill_fingerprint"] == market_fp
+
+    verified = require_preparation(
+        receipt_path=receipt,
+        targets_file=targets,
+        manifest_file=manifest,
+        track="ls104-g175-m090",
+        spec="spec",
+        execution_day="2026-12-10",
+    )
+    assert verified["market_fill_fingerprint"] == market_fp
+
+    # Tamper with on-disk *_market.csv without touching manifest.json or prepared.json.
+    live_market.write_text("open_time,open\n2026-12-10T01:00:00Z,999.0\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="market_fill_fingerprint file hash mismatch"):
+        require_preparation(
+            receipt_path=receipt,
+            targets_file=targets,
+            manifest_file=manifest,
+            track="ls104-g175-m090",
+            spec="spec",
+            execution_day="2026-12-10",
+        )

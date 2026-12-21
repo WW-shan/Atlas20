@@ -531,3 +531,34 @@ def test_audit_subprocess_omits_the_registry_when_not_configured(
     command = _audit_command(json_out, flows)
 
     assert "--acknowledged-restatements" not in command
+
+
+def test_monitor_catches_nonzero_system_exit_and_notifies(
+    tmp_path: Path, monkeypatch
+) -> None:
+    from scripts import monitor_live_track
+
+    monkeypatch.setenv("ATLAS20_TELEGRAM_BOT_TOKEN", "token")
+    monkeypatch.setenv("ATLAS20_TELEGRAM_CHAT_ID", "chat-a,chat-b")
+    monkeypatch.setenv("ATLAS20_TELEGRAM_API_BASE", "https://telegram.local.test")
+    calls: list[tuple[str, str]] = []
+
+    def abort_with_system_exit(*args, **kwargs):
+        raise SystemExit("corrupt targets ledger")
+
+    def fake_send(message: str, *, token: str, chat_id: str, api_base: str = "") -> None:
+        assert token == "token"
+        if chat_id == "chat-a":
+            raise RuntimeError("chat-a blocked bot")
+        calls.append((chat_id, api_base))
+
+    monkeypatch.setattr(monitor_live_track, "_run_audit", abort_with_system_exit)
+    monkeypatch.setattr(monitor_live_track, "send_telegram_message", fake_send)
+    out = tmp_path / "health.json"
+
+    code = monitor_live_track.main(["--notify", "--quiet", "--out", str(out)])
+
+    assert code == 1
+    assert calls == [("chat-b", "https://telegram.local.test")]
+    payload = json.loads(out.read_text(encoding="utf-8"))
+    assert any("SystemExit" in item and "corrupt targets ledger" in item for item in payload["issues"])

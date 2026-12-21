@@ -1977,3 +1977,66 @@ def test_wait_for_live_funding_settlement_polls_only_lagging_contracts(tmp_path)
     assert remaining == []
     assert polled_symbols == ["XMRUSDT"]
     assert sleeps == [15.0]
+
+
+def test_fetch_funding_history_early_stops_after_reaching_cached_timestamp() -> None:
+    pages_requested: list[int] = []
+
+    class _Session:
+        def get(self, url, params, timeout):
+            del url, timeout
+            page = int(params["pageNo"])
+            pages_requested.append(page)
+            if page == 1:
+                return _FakeResponse(
+                    {
+                        "code": "00000",
+                        "data": {
+                            "resultList": [
+                                {"symbol": "BTCUSDT", "fundingRate": "0.0003", "fundingRateTimestamp": "1791532800000"},
+                                {"symbol": "BTCUSDT", "fundingRate": "0.0002", "fundingRateTimestamp": "1791504000000"},
+                            ]
+                        },
+                    }
+                )
+            raise AssertionError("page 2 should not be fetched when stop_before_timestamp is reached")
+
+    client = _client(_Session())
+    cutoff = pd.to_datetime(1791504000000, unit="ms", utc=True)
+    frame = client.fetch_funding_history(
+        "BTCUSDT",
+        page_size=2,
+        max_pages=20,
+        stop_before_timestamp=cutoff,
+    )
+
+    assert pages_requested == [1]
+    assert len(frame) == 2
+
+
+def test_fetch_funding_history_rejects_non_descending_timestamps_when_early_stopping() -> None:
+    class _AscendingSession:
+        def get(self, url, params, timeout):
+            del url, params, timeout
+            return _FakeResponse(
+                {
+                    "code": "00000",
+                    "data": {
+                        "resultList": [
+                            {"symbol": "BTCUSDT", "fundingRate": "0.0001", "fundingRateTimestamp": "1791475200000"},
+                            {"symbol": "BTCUSDT", "fundingRate": "0.0002", "fundingRateTimestamp": "1791504000000"},
+                        ]
+                    },
+                }
+            )
+
+    client = _client(_AscendingSession())
+    cutoff = pd.to_datetime(1791504000000, unit="ms", utc=True)
+
+    with pytest.raises(BitgetAPIError, match="not in descending order"):
+        client.fetch_funding_history(
+            "BTCUSDT",
+            page_size=2,
+            max_pages=5,
+            stop_before_timestamp=cutoff,
+        )
