@@ -1146,6 +1146,381 @@
         "title": "LiveAuditCheck",
         "type": "object"
       },
+      "LiveB2Layer": {
+        "properties": {
+          "book_b_ramp": {
+            "title": "Book B Ramp",
+            "type": "number"
+          },
+          "breadth_40d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Breadth 40D"
+          },
+          "breadth_50d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Breadth 50D"
+          },
+          "breadth_60d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Breadth 60D"
+          },
+          "breadth_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Breadth Mean"
+          },
+          "ramp_high": {
+            "title": "Ramp High",
+            "type": "number"
+          },
+          "ramp_low": {
+            "title": "Ramp Low",
+            "type": "number"
+          },
+          "two_book_scalar": {
+            "title": "Two Book Scalar",
+            "type": "number"
+          }
+        },
+        "required": [
+          "ramp_low",
+          "ramp_high",
+          "book_b_ramp",
+          "two_book_scalar"
+        ],
+        "title": "LiveB2Layer",
+        "type": "object"
+      },
+      "LiveCacheMeta": {
+        "properties": {
+          "cached": {
+            "title": "Cached",
+            "type": "boolean"
+          },
+          "compute_ms": {
+            "title": "Compute Ms",
+            "type": "number"
+          }
+        },
+        "required": [
+          "cached",
+          "compute_ms"
+        ],
+        "title": "LiveCacheMeta",
+        "type": "object"
+      },
+      "LiveChildFillRow": {
+        "properties": {
+          "avg_price": {
+            "title": "Avg Price",
+            "type": "number"
+          },
+          "fee_bps": {
+            "title": "Fee Bps",
+            "type": "number"
+          },
+          "fee_usdt": {
+            "title": "Fee Usdt",
+            "type": "number"
+          },
+          "leg_type": {
+            "title": "Leg Type",
+            "type": "string"
+          },
+          "notional_usdt": {
+            "title": "Notional Usdt",
+            "type": "number"
+          },
+          "order_id": {
+            "title": "Order Id",
+            "type": "string"
+          },
+          "qty": {
+            "title": "Qty",
+            "type": "number"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "order_id",
+          "leg_type",
+          "qty",
+          "avg_price",
+          "notional_usdt",
+          "fee_usdt",
+          "fee_bps",
+          "status"
+        ],
+        "title": "LiveChildFillRow",
+        "type": "object"
+      },
+      "LiveD1Layer": {
+        "properties": {
+          "dispersion_14d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dispersion 14D"
+          },
+          "dispersion_21d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dispersion 21D"
+          },
+          "dispersion_28d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dispersion 28D"
+          },
+          "scalar": {
+            "title": "Scalar",
+            "type": "number"
+          }
+        },
+        "required": [
+          "scalar"
+        ],
+        "title": "LiveD1Layer",
+        "type": "object"
+      },
+      "LiveDashboardAccountSummary": {
+        "properties": {
+          "active_track": {
+            "title": "Active Track",
+            "type": "string"
+          },
+          "as_of_utc": {
+            "title": "As Of Utc",
+            "type": "string"
+          },
+          "cash_usdt": {
+            "title": "Cash Usdt",
+            "type": "number"
+          },
+          "cumulative_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cumulative Return Pct"
+          },
+          "day_pnl_usdt": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day Pnl Usdt"
+          },
+          "day_return_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Day Return Pct"
+          },
+          "equity_usdt": {
+            "title": "Equity Usdt",
+            "type": "number"
+          },
+          "gross_exposure_multiple": {
+            "title": "Gross Exposure Multiple",
+            "type": "number"
+          },
+          "gross_position_notional_usdt": {
+            "title": "Gross Position Notional Usdt",
+            "type": "number"
+          },
+          "locked_margin_usdt": {
+            "title": "Locked Margin Usdt",
+            "type": "number"
+          },
+          "margin_utilization": {
+            "title": "Margin Utilization",
+            "type": "number"
+          },
+          "max_drawdown_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Drawdown Pct"
+          },
+          "pre_cutover_fallback_notice": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Pre Cutover Fallback Notice"
+          },
+          "snapshot_spec": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Spec"
+          },
+          "tracked_spec": {
+            "title": "Tracked Spec",
+            "type": "string"
+          },
+          "unrealised_pnl_usdt": {
+            "title": "Unrealised Pnl Usdt",
+            "type": "number"
+          }
+        },
+        "required": [
+          "equity_usdt",
+          "cash_usdt",
+          "locked_margin_usdt",
+          "gross_position_notional_usdt",
+          "gross_exposure_multiple",
+          "margin_utilization",
+          "unrealised_pnl_usdt",
+          "active_track",
+          "tracked_spec",
+          "as_of_utc"
+        ],
+        "title": "LiveDashboardAccountSummary",
+        "type": "object"
+      },
+      "LiveDashboardPayload": {
+        "properties": {
+          "account": {
+            "$ref": "#/components/schemas/LiveDashboardAccountSummary"
+          },
+          "cache_meta": {
+            "$ref": "#/components/schemas/LiveCacheMeta"
+          },
+          "equity_curve": {
+            "items": {
+              "$ref": "#/components/schemas/LiveEquityPoint"
+            },
+            "title": "Equity Curve",
+            "type": "array"
+          },
+          "funnel": {
+            "$ref": "#/components/schemas/LiveL106Funnel"
+          },
+          "gates": {
+            "items": {
+              "$ref": "#/components/schemas/LiveGateStatus"
+            },
+            "title": "Gates",
+            "type": "array"
+          },
+          "handoff": {
+            "$ref": "#/components/schemas/LiveHandoffPayload"
+          },
+          "peer_arb": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LivePeerArbStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "peer_arb_url": {
+            "default": "http://127.0.0.1:8787",
+            "title": "Peer Arb Url",
+            "type": "string"
+          },
+          "positions": {
+            "items": {
+              "$ref": "#/components/schemas/LivePositionRow"
+            },
+            "title": "Positions",
+            "type": "array"
+          },
+          "recent_fills": {
+            "items": {
+              "$ref": "#/components/schemas/LiveFillRow"
+            },
+            "title": "Recent Fills",
+            "type": "array"
+          }
+        },
+        "required": [
+          "account",
+          "handoff",
+          "funnel",
+          "cache_meta"
+        ],
+        "title": "LiveDashboardPayload",
+        "type": "object"
+      },
       "LiveDataQuality": {
         "properties": {
           "complete": {
@@ -1224,6 +1599,49 @@
           "equivalence"
         ],
         "title": "LiveDerivativesPayload",
+        "type": "object"
+      },
+      "LiveEquityPoint": {
+        "properties": {
+          "cash_usdt": {
+            "title": "Cash Usdt",
+            "type": "number"
+          },
+          "cumulative_return_pct": {
+            "title": "Cumulative Return Pct",
+            "type": "number"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "day_return_pct": {
+            "title": "Day Return Pct",
+            "type": "number"
+          },
+          "drawdown_pct": {
+            "title": "Drawdown Pct",
+            "type": "number"
+          },
+          "equity_usdt": {
+            "title": "Equity Usdt",
+            "type": "number"
+          },
+          "position_value_usdt": {
+            "title": "Position Value Usdt",
+            "type": "number"
+          }
+        },
+        "required": [
+          "date",
+          "equity_usdt",
+          "cash_usdt",
+          "position_value_usdt",
+          "day_return_pct",
+          "cumulative_return_pct",
+          "drawdown_pct"
+        ],
+        "title": "LiveEquityPoint",
         "type": "object"
       },
       "LiveEquivalencePayload": {
@@ -1456,6 +1874,118 @@
         "title": "LiveExecutionPayload",
         "type": "object"
       },
+      "LiveFillRow": {
+        "properties": {
+          "action": {
+            "title": "Action",
+            "type": "string"
+          },
+          "avg_price": {
+            "title": "Avg Price",
+            "type": "number"
+          },
+          "child_fills": {
+            "items": {
+              "$ref": "#/components/schemas/LiveChildFillRow"
+            },
+            "title": "Child Fills",
+            "type": "array"
+          },
+          "child_leg_count": {
+            "title": "Child Leg Count",
+            "type": "integer"
+          },
+          "date": {
+            "title": "Date",
+            "type": "string"
+          },
+          "fee_usdt": {
+            "title": "Fee Usdt",
+            "type": "number"
+          },
+          "liquidity_role": {
+            "enum": [
+              "MAKER",
+              "TAKER",
+              "BLENDED"
+            ],
+            "title": "Liquidity Role",
+            "type": "string"
+          },
+          "maker_share_pct": {
+            "title": "Maker Share Pct",
+            "type": "number"
+          },
+          "notional_usdt": {
+            "title": "Notional Usdt",
+            "type": "number"
+          },
+          "order_id": {
+            "title": "Order Id",
+            "type": "string"
+          },
+          "position_side": {
+            "title": "Position Side",
+            "type": "string"
+          },
+          "qty": {
+            "title": "Qty",
+            "type": "number"
+          },
+          "realized_fee_bps": {
+            "title": "Realized Fee Bps",
+            "type": "number"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "side": {
+            "title": "Side",
+            "type": "string"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "triggered_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Triggered At"
+          }
+        },
+        "required": [
+          "date",
+          "order_id",
+          "symbol",
+          "action",
+          "side",
+          "position_side",
+          "qty",
+          "avg_price",
+          "notional_usdt",
+          "fee_usdt",
+          "realized_fee_bps",
+          "liquidity_role",
+          "maker_share_pct",
+          "child_leg_count"
+        ],
+        "title": "LiveFillRow",
+        "type": "object"
+      },
       "LiveFrozenMetrics": {
         "properties": {
           "avg_gross_exposure": {
@@ -1588,6 +2118,413 @@
           "trial_id"
         ],
         "title": "LiveFrozenMetrics",
+        "type": "object"
+      },
+      "LiveG4pLayer": {
+        "properties": {
+          "btc_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Btc Price"
+          },
+          "daily_vol_60d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Daily Vol 60D"
+          },
+          "distance_to_wakeup_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance To Wakeup Pct"
+          },
+          "gate_open": {
+            "title": "Gate Open",
+            "type": "boolean"
+          },
+          "ramp_value": {
+            "title": "Ramp Value",
+            "type": "number"
+          },
+          "sma_100": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sma 100"
+          },
+          "sma_125": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sma 125"
+          },
+          "sma_75": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sma 75"
+          },
+          "wakeup_sma_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wakeup Sma Price"
+          },
+          "wakeup_sma_window": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wakeup Sma Window"
+          }
+        },
+        "required": [
+          "ramp_value",
+          "gate_open"
+        ],
+        "title": "LiveG4pLayer",
+        "type": "object"
+      },
+      "LiveGateStatus": {
+        "properties": {
+          "checked_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checked At"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "schedule": {
+            "title": "Schedule",
+            "type": "string"
+          },
+          "state": {
+            "enum": [
+              "ok",
+              "warning",
+              "pending",
+              "error"
+            ],
+            "title": "State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "schedule",
+          "state",
+          "detail"
+        ],
+        "title": "LiveGateStatus",
+        "type": "object"
+      },
+      "LiveHandoffPayload": {
+        "properties": {
+          "account_equity_usdt": {
+            "title": "Account Equity Usdt",
+            "type": "number"
+          },
+          "active_track": {
+            "title": "Active Track",
+            "type": "string"
+          },
+          "as_of_utc": {
+            "title": "As Of Utc",
+            "type": "string"
+          },
+          "available_usdt": {
+            "title": "Available Usdt",
+            "type": "number"
+          },
+          "b2_breadth_mean": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "B2 Breadth Mean"
+          },
+          "b2_breadth_ramp": {
+            "default": 0.0,
+            "title": "B2 Breadth Ramp",
+            "type": "number"
+          },
+          "btc_distance_to_wakeup_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Btc Distance To Wakeup Pct"
+          },
+          "btc_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Btc Price"
+          },
+          "btc_sma_100": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Btc Sma 100"
+          },
+          "btc_sma_125": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Btc Sma 125"
+          },
+          "btc_sma_75": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Btc Sma 75"
+          },
+          "current_gross_exposure": {
+            "title": "Current Gross Exposure",
+            "type": "number"
+          },
+          "cutover_pending": {
+            "title": "Cutover Pending",
+            "type": "boolean"
+          },
+          "d1_dispersion_scalar": {
+            "default": 1.0,
+            "title": "D1 Dispersion Scalar",
+            "type": "number"
+          },
+          "g4p_btc_ramp": {
+            "default": 0.0,
+            "title": "G4P Btc Ramp",
+            "type": "number"
+          },
+          "handoff_reason_zh": {
+            "title": "Handoff Reason Zh",
+            "type": "string"
+          },
+          "idle_allocatable_fraction": {
+            "title": "Idle Allocatable Fraction",
+            "type": "number"
+          },
+          "idle_allocatable_usdt": {
+            "title": "Idle Allocatable Usdt",
+            "type": "number"
+          },
+          "incremental_reclaim_fraction": {
+            "title": "Incremental Reclaim Fraction",
+            "type": "number"
+          },
+          "latest_event_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latest Event Date"
+          },
+          "locked_margin_usdt": {
+            "title": "Locked Margin Usdt",
+            "type": "number"
+          },
+          "next_execute_utc": {
+            "default": "01:05:00Z",
+            "title": "Next Execute Utc",
+            "type": "string"
+          },
+          "next_prepare_utc": {
+            "default": "00:18:00Z",
+            "title": "Next Prepare Utc",
+            "type": "string"
+          },
+          "prepared_manifest_ok": {
+            "title": "Prepared Manifest Ok",
+            "type": "boolean"
+          },
+          "regime_state": {
+            "enum": [
+              "IDLE_CASH_READY",
+              "WARMUP_DRAIN",
+              "PRE_OPEN_RECLAIM_WARNING",
+              "ACTIVE_TREND"
+            ],
+            "title": "Regime State",
+            "type": "string"
+          },
+          "required_margin_fraction": {
+            "title": "Required Margin Fraction",
+            "type": "number"
+          },
+          "safety_reserve_fraction": {
+            "title": "Safety Reserve Fraction",
+            "type": "number"
+          },
+          "schema_version": {
+            "const": "1.0",
+            "default": "1.0",
+            "title": "Schema Version",
+            "type": "string"
+          },
+          "signal_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal Date"
+          },
+          "target_gross_exposure": {
+            "title": "Target Gross Exposure",
+            "type": "number"
+          },
+          "tracked_spec": {
+            "title": "Tracked Spec",
+            "type": "string"
+          },
+          "venue": {
+            "const": "bitget_uta_v3",
+            "default": "bitget_uta_v3",
+            "title": "Venue",
+            "type": "string"
+          },
+          "wakeup_sma_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wakeup Sma Price"
+          },
+          "wakeup_sma_window": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wakeup Sma Window"
+          },
+          "warmup_drain_threshold_pct": {
+            "default": -4.0,
+            "title": "Warmup Drain Threshold Pct",
+            "type": "number"
+          }
+        },
+        "required": [
+          "active_track",
+          "tracked_spec",
+          "as_of_utc",
+          "regime_state",
+          "cutover_pending",
+          "handoff_reason_zh",
+          "target_gross_exposure",
+          "current_gross_exposure",
+          "required_margin_fraction",
+          "safety_reserve_fraction",
+          "idle_allocatable_fraction",
+          "incremental_reclaim_fraction",
+          "account_equity_usdt",
+          "available_usdt",
+          "locked_margin_usdt",
+          "idle_allocatable_usdt",
+          "prepared_manifest_ok"
+        ],
+        "title": "LiveHandoffPayload",
         "type": "object"
       },
       "LiveHealthPayload": {
@@ -1848,6 +2785,177 @@
         "title": "LiveJournalRow",
         "type": "object"
       },
+      "LiveL106Funnel": {
+        "properties": {
+          "btc_uni5_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Btc Uni5 Score"
+          },
+          "combined_macro_multiplier": {
+            "title": "Combined Macro Multiplier",
+            "type": "number"
+          },
+          "layer1_g4p": {
+            "$ref": "#/components/schemas/LiveG4pLayer"
+          },
+          "layer2_b2": {
+            "$ref": "#/components/schemas/LiveB2Layer"
+          },
+          "layer3_d1": {
+            "$ref": "#/components/schemas/LiveD1Layer"
+          },
+          "leaderboard": {
+            "items": {
+              "$ref": "#/components/schemas/LiveLeaderboardRow"
+            },
+            "title": "Leaderboard",
+            "type": "array"
+          },
+          "signal_date": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Signal Date"
+          },
+          "top3_eligible_mean_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Top3 Eligible Mean Score"
+          }
+        },
+        "required": [
+          "layer1_g4p",
+          "layer2_b2",
+          "layer3_d1",
+          "combined_macro_multiplier"
+        ],
+        "title": "LiveL106Funnel",
+        "type": "object"
+      },
+      "LiveLeaderboardRow": {
+        "properties": {
+          "asset": {
+            "title": "Asset",
+            "type": "string"
+          },
+          "bitget_symbol": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bitget Symbol"
+          },
+          "close": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Close"
+          },
+          "fast_agree_ratio": {
+            "title": "Fast Agree Ratio",
+            "type": "number"
+          },
+          "hurdles_passed": {
+            "title": "Hurdles Passed",
+            "type": "integer"
+          },
+          "rank": {
+            "title": "Rank",
+            "type": "integer"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "target_weight": {
+            "title": "Target Weight",
+            "type": "number"
+          },
+          "top3_frontier_status": {
+            "enum": [
+              "TOP1_LEADER",
+              "TOP3_FRONTIER",
+              "HYSTERESIS_HOLD",
+              "BELOW_FRONTIER",
+              "FAIL_BTC_HURDLE",
+              "NEGATIVE_MOMENTUM"
+            ],
+            "title": "Top3 Frontier Status",
+            "type": "string"
+          },
+          "uni5_score": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Uni5 Score"
+          },
+          "vol_60d": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vol 60D"
+          },
+          "vs_btc_excess": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vs Btc Excess"
+          }
+        },
+        "required": [
+          "rank",
+          "asset",
+          "symbol",
+          "fast_agree_ratio",
+          "hurdles_passed",
+          "top3_frontier_status",
+          "target_weight"
+        ],
+        "title": "LiveLeaderboardRow",
+        "type": "object"
+      },
       "LiveOosPayload": {
         "properties": {
           "benchmark_cagr": {
@@ -2074,6 +3182,206 @@
           }
         },
         "title": "LiveOosStressRow",
+        "type": "object"
+      },
+      "LivePeerArbStatus": {
+        "properties": {
+          "active_pairs": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Active Pairs"
+          },
+          "as_of_utc": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "As Of Utc"
+          },
+          "burn_in_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Burn In Status"
+          },
+          "dashboard_url": {
+            "title": "Dashboard Url",
+            "type": "string"
+          },
+          "deployed_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deployed Usd"
+          },
+          "eod_equity_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Eod Equity Usd"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "reachable": {
+            "title": "Reachable",
+            "type": "boolean"
+          },
+          "unrealized_pnl_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unrealized Pnl Usd"
+          }
+        },
+        "required": [
+          "dashboard_url",
+          "reachable"
+        ],
+        "title": "LivePeerArbStatus",
+        "type": "object"
+      },
+      "LivePositionRow": {
+        "properties": {
+          "asset": {
+            "title": "Asset",
+            "type": "string"
+          },
+          "buffer_healthy": {
+            "title": "Buffer Healthy",
+            "type": "boolean"
+          },
+          "distance_to_liq_pct": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Distance To Liq Pct"
+          },
+          "entry_price": {
+            "title": "Entry Price",
+            "type": "number"
+          },
+          "isolated_margin_usdt": {
+            "title": "Isolated Margin Usdt",
+            "type": "number"
+          },
+          "leverage": {
+            "title": "Leverage",
+            "type": "number"
+          },
+          "liquidation_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Liquidation Price"
+          },
+          "margin_ratio_pct": {
+            "title": "Margin Ratio Pct",
+            "type": "number"
+          },
+          "mark_price": {
+            "title": "Mark Price",
+            "type": "number"
+          },
+          "notional_usdt": {
+            "title": "Notional Usdt",
+            "type": "number"
+          },
+          "qty": {
+            "title": "Qty",
+            "type": "number"
+          },
+          "side": {
+            "enum": [
+              "long",
+              "short"
+            ],
+            "title": "Side",
+            "type": "string"
+          },
+          "stop_loss_price": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stop Loss Price"
+          },
+          "symbol": {
+            "title": "Symbol",
+            "type": "string"
+          },
+          "unrealised_pnl_usdt": {
+            "title": "Unrealised Pnl Usdt",
+            "type": "number"
+          }
+        },
+        "required": [
+          "symbol",
+          "asset",
+          "side",
+          "qty",
+          "entry_price",
+          "mark_price",
+          "notional_usdt",
+          "isolated_margin_usdt",
+          "margin_ratio_pct",
+          "leverage",
+          "unrealised_pnl_usdt",
+          "buffer_healthy"
+        ],
+        "title": "LivePositionRow",
         "type": "object"
       },
       "LiveResearchPayload": {
@@ -3975,6 +5283,48 @@
         "summary": "Get Data Freshness",
         "tags": [
           "universe"
+        ]
+      }
+    },
+    "/api/live/dashboard": {
+      "get": {
+        "operationId": "get_live_dashboard_api_live_dashboard_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveDashboardPayload"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Live Dashboard",
+        "tags": [
+          "live"
+        ]
+      }
+    },
+    "/api/live/handoff": {
+      "get": {
+        "operationId": "get_live_handoff_api_live_handoff_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LiveHandoffPayload"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Live Handoff",
+        "tags": [
+          "live"
         ]
       }
     },

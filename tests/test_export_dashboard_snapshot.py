@@ -1,0 +1,300 @@
+"""Tests for the zero-RAM dashboard_snapshot.json & capital_handoff.json exporter."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+from atlas20.api.data_access.live_dashboard import clear_live_dashboard_cache
+from atlas20.api.schemas import LiveDashboardPayload, LiveHandoffPayload
+from atlas20.api.services.real_impl import RealConsoleService
+from atlas20.api.settings import get_settings
+from scripts.export_dashboard_snapshot import export_dashboard_snapshot, main as export_main
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def _reset_caches() -> None:
+    clear_live_dashboard_cache()
+    get_settings.cache_clear()
+
+
+def _seed_synthetic_workspace(root: Path) -> None:
+    (root / "config").mkdir(parents=True, exist_ok=True)
+    (root / "config" / "track.env").write_text(
+        "ATLAS20_TRACK_PROFILE=l106-purelong-g125-m090\n",
+        encoding="utf-8",
+    )
+    shutil.copy2(PROJECT_ROOT / "config" / "base.yaml", root / "config" / "base.yaml")
+
+    processed = root / "data" / "processed"
+    processed.mkdir(parents=True, exist_ok=True)
+    dates = (
+        [f"2026-10-{d:02d}" for d in range(1, 32)]
+        + [f"2026-11-{d:02d}" for d in range(1, 31)]
+        + [f"2026-12-{d:02d}" for d in range(1, 22)]
+    )
+    rows = ["date,coin_id,symbol,name,price,volume_usd,market_cap"]
+    coins = [
+        ("bitcoin", "BTC", "Bitcoin", 90000.0, 1_800_000_000_000.0),
+        ("ethereum", "ETH", "Ethereum", 3000.0, 350_000_000_000.0),
+        ("solana", "SOL", "Solana", 150.0, 70_000_000_000.0),
+        ("near", "NEAR", "NEAR", 4.0, 6_000_000_000.0),
+    ]
+    for idx, dt in enumerate(dates):
+        for cid, sym, name, base_px, mcap in coins:
+            drift = (1.0 - 0.004 * idx) if cid == "bitcoin" else (1.0 - 0.001 * idx)
+            rows.append(f"{dt},{cid},{sym},{name},{round(base_px * max(0.2, drift), 4)},50000000.0,{mcap}")
+    (processed / "panel_daily.csv").write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+    sig_dir = root / "reports" / "l106_live_g125"
+    live_dir = root / "reports" / "l106_live_g125_live"
+    sig_dir.mkdir(parents=True, exist_ok=True)
+    live_dir.mkdir(parents=True, exist_ok=True)
+    (sig_dir / "manifest.json").write_text(
+        json.dumps({"end_date": "2026-12-21 00:00:00+00:00", "data_audit_passed": True}),
+        encoding="utf-8",
+    )
+    (sig_dir / "oos_targets.csv").write_text(
+        "signal_date,execution_hint,asset,side,target_weight,target_notional_per_1k,change_weight,change_notional_per_1k,action\n"
+        "2026-11-10 00:00:00+00:00,2026-11-11 01:05:00+00:00,near,flat,0.0,0.0,-0.2,-200.0,CLOSE\n",
+        encoding="utf-8",
+    )
+    (live_dir / "latest.json").write_text(
+        json.dumps(
+            {
+                "status": "ok",
+                "spec": "PR2026-12-L106-PURELONG-SMOOTH-G125-M090",
+                "execution_hint": "2026-12-21 01:05:00+00:00",
+                "report": {
+                    "equity_after": 520.5,
+                    "available_after": 520.5,
+                    "position_value": 0.0,
+                    "margin_mode": "isolated",
+                    "positions_after": [],
+                    "fills": [],
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_export_dashboard_snapshot_atomic_write_and_schema_parity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _seed_synthetic_workspace(tmp_path)
+
+    snap_path, handoff_path, payload = export_dashboard_snapshot(project_root=tmp_path)
+
+    assert snap_path == (tmp_path / "reports" / "l106_live_g125_live" / "dashboard_snapshot.json").resolve()
+    assert handoff_path == (tmp_path / "reports" / "l106_live_g125_live" / "capital_handoff.json").resolve()
+    assert snap_path.is_file()
+    assert handoff_path.is_file()
+
+    # No leftover temporary files from atomic write.
+    leftovers = list(snap_path.parent.glob("*.tmp"))
+    assert leftovers == []
+
+    # Both written files validate cleanly against Pydantic API contracts.
+    validated_dash = LiveDashboardPayload.model_validate_json(snap_path.read_text(encoding="utf-8"))
+    validated_handoff = LiveHandoffPayload.model_validate_json(handoff_path.read_text(encoding="utf-8"))
+    assert validated_dash.model_dump(mode="json") == payload
+    assert validated_handoff.model_dump(mode="json") == payload["handoff"]
+
+    # Exact structural parity with ConsoleService.get_live_dashboard().model_dump(mode="json").
+    monkeypatch.setenv("ATLAS20_PROJECT_ROOT", str(tmp_path))
+    monkeypatch.setenv("ATLAS20_DATA_ROOT", str(tmp_path / "data"))
+    monkeypatch.setenv("ATLAS20_REPORT_ROOT", str(tmp_path / "reports"))
+    monkeypatch.setenv("ATLAS20_PEER_ARB_URL", "")
+    get_settings.cache_clear()
+    clear_live_dashboard_cache()
+
+    svc_dump = RealConsoleService().get_live_dashboard().model_dump(mode="json")
+    assert {k: v for k, v in payload.items() if k != "cache_meta"} == {
+        k: v for k, v in svc_dump.items() if k != "cache_meta"
+    }
+    assert validated_handoff.active_track == "l106-purelong-g125-m090"
+    assert validated_handoff.regime_state == "IDLE_CASH_READY"
+    assert validated_handoff.idle_allocatable_usdt == pytest.approx(520.5)
+
+
+def test_export_dashboard_snapshot_cli_and_real_workspace_files_and_gitignore(
+    tmp_path: Path,
+) -> None:
+    _seed_synthetic_workspace(tmp_path)
+    rc = export_main(["--project-root", str(tmp_path), "--quiet"])
+    assert rc == 0
+    assert (tmp_path / "reports" / "l106_live_g125_live" / "dashboard_snapshot.json").is_file()
+    assert (tmp_path / "reports" / "l106_live_g125_live" / "capital_handoff.json").is_file()
+
+    # Verify real repo snapshot & handoff files are valid and gitignored.
+    real_snap = PROJECT_ROOT / "reports" / "l106_live_g125_live" / "dashboard_snapshot.json"
+    real_handoff = PROJECT_ROOT / "reports" / "l106_live_g125_live" / "capital_handoff.json"
+    if real_snap.is_file() and real_handoff.is_file():
+        LiveDashboardPayload.model_validate_json(real_snap.read_text(encoding="utf-8"))
+        LiveHandoffPayload.model_validate_json(real_handoff.read_text(encoding="utf-8"))
+
+    for rel in (
+        "reports/l106_live_g125_live/dashboard_snapshot.json",
+        "reports/l106_live_g125_live/capital_handoff.json",
+    ):
+        ignored = subprocess.run(
+            ["git", "check-ignore", "-q", rel],
+            cwd=PROJECT_ROOT,
+            check=False,
+        )
+        assert ignored.returncode == 0, f"{rel} must be covered by .gitignore"
+
+
+def test_ops_wrappers_invoke_snapshot_exporter_without_masking_primary_exit_codes(
+    tmp_path: Path,
+) -> None:
+    """Best-effort post-hooks in prepare/daily/monitor must export snapshot AND preserve rc on failure."""
+    proj = tmp_path / "proj"
+    (proj / "ops").mkdir(parents=True)
+    (proj / "config").mkdir(parents=True)
+    (proj / "scripts").mkdir(parents=True)
+
+    for script_name in (
+        "run_derivatives_prepare.sh",
+        "run_derivatives_daily.sh",
+        "run_live_monitor.sh",
+    ):
+        dst = proj / "ops" / script_name
+        shutil.copy2(PROJECT_ROOT / "ops" / script_name, dst)
+        dst.chmod(0o755)
+
+    shutil.copy2(
+        PROJECT_ROOT / "scripts" / "notify_live_failure.py",
+        proj / "scripts" / "notify_live_failure.py",
+    )
+    (proj / "config" / "track.env").write_text(
+        "ATLAS20_TRACK_PROFILE=l106-purelong-g125-m090\n",
+        encoding="utf-8",
+    )
+
+    export_log = tmp_path / "export_calls.log"
+    # Stub exporter that logs invocation and exits non-zero to prove primary rc is NEVER masked!
+    (proj / "scripts" / "export_dashboard_snapshot.py").write_text(
+        "import os, pathlib, sys\n"
+        f"with open({str(export_log)!r}, 'a', encoding='utf-8') as f:\n"
+        "    f.write('EXPORT:' + ' '.join(sys.argv[1:]) + '\\n')\n"
+        "raise SystemExit(int(os.environ.get('STUB_EXPORT_RC', '0')))\n",
+        encoding="utf-8",
+    )
+    (proj / "scripts" / "monitor_live_track.py").write_text(
+        "import os, pathlib, sys\n"
+        "args = sys.argv[1:]\n"
+        "out = pathlib.Path(args[args.index('--out') + 1])\n"
+        "out.parent.mkdir(parents=True, exist_ok=True)\n"
+        "out.write_text('{\"issues\": []}', encoding='utf-8')\n"
+        "raise SystemExit(int(os.environ.get('STUB_MONITOR_RC', '0')))\n",
+        encoding="utf-8",
+    )
+    (proj / "Makefile").write_text(
+        "prepare-live-l106:\n\t@exit $${STUB_MAKE_RC:-0}\n"
+        "execute-live-plan-l106:\n\t@exit $${STUB_MAKE_RC:-0}\n",
+        encoding="utf-8",
+    )
+
+    cfg = tmp_path / "cfg"
+    cfg.mkdir()
+    (cfg / "bitget.env").write_text("", encoding="utf-8")
+    (cfg / "telegram.env").write_text("", encoding="utf-8")
+
+    env = {
+        **os.environ,
+        "ATLAS20_PROJECT_ROOT": str(proj),
+        "ATLAS20_CONFIG_DIR": str(cfg),
+        "ATLAS20_HOST_OS": "Linux",
+        "ATLAS20_MONITOR_PYTHON": sys.executable,
+        "ATLAS20_EXECUTION_LOCK_FILE": str(tmp_path / "hook.lock"),
+    }
+    env.pop("ATLAS20_TRACK_PROFILE", None)
+
+    # 1. Primary succeeds, exporter crashes (rc=99) -> wrapper still exits 0!
+    for wrapper in ("run_derivatives_prepare.sh", "run_derivatives_daily.sh", "run_live_monitor.sh"):
+        res = subprocess.run(
+            ["/bin/sh", str(proj / "ops" / wrapper)],
+            cwd=tmp_path,
+            env={**env, "STUB_MAKE_RC": "0", "STUB_MONITOR_RC": "0", "STUB_EXPORT_RC": "99"},
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        assert res.returncode == 0, f"{wrapper} masked exit 0: {res.stderr}"
+
+    # 2. Primary fails, exporter succeeds (rc=0) -> wrapper MUST preserve primary failure rc!
+    prep_fail = subprocess.run(
+        ["/bin/sh", str(proj / "ops" / "run_derivatives_prepare.sh")],
+        cwd=tmp_path,
+        env={**env, "STUB_MAKE_RC": "3", "STUB_EXPORT_RC": "0"},
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert prep_fail.returncode == 2  # GNU make exits 2 when recipe fails
+
+    daily_fail = subprocess.run(
+        ["/bin/sh", str(proj / "ops" / "run_derivatives_daily.sh")],
+        cwd=tmp_path,
+        env={**env, "STUB_MAKE_RC": "4", "STUB_EXPORT_RC": "0"},
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert daily_fail.returncode == 2
+
+    mon_fail = subprocess.run(
+        ["/bin/sh", str(proj / "ops" / "run_live_monitor.sh")],
+        cwd=tmp_path,
+        env={**env, "STUB_MONITOR_RC": "1", "STUB_EXPORT_RC": "0"},
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert mon_fail.returncode == 1
+
+    calls = export_log.read_text(encoding="utf-8").splitlines()
+    assert len(calls) == 6
+    assert all(f"--project-root {proj}" in line for line in calls)
+
+
+def test_install_linux_server_defaults_to_zero_ram_snapshot_mode_and_supports_opt_in_web(
+    tmp_path: Path,
+) -> None:
+    installer = PROJECT_ROOT / "ops" / "install_linux_server.sh"
+    dry_default = subprocess.run(
+        ["/bin/sh", str(installer), "--dry-run", "--project-root", str(PROJECT_ROOT)],
+        cwd=PROJECT_ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert dry_default.returncode == 0, dry_default.stderr
+    assert "ENABLE_DASHBOARD=0" in dry_default.stdout
+
+    dry_opt_in = subprocess.run(
+        [
+            "/bin/sh",
+            str(installer),
+            "--dry-run",
+            "--project-root",
+            str(PROJECT_ROOT),
+            "--enable-standalone-web",
+        ],
+        cwd=PROJECT_ROOT,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert dry_opt_in.returncode == 0, dry_opt_in.stderr
+    assert "ENABLE_DASHBOARD=1" in dry_opt_in.stdout

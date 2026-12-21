@@ -3,7 +3,20 @@
 // SPEC §7 (data types), §8 (function registry), §9 (qk registry)
 // ============================================================
 
+import type { components } from "./api.generated";
 import type { ChartRange, RunStatusEnum, ReportSortKey } from "../components/ui/types";
+
+export type LiveHandoffPayload = components["schemas"]["LiveHandoffPayload"];
+export type LivePeerArbStatus = components["schemas"]["LivePeerArbStatus"];
+export type LiveDashboardPayload = components["schemas"]["LiveDashboardPayload"];
+export type LiveDashboardAccountSummary = components["schemas"]["LiveDashboardAccountSummary"];
+export type LiveL106Funnel = components["schemas"]["LiveL106Funnel"];
+export type LiveLeaderboardRow = components["schemas"]["LiveLeaderboardRow"];
+export type LivePositionRow = components["schemas"]["LivePositionRow"];
+export type LiveFillRow = components["schemas"]["LiveFillRow"];
+export type LiveChildFillRow = components["schemas"]["LiveChildFillRow"];
+export type LiveEquityPoint = components["schemas"]["LiveEquityPoint"];
+export type LiveGateStatus = components["schemas"]["LiveGateStatus"];
 
 const API_KEY = (import.meta.env.VITE_ATLAS20_API_KEY as string | undefined)?.trim();
 const ENV_BEARER_TOKEN = normalizeBearerToken(import.meta.env.VITE_ATLAS20_BEARER_TOKEN as string | undefined);
@@ -744,6 +757,165 @@ export const fallbackLiveResearch: LiveResearchPayload = {
   artifacts: [],
 };
 
+export const fallbackLiveHandoff: LiveHandoffPayload = {
+  schema_version: "1.0",
+  active_track: "l106-purelong-g125-m090",
+  tracked_spec: "PR2026-12-L106-PURELONG-SMOOTH-G125-M090",
+  venue: "bitget_uta_v3",
+  as_of_utc: "2026-12-21T11:00:04+00:00",
+  signal_date: "2026-12-20",
+  latest_event_date: "2026-11-10",
+  regime_state: "IDLE_CASH_READY",
+  cutover_pending: false,
+  handoff_reason_zh: "Atlas20 当前 100% 空仓待命（G4p 宏观门控关闭且远离唤醒线），闲置 USDT 可全额调配至外部资金费率套利策略运行！",
+  wakeup_sma_price: 66851.82,
+  wakeup_sma_window: 75,
+  btc_distance_to_wakeup_pct: -30.5833,
+  warmup_drain_threshold_pct: -4.0,
+  target_gross_exposure: 0,
+  current_gross_exposure: 0,
+  required_margin_fraction: 0,
+  safety_reserve_fraction: 0,
+  idle_allocatable_fraction: 1,
+  incremental_reclaim_fraction: 0,
+  account_equity_usdt: 515.6973,
+  available_usdt: 515.6973,
+  locked_margin_usdt: 0,
+  idle_allocatable_usdt: 515.6973,
+  btc_price: 46406.33,
+  btc_sma_75: 66851.82,
+  btc_sma_100: 70746.57,
+  btc_sma_125: 72074.36,
+  g4p_btc_ramp: 0,
+  b2_breadth_ramp: 0,
+  b2_breadth_mean: 0.0667,
+  d1_dispersion_scalar: 0.8693,
+  next_prepare_utc: "00:18:00Z",
+  next_execute_utc: "01:05:00Z",
+  prepared_manifest_ok: true,
+};
+
+export const fallbackLiveDashboard: LiveDashboardPayload = {
+  account: {
+    equity_usdt: 515.6973,
+    cash_usdt: 515.6973,
+    locked_margin_usdt: 0,
+    gross_position_notional_usdt: 0,
+    gross_exposure_multiple: 0,
+    margin_utilization: 0,
+    unrealised_pnl_usdt: 0,
+    day_pnl_usdt: 3.6836,
+    day_return_pct: 0.7194,
+    cumulative_return_pct: 4.0291,
+    max_drawdown_pct: -7.8214,
+    active_track: "l106-purelong-g125-m090",
+    tracked_spec: "PR2026-12-L106-PURELONG-SMOOTH-G125-M090",
+    snapshot_spec: "PR2026-12-L106-PURELONG-SMOOTH-G125-M090",
+    as_of_utc: "2026-12-21T11:00:04+00:00",
+    pre_cutover_fallback_notice: null,
+  },
+  handoff: fallbackLiveHandoff,
+  peer_arb_url: "http://127.0.0.1:8787",
+  peer_arb: null,
+  funnel: {
+    signal_date: "2026-12-20",
+    layer1_g4p: {
+      ramp_value: 0,
+      gate_open: false,
+      btc_price: 46406.33,
+      sma_75: 66851.82,
+      sma_100: 70746.57,
+      sma_125: 72074.36,
+      wakeup_sma_price: 66851.82,
+      wakeup_sma_window: 75,
+      daily_vol_60d: 0.0285,
+      distance_to_wakeup_pct: -30.5833,
+    },
+    layer2_b2: {
+      breadth_40d: 0.1,
+      breadth_50d: 0.05,
+      breadth_60d: 0.05,
+      breadth_mean: 0.0667,
+      ramp_low: 0.4,
+      ramp_high: 0.6,
+      book_b_ramp: 0,
+      two_book_scalar: 0.5,
+    },
+    layer3_d1: {
+      dispersion_14d: 0.118,
+      dispersion_21d: 0.142,
+      dispersion_28d: 0.165,
+      scalar: 0.8693,
+    },
+    combined_macro_multiplier: 0,
+    top3_eligible_mean_score: 0.1448,
+    btc_uni5_score: -0.2145,
+    leaderboard: [
+      {
+        rank: 1,
+        asset: "bitcoin",
+        symbol: "BTC",
+        bitget_symbol: "BTCUSDT",
+        close: 46406.33,
+        uni5_score: -0.2145,
+        fast_agree_ratio: 0,
+        vs_btc_excess: 0,
+        hurdles_passed: 0,
+        top3_frontier_status: "NEGATIVE_MOMENTUM",
+        vol_60d: 0.544,
+        target_weight: 0,
+      },
+      {
+        rank: 11,
+        asset: "bitway",
+        symbol: "BTW",
+        bitget_symbol: "BTWUSDT",
+        close: 1.42,
+        uni5_score: 0.3203,
+        fast_agree_ratio: 1,
+        vs_btc_excess: 0.5348,
+        hurdles_passed: 4,
+        top3_frontier_status: "TOP1_LEADER",
+        vol_60d: 0.892,
+        target_weight: 0,
+      },
+    ],
+  },
+  positions: [],
+  recent_fills: [],
+  equity_curve: [
+    {
+      date: "2026-12-20",
+      equity_usdt: 512.0137,
+      cash_usdt: 512.0137,
+      position_value_usdt: 0,
+      day_return_pct: 0.15,
+      cumulative_return_pct: 3.286,
+      drawdown_pct: -5.12,
+    },
+    {
+      date: "2026-12-21",
+      equity_usdt: 515.6973,
+      cash_usdt: 515.6973,
+      position_value_usdt: 0,
+      day_return_pct: 0.7194,
+      cumulative_return_pct: 4.0291,
+      drawdown_pct: -4.4375,
+    },
+  ],
+  gates: [
+    {
+      id: "prepare_0818",
+      label: "08:18 盘前预备 (Prepare)",
+      schedule: "08:18 北京 (00:18 UTC)",
+      state: "ok",
+      detail: "L106 预备回执已就绪 · 执行日 2026-12-21",
+      checked_at: "2026-12-21T00:18:12+00:00",
+    },
+  ],
+  cache_meta: { cached: false, compute_ms: 0.42 },
+};
+
 
 export const fallbackOverview: OverviewPayload = {
   champion: {
@@ -978,7 +1150,22 @@ export const fallbackReports: ReportEntry[] = [
 // §8 — API function registry
 // ============================================================
 
-export function buildApiUrl(path: string, base = import.meta.env.VITE_ATLAS20_API_BASE ?? "/api") {
+export function defaultApiBase(): string {
+  const explicit = (
+    (import.meta.env.VITE_ATLAS20_API_BASE as string | undefined) ??
+    (import.meta.env.VITE_API_BASE_URL as string | undefined)
+  )?.trim();
+  if (explicit) return explicit;
+  if (typeof window !== "undefined" && window.location?.href) {
+    const pathname = window.location.pathname;
+    if (pathname.endsWith("/") || pathname.endsWith("/index.html")) {
+      return new URL("./api", window.location.href).pathname.replace(/\/+$/, "") || "/api";
+    }
+  }
+  return "/api";
+}
+
+export function buildApiUrl(path: string, base = defaultApiBase()) {
   const cleanBase = base.replace(/\/+$/, "");
   const cleanPath = path.replace(/^\/+/, "");
   return `${cleanBase}/${cleanPath}`;
@@ -1129,6 +1316,14 @@ export function getOptions() {
 
 export function getLiveResearch() {
   return requestJson<LiveResearchPayload>("/live/research");
+}
+
+export function getLiveHandoff() {
+  return requestJson<LiveHandoffPayload>("/live/handoff");
+}
+
+export function getLiveDashboard() {
+  return requestJson<LiveDashboardPayload>("/live/dashboard");
 }
 
 export function runBacktest(payload: BacktestConfig) {

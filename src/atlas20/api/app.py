@@ -1,18 +1,23 @@
-"""FastAPI application factory for the Atlas20 research console."""
+"""FastAPI application factory for the Atlas20 research console & live command center."""
 
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 import logging
+from pathlib import Path
 from typing import Any, cast
 
 from atlas20._version import __version__
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
+from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
 from slowapi.errors import RateLimitExceeded
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.types import Scope
 
 from atlas20.api._log_redact import scrub_sensitive_headers as _scrub_sensitive_headers
 from atlas20.api.dependencies.ratelimit import limiter, rate_limit_exceeded_handler, reset_rate_limit_storage
@@ -36,6 +41,58 @@ from atlas20.api.scheduler import start_scheduler
 from atlas20.api.settings import Settings, get_settings
 
 logger = logging.getLogger(__name__)
+
+_SPA_RESERVED_EXACT = frozenset({"api", "metrics", "healthz", "readyz", "docs", "redoc", "openapi.json"})
+
+
+class _ImmutableStaticFiles(StaticFiles):
+    """Serve hashed Vite bundle assets with 1-year immutable browser caching."""
+
+    async def get_response(self, path: str, scope: Scope) -> Response:
+        response = await super().get_response(path, scope)
+        if response.status_code == 200:
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
+
+
+def _resolve_contained_file(base_dir: Path, relative_path: str) -> Path | None:
+    if not relative_path:
+        return None
+    try:
+        resolved_base = base_dir.resolve()
+        candidate = (resolved_base / relative_path).resolve()
+        candidate.relative_to(resolved_base)
+    except (OSError, ValueError):
+        return None
+    return candidate if candidate.is_file() else None
+
+
+def _mount_web_dist(app: FastAPI, settings: Settings) -> None:
+    """Mount compiled apps/web/dist for single-process cloud server hosting."""
+    dist_dir = settings.resolved_web_dist_dir()
+    assets_dir = dist_dir / "assets"
+    app.mount(
+        "/assets",
+        _ImmutableStaticFiles(directory=str(assets_dir), check_dir=False),
+        name="web-assets",
+    )
+
+    @app.get("/{spa_path:path}", include_in_schema=False)
+    def serve_web_spa(spa_path: str) -> FileResponse:
+        stripped = spa_path.strip("/")
+        first_segment = stripped.split("/", 1)[0] if stripped else ""
+        if first_segment in _SPA_RESERVED_EXACT or stripped.startswith("assets/"):
+            raise StarletteHTTPException(status_code=404, detail="Not Found")
+
+        if stripped:
+            static_file = _resolve_contained_file(dist_dir, stripped)
+            if static_file is not None:
+                return FileResponse(static_file)
+
+        index_file = dist_dir / "index.html"
+        if not index_file.is_file():
+            raise StarletteHTTPException(status_code=404, detail="Frontend dist index.html not found")
+        return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
 
 
 def _init_sentry(settings: Settings) -> None:
@@ -112,6 +169,7 @@ def create_app() -> FastAPI:
     app.add_exception_handler(RequestValidationError, cast(Any, validation_exception_handler))
     app.add_exception_handler(RateLimitExceeded, cast(Any, rate_limit_exceeded_handler))
     app.add_exception_handler(Exception, cast(Any, unhandled_exception_handler))
+    app.add_middleware(GZipMiddleware, minimum_size=1000)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -119,7 +177,7 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
-    # reports/ filesystem access stays behind API routes; do not mount StaticFiles here.
+    # reports/ filesystem access stays behind API routes; do not mount StaticFiles for reports/.
     app.add_middleware(AccessLogMiddleware)
     app.add_middleware(RequestIdMiddleware)
     app.include_router(overview_router)
@@ -131,6 +189,10 @@ def create_app() -> FastAPI:
     app.include_router(compare_router)
     app.include_router(universe_router)
     app.include_router(reports_router)
+    if settings.serve_web_dist:
+        _include_health_routes(app)
+        expose_metrics(app)
+        _mount_web_dist(app, settings)
     instrument_metrics(app)
     return app
 

@@ -310,6 +310,238 @@ class LiveResearchPayload(ApiModel):
     artifacts: list[LiveArtifactStatus]
 
 
+HandoffRegimeState = Literal[
+    "IDLE_CASH_READY",
+    "WARMUP_DRAIN",
+    "PRE_OPEN_RECLAIM_WARNING",
+    "ACTIVE_TREND",
+]
+
+LeaderboardFrontierStatus = Literal[
+    "TOP1_LEADER",
+    "TOP3_FRONTIER",
+    "HYSTERESIS_HOLD",
+    "BELOW_FRONTIER",
+    "FAIL_BTC_HURDLE",
+    "NEGATIVE_MOMENTUM",
+]
+
+FillLiquidityRole = Literal["MAKER", "TAKER", "BLENDED"]
+LiveGateState = Literal["ok", "warning", "pending", "error"]
+
+
+class LiveHandoffPayload(ApiModel):
+    schema_version: Literal["1.0"] = "1.0"
+    active_track: str
+    tracked_spec: str
+    venue: Literal["bitget_uta_v3"] = "bitget_uta_v3"
+    as_of_utc: str
+    signal_date: str | None = None
+    latest_event_date: str | None = None
+    regime_state: HandoffRegimeState
+    cutover_pending: bool
+    handoff_reason_zh: str
+    wakeup_sma_price: float | None = None
+    wakeup_sma_window: int | None = None
+    btc_distance_to_wakeup_pct: float | None = None
+    warmup_drain_threshold_pct: float = -4.0
+    target_gross_exposure: float
+    current_gross_exposure: float
+    required_margin_fraction: float
+    safety_reserve_fraction: float
+    idle_allocatable_fraction: float
+    incremental_reclaim_fraction: float
+    account_equity_usdt: float
+    available_usdt: float
+    locked_margin_usdt: float
+    idle_allocatable_usdt: float
+    btc_price: float | None = None
+    btc_sma_75: float | None = None
+    btc_sma_100: float | None = None
+    btc_sma_125: float | None = None
+    g4p_btc_ramp: float = 0.0
+    b2_breadth_ramp: float = 0.0
+    b2_breadth_mean: float | None = None
+    d1_dispersion_scalar: float = 1.0
+    next_prepare_utc: str = "00:18:00Z"
+    next_execute_utc: str = "01:05:00Z"
+    prepared_manifest_ok: bool
+
+
+class LivePeerArbStatus(ApiModel):
+    dashboard_url: str
+    reachable: bool
+    mode: str | None = None
+    deployed_usd: float | None = None
+    eod_equity_usd: float | None = None
+    unrealized_pnl_usd: float | None = None
+    burn_in_status: str | None = None
+    active_pairs: int | None = None
+    as_of_utc: str | None = None
+
+
+class LiveDashboardAccountSummary(ApiModel):
+    equity_usdt: float
+    cash_usdt: float
+    locked_margin_usdt: float
+    gross_position_notional_usdt: float
+    gross_exposure_multiple: float
+    margin_utilization: float
+    unrealised_pnl_usdt: float
+    day_pnl_usdt: float | None = None
+    day_return_pct: float | None = None
+    cumulative_return_pct: float | None = None
+    max_drawdown_pct: float | None = None
+    active_track: str
+    tracked_spec: str
+    snapshot_spec: str | None = None
+    as_of_utc: str
+    pre_cutover_fallback_notice: str | None = None
+
+
+class LiveG4pLayer(ApiModel):
+    ramp_value: float
+    gate_open: bool
+    btc_price: float | None = None
+    sma_75: float | None = None
+    sma_100: float | None = None
+    sma_125: float | None = None
+    wakeup_sma_price: float | None = None
+    wakeup_sma_window: int | None = None
+    daily_vol_60d: float | None = None
+    distance_to_wakeup_pct: float | None = None
+
+
+class LiveB2Layer(ApiModel):
+    breadth_40d: float | None = None
+    breadth_50d: float | None = None
+    breadth_60d: float | None = None
+    breadth_mean: float | None = None
+    ramp_low: float
+    ramp_high: float
+    book_b_ramp: float
+    two_book_scalar: float
+
+
+class LiveD1Layer(ApiModel):
+    dispersion_14d: float | None = None
+    dispersion_21d: float | None = None
+    dispersion_28d: float | None = None
+    scalar: float
+
+
+class LiveLeaderboardRow(ApiModel):
+    rank: int
+    asset: str
+    symbol: str
+    bitget_symbol: str | None = None
+    close: float | None = None
+    uni5_score: float | None = None
+    fast_agree_ratio: float
+    vs_btc_excess: float | None = None
+    hurdles_passed: int
+    top3_frontier_status: LeaderboardFrontierStatus
+    vol_60d: float | None = None
+    target_weight: float
+
+
+class LiveL106Funnel(ApiModel):
+    signal_date: str | None = None
+    layer1_g4p: LiveG4pLayer
+    layer2_b2: LiveB2Layer
+    layer3_d1: LiveD1Layer
+    combined_macro_multiplier: float
+    top3_eligible_mean_score: float | None = None
+    btc_uni5_score: float | None = None
+    leaderboard: list[LiveLeaderboardRow] = Field(default_factory=list)
+
+
+class LivePositionRow(ApiModel):
+    symbol: str
+    asset: str
+    side: Literal["long", "short"]
+    qty: float
+    entry_price: float
+    mark_price: float
+    notional_usdt: float
+    isolated_margin_usdt: float
+    margin_ratio_pct: float
+    leverage: float
+    unrealised_pnl_usdt: float
+    liquidation_price: float | None = None
+    distance_to_liq_pct: float | None = None
+    stop_loss_price: float | None = None
+    buffer_healthy: bool
+
+
+class LiveChildFillRow(ApiModel):
+    order_id: str
+    leg_type: str
+    qty: float
+    avg_price: float
+    notional_usdt: float
+    fee_usdt: float
+    fee_bps: float
+    status: str
+
+
+class LiveFillRow(ApiModel):
+    date: str
+    triggered_at: str | None = None
+    order_id: str
+    symbol: str
+    action: str
+    side: str
+    position_side: str
+    qty: float
+    avg_price: float
+    notional_usdt: float
+    fee_usdt: float
+    realized_fee_bps: float
+    liquidity_role: FillLiquidityRole
+    maker_share_pct: float
+    child_leg_count: int
+    child_fills: list[LiveChildFillRow] = Field(default_factory=list)
+    reason: str | None = None
+
+
+class LiveEquityPoint(ApiModel):
+    date: str
+    equity_usdt: float
+    cash_usdt: float
+    position_value_usdt: float
+    day_return_pct: float
+    cumulative_return_pct: float
+    drawdown_pct: float
+
+
+class LiveGateStatus(ApiModel):
+    id: str
+    label: str
+    schedule: str
+    state: LiveGateState
+    detail: str
+    checked_at: str | None = None
+
+
+class LiveCacheMeta(ApiModel):
+    cached: bool
+    compute_ms: float
+
+
+class LiveDashboardPayload(ApiModel):
+    account: LiveDashboardAccountSummary
+    handoff: LiveHandoffPayload
+    peer_arb_url: str = "http://127.0.0.1:8787"
+    peer_arb: LivePeerArbStatus | None = None
+    funnel: LiveL106Funnel
+    positions: list[LivePositionRow] = Field(default_factory=list)
+    recent_fills: list[LiveFillRow] = Field(default_factory=list)
+    equity_curve: list[LiveEquityPoint] = Field(default_factory=list)
+    gates: list[LiveGateStatus] = Field(default_factory=list)
+    cache_meta: LiveCacheMeta
+
+
 class RunWindow(ApiModel):
     start: str
     end: str

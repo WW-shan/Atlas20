@@ -13,6 +13,7 @@ vi.mock("../lib/api", async () => {
     getOverview: vi.fn(),
     getFeaturedDigest: vi.fn(),
     getLiveResearch: vi.fn(),
+    getLiveDashboard: vi.fn(),
     listReports: vi.fn(),
   };
 });
@@ -29,9 +30,11 @@ function renderWithQuery(ui: React.ReactElement) {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  window.history.replaceState(null, "", "/");
   vi.mocked(api.getOverview).mockResolvedValue(api.fallbackOverview);
   vi.mocked(api.getFeaturedDigest).mockResolvedValue(api.fallbackFeaturedDigest);
   vi.mocked(api.getLiveResearch).mockResolvedValue(api.fallbackLiveResearch);
+  vi.mocked(api.getLiveDashboard).mockResolvedValue(api.fallbackLiveDashboard);
   vi.mocked(api.listReports).mockResolvedValue(api.fallbackReports);
 });
 
@@ -129,4 +132,15 @@ test("keeps cached overview data visible and shows stale state when a refetch fa
   expect(staleIndicator).toHaveTextContent("stale — refresh failed");
   expect(screen.getByText("CURRENT CHAMPION")).toBeInTheDocument();
   expect(screen.queryByText("Unable to load overview")).not.toBeInTheDocument();
+});
+
+test("switches cleanly between Research Console and 实盘总控台", async () => {
+  renderWithQuery(<ResearchConsolePage />);
+  expect(await screen.findByText("CURRENT CHAMPION")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByTestId("switch-live-command"));
+  expect(await screen.findByText("实盘总控台 · Live Command Center")).toBeInTheDocument();
+
+  fireEvent.click(screen.getByTestId("switch-research-console"));
+  expect(await screen.findByText("CURRENT CHAMPION")).toBeInTheDocument();
 });

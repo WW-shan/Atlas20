@@ -10,6 +10,7 @@ import { StrategyCompareTab } from "../features/compare/StrategyCompareTab";
 import { RunHistoryTab } from "../features/history/RunHistoryTab";
 import { UniverseHealthTab } from "../features/universe/UniverseHealthTab";
 import { ReportsExportsTab } from "../features/reports/ReportsExportsTab";
+import { LiveCommandCenter } from "../features/live-command/LiveCommandCenter";
 import { ResearchConsolePage } from "../pages/ResearchConsolePage";
 import * as api from "../lib/api";
 
@@ -27,6 +28,7 @@ vi.mock("../lib/api", async () => {
     submitStrategyLabBatch: vi.fn(),
     getStrategyLabBatch: vi.fn(),
     getFeaturedDigest: vi.fn(),
+    getLiveDashboard: vi.fn(),
     listReports: vi.fn(),
     generateReport: vi.fn(),
   };
@@ -69,6 +71,7 @@ beforeEach(() => {
     results: [],
   });
   vi.mocked(api.getFeaturedDigest).mockResolvedValue(api.fallbackFeaturedDigest);
+  vi.mocked(api.getLiveDashboard).mockResolvedValue(api.fallbackLiveDashboard);
   vi.mocked(api.listReports).mockResolvedValue(api.fallbackReports);
   vi.mocked(api.generateReport).mockResolvedValue({
     job_id: "stub-job-001",
@@ -125,6 +128,18 @@ describe("axe accessibility", () => {
   it("ReportsExportsTab has no axe violations", async () => {
     const { container } = renderWithQuery(<ReportsExportsTab />);
     await waitForLoadingToSettle(container);
+    expect(await axe(container, axeOptions)).toHaveNoViolations();
+  });
+
+  it("LiveCommandCenter composed with AppShell has no axe violations", async () => {
+    const { container } = renderWithQuery(<ResearchConsolePage initialWorkspace="liveCommand" />);
+    await screen.findByText("实盘总控台 · Live Command Center");
+    expect(await axe(container, axeOptions)).toHaveNoViolations();
+  });
+
+  it("LiveCommandCenter standalone has no axe violations", async () => {
+    const { container } = renderWithQuery(<LiveCommandCenter />);
+    await screen.findByText("实盘总控台 · Live Command Center");
     expect(await axe(container, axeOptions)).toHaveNoViolations();
   });
 });

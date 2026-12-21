@@ -16,6 +16,8 @@ export const qk = {
   overview: () => ["overview"] as const,
   options: () => ["options"] as const,
   liveResearch: () => ["live-research"] as const,
+  liveHandoff: () => ["live-handoff"] as const,
+  liveDashboard: () => ["live-dashboard"] as const,
 
   runs: {
     queue:    () => ["runs", "queue"] as const,

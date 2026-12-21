@@ -15,6 +15,8 @@ from atlas20.api.schemas import (
     DataAlert,
     DataSource,
     FeaturedDigest,
+    LiveDashboardPayload,
+    LiveHandoffPayload,
     LiveResearchPayload,
     OptionsPayload,
     OverviewPayload,
@@ -33,6 +35,12 @@ class MockConsoleService:
 
     def get_live_research(self) -> LiveResearchPayload:
         return LiveResearchPayload.model_validate(deepcopy(mock_data.fallback_live_research))
+
+    def get_live_handoff(self) -> LiveHandoffPayload:
+        return LiveHandoffPayload.model_validate(deepcopy(mock_data.fallback_live_handoff))
+
+    def get_live_dashboard(self) -> LiveDashboardPayload:
+        return LiveDashboardPayload.model_validate(deepcopy(mock_data.fallback_live_dashboard))
 
     def get_options_payload(self) -> OptionsPayload:
         return OptionsPayload.model_validate(deepcopy(mock_data.fallback_options))

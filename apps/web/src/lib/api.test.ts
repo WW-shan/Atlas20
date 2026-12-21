@@ -312,6 +312,31 @@ describe("requestJson API key header", () => {
     expect(payload).toEqual(fallbackLiveResearch);
   });
 
+  it("buildApiUrl resolves subpath reverse-proxy prefixes like /atlas20/ automatically", async () => {
+    const prevPath = window.location.pathname;
+    window.history.replaceState(null, "", "/atlas20/#live");
+    try {
+      const api = await import("./api");
+      expect(api.buildApiUrl("/live/handoff")).toBe("/atlas20/api/live/handoff");
+      expect(api.buildApiUrl("/live/dashboard")).toBe("/atlas20/api/live/dashboard");
+    } finally {
+      window.history.replaceState(null, "", prevPath || "/");
+    }
+  });
+
+  it("resolves subpath-aware relative API URLs under reverse-proxy directories like /atlas20/", async () => {
+    vi.resetModules();
+    const originalHref = window.location.href;
+    window.history.replaceState(null, "", "/atlas20/");
+    try {
+      const api = await import("./api");
+      expect(api.buildApiUrl("/live/handoff")).toBe("/atlas20/api/live/handoff");
+      expect(api.buildApiUrl("/live/dashboard")).toBe("/atlas20/api/live/dashboard");
+    } finally {
+      window.history.replaceState(null, "", originalHref);
+    }
+  });
+
   it("getStrategyLabBatch fetches a batch by id", async () => {
     vi.resetModules();
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify({

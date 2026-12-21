@@ -20,6 +20,7 @@ from atlas20.api.config_adapter import to_research_config, validate_preset
 from atlas20.api.data_access._common import _format_display_name
 from atlas20.api.data_access.compare import UnknownCompareIdError, load_compare_from_reports
 from atlas20.api.data_access.live import load_live_research
+from atlas20.api.data_access.live_dashboard import load_live_dashboard, load_live_handoff
 from atlas20.api.data_access.options import load_options_from_reports
 from atlas20.api.data_access.overview import load_overview_from_reports
 from atlas20.api.data_access.universe import (
@@ -33,6 +34,8 @@ from atlas20.api.schemas import (
     DataSource,
     DataSourceStatus,
     FeaturedDigest,
+    LiveDashboardPayload,
+    LiveHandoffPayload,
     LiveResearchPayload,
     OptionsPayload,
     OverviewPayload,
@@ -72,6 +75,14 @@ def get_overview() -> OverviewPayload:
 
 def get_live_research() -> LiveResearchPayload:
     return LiveResearchPayload.model_validate(load_live_research(get_settings()))
+
+
+def get_live_handoff() -> LiveHandoffPayload:
+    return LiveHandoffPayload.model_validate(load_live_handoff(get_settings()))
+
+
+def get_live_dashboard() -> LiveDashboardPayload:
+    return LiveDashboardPayload.model_validate(load_live_dashboard(get_settings()))
 
 
 def get_options_payload() -> OptionsPayload:

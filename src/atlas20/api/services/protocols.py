@@ -14,6 +14,8 @@ from atlas20.api.schemas import (
     DataAlert,
     DataSource,
     FeaturedDigest,
+    LiveDashboardPayload,
+    LiveHandoffPayload,
     LiveResearchPayload,
     OptionsPayload,
     OverviewPayload,
@@ -38,6 +40,10 @@ class ConsoleService(Protocol):
     def get_overview(self) -> OverviewPayload: ...
 
     def get_live_research(self) -> LiveResearchPayload: ...
+
+    def get_live_handoff(self) -> LiveHandoffPayload: ...
+
+    def get_live_dashboard(self) -> LiveDashboardPayload: ...
 
     def get_options_payload(self) -> OptionsPayload: ...
 

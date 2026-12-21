@@ -64,6 +64,9 @@ class Settings(BaseSettings):
     jwt_audience: str | None = None
     jwt_leeway_seconds: int = Field(default=30, ge=0, le=300)
     enable_docs: bool = True
+    serve_web_dist: bool = False
+    web_dist_dir: Path = Path("apps/web/dist")
+    peer_arb_url: str = "http://127.0.0.1:8787"
     report_root: Path = Path("reports")
     report_storage_warn_bytes: int = Field(default=0, ge=0)
     backup_root: Path = Path("backups")
@@ -158,6 +161,12 @@ class Settings(BaseSettings):
         if self.jwt_secret_key is not None and self.jwt_secret_key.get_secret_value():
             return self.jwt_secret_key.get_secret_value()
         return self.secret_key.get_secret_value()
+
+    def resolved_web_dist_dir(self) -> Path:
+        """Absolute path to compiled frontend SPA assets."""
+        if self.web_dist_dir.is_absolute():
+            return self.web_dist_dir
+        return self.project_root / self.web_dist_dir
 
 
 @lru_cache

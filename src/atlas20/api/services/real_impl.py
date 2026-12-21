@@ -13,6 +13,8 @@ from atlas20.api.schemas import (
     DataAlert,
     DataSource,
     FeaturedDigest,
+    LiveDashboardPayload,
+    LiveHandoffPayload,
     LiveResearchPayload,
     OptionsPayload,
     OverviewPayload,
@@ -35,6 +37,16 @@ class RealConsoleService:
         from atlas20.api import services
 
         return services.get_live_research()
+
+    def get_live_handoff(self) -> LiveHandoffPayload:
+        from atlas20.api import services
+
+        return services.get_live_handoff()
+
+    def get_live_dashboard(self) -> LiveDashboardPayload:
+        from atlas20.api import services
+
+        return services.get_live_dashboard()
 
     def get_options_payload(self) -> OptionsPayload:
         from atlas20.api import services

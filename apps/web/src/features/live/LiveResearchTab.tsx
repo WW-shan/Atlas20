@@ -69,6 +69,14 @@ export function LiveResearchTab() {
 
   return (
     <div className="live-research-tab" style={{ padding: 24, display: "grid", gap: 16 }}>
+      <div className="live-cmd-jump-banner">
+        <span>
+          <strong>L106 实盘总控台已上线</strong> · 一屏查看实盘净值、五层漏斗、50% 强平安全垫与空仓资金费套利协同信号灯
+        </span>
+        <a href="#live" className="live-cmd-jump-link">
+          打开实盘总控台 →
+        </a>
+      </div>
       <Card ariaLabel="Spot research">
         <SectionHeader
           rightSlot={

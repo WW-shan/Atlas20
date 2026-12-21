@@ -55,6 +55,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/live/dashboard": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Live Dashboard */
+        get: operations["get_live_dashboard_api_live_dashboard_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/live/handoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Live Handoff */
+        get: operations["get_live_handoff_api_live_handoff_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/live/research": {
         parameters: {
             query?: never;
@@ -804,6 +838,118 @@ export interface components {
             /** Ok */
             ok: boolean;
         };
+        /** LiveB2Layer */
+        LiveB2Layer: {
+            /** Book B Ramp */
+            book_b_ramp: number;
+            /** Breadth 40D */
+            breadth_40d?: number | null;
+            /** Breadth 50D */
+            breadth_50d?: number | null;
+            /** Breadth 60D */
+            breadth_60d?: number | null;
+            /** Breadth Mean */
+            breadth_mean?: number | null;
+            /** Ramp High */
+            ramp_high: number;
+            /** Ramp Low */
+            ramp_low: number;
+            /** Two Book Scalar */
+            two_book_scalar: number;
+        };
+        /** LiveCacheMeta */
+        LiveCacheMeta: {
+            /** Cached */
+            cached: boolean;
+            /** Compute Ms */
+            compute_ms: number;
+        };
+        /** LiveChildFillRow */
+        LiveChildFillRow: {
+            /** Avg Price */
+            avg_price: number;
+            /** Fee Bps */
+            fee_bps: number;
+            /** Fee Usdt */
+            fee_usdt: number;
+            /** Leg Type */
+            leg_type: string;
+            /** Notional Usdt */
+            notional_usdt: number;
+            /** Order Id */
+            order_id: string;
+            /** Qty */
+            qty: number;
+            /** Status */
+            status: string;
+        };
+        /** LiveD1Layer */
+        LiveD1Layer: {
+            /** Dispersion 14D */
+            dispersion_14d?: number | null;
+            /** Dispersion 21D */
+            dispersion_21d?: number | null;
+            /** Dispersion 28D */
+            dispersion_28d?: number | null;
+            /** Scalar */
+            scalar: number;
+        };
+        /** LiveDashboardAccountSummary */
+        LiveDashboardAccountSummary: {
+            /** Active Track */
+            active_track: string;
+            /** As Of Utc */
+            as_of_utc: string;
+            /** Cash Usdt */
+            cash_usdt: number;
+            /** Cumulative Return Pct */
+            cumulative_return_pct?: number | null;
+            /** Day Pnl Usdt */
+            day_pnl_usdt?: number | null;
+            /** Day Return Pct */
+            day_return_pct?: number | null;
+            /** Equity Usdt */
+            equity_usdt: number;
+            /** Gross Exposure Multiple */
+            gross_exposure_multiple: number;
+            /** Gross Position Notional Usdt */
+            gross_position_notional_usdt: number;
+            /** Locked Margin Usdt */
+            locked_margin_usdt: number;
+            /** Margin Utilization */
+            margin_utilization: number;
+            /** Max Drawdown Pct */
+            max_drawdown_pct?: number | null;
+            /** Pre Cutover Fallback Notice */
+            pre_cutover_fallback_notice?: string | null;
+            /** Snapshot Spec */
+            snapshot_spec?: string | null;
+            /** Tracked Spec */
+            tracked_spec: string;
+            /** Unrealised Pnl Usdt */
+            unrealised_pnl_usdt: number;
+        };
+        /** LiveDashboardPayload */
+        LiveDashboardPayload: {
+            account: components["schemas"]["LiveDashboardAccountSummary"];
+            cache_meta: components["schemas"]["LiveCacheMeta"];
+            /** Equity Curve */
+            equity_curve?: components["schemas"]["LiveEquityPoint"][];
+            funnel: components["schemas"]["LiveL106Funnel"];
+            /** Gates */
+            gates?: components["schemas"]["LiveGateStatus"][];
+            handoff: components["schemas"]["LiveHandoffPayload"];
+            peer_arb?: components["schemas"]["LivePeerArbStatus"] | null;
+            /**
+             * Peer Arb Url
+             * @default http://127.0.0.1:8787
+             */
+            peer_arb_url: string;
+            /** Positions */
+            positions?: components["schemas"]["LivePositionRow"][];
+            /** Recent Fills */
+            recent_fills?: components["schemas"]["LiveFillRow"][];
+        };
         /** LiveDataQuality */
         LiveDataQuality: {
             /** Complete */
@@ -824,6 +970,23 @@ export interface components {
             health: components["schemas"]["LiveHealthPayload"];
             /** Journal */
             journal?: components["schemas"]["LiveJournalRow"][];
+        };
+        /** LiveEquityPoint */
+        LiveEquityPoint: {
+            /** Cash Usdt */
+            cash_usdt: number;
+            /** Cumulative Return Pct */
+            cumulative_return_pct: number;
+            /** Date */
+            date: string;
+            /** Day Return Pct */
+            day_return_pct: number;
+            /** Drawdown Pct */
+            drawdown_pct: number;
+            /** Equity Usdt */
+            equity_usdt: number;
+            /** Position Value Usdt */
+            position_value_usdt: number;
         };
         /** LiveEquivalencePayload */
         LiveEquivalencePayload: {
@@ -879,6 +1042,46 @@ export interface components {
             /** Traded */
             traded: boolean;
         };
+        /** LiveFillRow */
+        LiveFillRow: {
+            /** Action */
+            action: string;
+            /** Avg Price */
+            avg_price: number;
+            /** Child Fills */
+            child_fills?: components["schemas"]["LiveChildFillRow"][];
+            /** Child Leg Count */
+            child_leg_count: number;
+            /** Date */
+            date: string;
+            /** Fee Usdt */
+            fee_usdt: number;
+            /**
+             * Liquidity Role
+             * @enum {string}
+             */
+            liquidity_role: "MAKER" | "TAKER" | "BLENDED";
+            /** Maker Share Pct */
+            maker_share_pct: number;
+            /** Notional Usdt */
+            notional_usdt: number;
+            /** Order Id */
+            order_id: string;
+            /** Position Side */
+            position_side: string;
+            /** Qty */
+            qty: number;
+            /** Realized Fee Bps */
+            realized_fee_bps: number;
+            /** Reason */
+            reason?: string | null;
+            /** Side */
+            side: string;
+            /** Symbol */
+            symbol: string;
+            /** Triggered At */
+            triggered_at?: string | null;
+        };
         /** LiveFrozenMetrics */
         LiveFrozenMetrics: {
             /** Avg Gross Exposure */
@@ -905,6 +1108,149 @@ export interface components {
             trial_id: string;
             /** Turnover Annual */
             turnover_annual?: number | null;
+        };
+        /** LiveG4pLayer */
+        LiveG4pLayer: {
+            /** Btc Price */
+            btc_price?: number | null;
+            /** Daily Vol 60D */
+            daily_vol_60d?: number | null;
+            /** Distance To Wakeup Pct */
+            distance_to_wakeup_pct?: number | null;
+            /** Gate Open */
+            gate_open: boolean;
+            /** Ramp Value */
+            ramp_value: number;
+            /** Sma 100 */
+            sma_100?: number | null;
+            /** Sma 125 */
+            sma_125?: number | null;
+            /** Sma 75 */
+            sma_75?: number | null;
+            /** Wakeup Sma Price */
+            wakeup_sma_price?: number | null;
+            /** Wakeup Sma Window */
+            wakeup_sma_window?: number | null;
+        };
+        /** LiveGateStatus */
+        LiveGateStatus: {
+            /** Checked At */
+            checked_at?: string | null;
+            /** Detail */
+            detail: string;
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+            /** Schedule */
+            schedule: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            state: "ok" | "warning" | "pending" | "error";
+        };
+        /** LiveHandoffPayload */
+        LiveHandoffPayload: {
+            /** Account Equity Usdt */
+            account_equity_usdt: number;
+            /** Active Track */
+            active_track: string;
+            /** As Of Utc */
+            as_of_utc: string;
+            /** Available Usdt */
+            available_usdt: number;
+            /** B2 Breadth Mean */
+            b2_breadth_mean?: number | null;
+            /**
+             * B2 Breadth Ramp
+             * @default 0
+             */
+            b2_breadth_ramp: number;
+            /** Btc Distance To Wakeup Pct */
+            btc_distance_to_wakeup_pct?: number | null;
+            /** Btc Price */
+            btc_price?: number | null;
+            /** Btc Sma 100 */
+            btc_sma_100?: number | null;
+            /** Btc Sma 125 */
+            btc_sma_125?: number | null;
+            /** Btc Sma 75 */
+            btc_sma_75?: number | null;
+            /** Current Gross Exposure */
+            current_gross_exposure: number;
+            /** Cutover Pending */
+            cutover_pending: boolean;
+            /**
+             * D1 Dispersion Scalar
+             * @default 1
+             */
+            d1_dispersion_scalar: number;
+            /**
+             * G4P Btc Ramp
+             * @default 0
+             */
+            g4p_btc_ramp: number;
+            /** Handoff Reason Zh */
+            handoff_reason_zh: string;
+            /** Idle Allocatable Fraction */
+            idle_allocatable_fraction: number;
+            /** Idle Allocatable Usdt */
+            idle_allocatable_usdt: number;
+            /** Incremental Reclaim Fraction */
+            incremental_reclaim_fraction: number;
+            /** Latest Event Date */
+            latest_event_date?: string | null;
+            /** Locked Margin Usdt */
+            locked_margin_usdt: number;
+            /**
+             * Next Execute Utc
+             * @default 01:05:00Z
+             */
+            next_execute_utc: string;
+            /**
+             * Next Prepare Utc
+             * @default 00:18:00Z
+             */
+            next_prepare_utc: string;
+            /** Prepared Manifest Ok */
+            prepared_manifest_ok: boolean;
+            /**
+             * Regime State
+             * @enum {string}
+             */
+            regime_state: "IDLE_CASH_READY" | "WARMUP_DRAIN" | "PRE_OPEN_RECLAIM_WARNING" | "ACTIVE_TREND";
+            /** Required Margin Fraction */
+            required_margin_fraction: number;
+            /** Safety Reserve Fraction */
+            safety_reserve_fraction: number;
+            /**
+             * Schema Version
+             * @default 1.0
+             * @constant
+             */
+            schema_version: "1.0";
+            /** Signal Date */
+            signal_date?: string | null;
+            /** Target Gross Exposure */
+            target_gross_exposure: number;
+            /** Tracked Spec */
+            tracked_spec: string;
+            /**
+             * Venue
+             * @default bitget_uta_v3
+             * @constant
+             */
+            venue: "bitget_uta_v3";
+            /** Wakeup Sma Price */
+            wakeup_sma_price?: number | null;
+            /** Wakeup Sma Window */
+            wakeup_sma_window?: number | null;
+            /**
+             * Warmup Drain Threshold Pct
+             * @default -4
+             */
+            warmup_drain_threshold_pct: number;
         };
         /** LiveHealthPayload */
         LiveHealthPayload: {
@@ -963,6 +1309,52 @@ export interface components {
             /** Unrealised Pnl */
             unrealised_pnl?: number | null;
         };
+        /** LiveL106Funnel */
+        LiveL106Funnel: {
+            /** Btc Uni5 Score */
+            btc_uni5_score?: number | null;
+            /** Combined Macro Multiplier */
+            combined_macro_multiplier: number;
+            layer1_g4p: components["schemas"]["LiveG4pLayer"];
+            layer2_b2: components["schemas"]["LiveB2Layer"];
+            layer3_d1: components["schemas"]["LiveD1Layer"];
+            /** Leaderboard */
+            leaderboard?: components["schemas"]["LiveLeaderboardRow"][];
+            /** Signal Date */
+            signal_date?: string | null;
+            /** Top3 Eligible Mean Score */
+            top3_eligible_mean_score?: number | null;
+        };
+        /** LiveLeaderboardRow */
+        LiveLeaderboardRow: {
+            /** Asset */
+            asset: string;
+            /** Bitget Symbol */
+            bitget_symbol?: string | null;
+            /** Close */
+            close?: number | null;
+            /** Fast Agree Ratio */
+            fast_agree_ratio: number;
+            /** Hurdles Passed */
+            hurdles_passed: number;
+            /** Rank */
+            rank: number;
+            /** Symbol */
+            symbol: string;
+            /** Target Weight */
+            target_weight: number;
+            /**
+             * Top3 Frontier Status
+             * @enum {string}
+             */
+            top3_frontier_status: "TOP1_LEADER" | "TOP3_FRONTIER" | "HYSTERESIS_HOLD" | "BELOW_FRONTIER" | "FAIL_BTC_HURDLE" | "NEGATIVE_MOMENTUM";
+            /** Uni5 Score */
+            uni5_score?: number | null;
+            /** Vol 60D */
+            vol_60d?: number | null;
+            /** Vs Btc Excess */
+            vs_btc_excess?: number | null;
+        };
         /** LiveOosPayload */
         LiveOosPayload: {
             /** Benchmark Cagr */
@@ -1012,6 +1404,63 @@ export interface components {
             multiple?: number | null;
             /** Sharpe */
             sharpe?: number | null;
+        };
+        /** LivePeerArbStatus */
+        LivePeerArbStatus: {
+            /** Active Pairs */
+            active_pairs?: number | null;
+            /** As Of Utc */
+            as_of_utc?: string | null;
+            /** Burn In Status */
+            burn_in_status?: string | null;
+            /** Dashboard Url */
+            dashboard_url: string;
+            /** Deployed Usd */
+            deployed_usd?: number | null;
+            /** Eod Equity Usd */
+            eod_equity_usd?: number | null;
+            /** Mode */
+            mode?: string | null;
+            /** Reachable */
+            reachable: boolean;
+            /** Unrealized Pnl Usd */
+            unrealized_pnl_usd?: number | null;
+        };
+        /** LivePositionRow */
+        LivePositionRow: {
+            /** Asset */
+            asset: string;
+            /** Buffer Healthy */
+            buffer_healthy: boolean;
+            /** Distance To Liq Pct */
+            distance_to_liq_pct?: number | null;
+            /** Entry Price */
+            entry_price: number;
+            /** Isolated Margin Usdt */
+            isolated_margin_usdt: number;
+            /** Leverage */
+            leverage: number;
+            /** Liquidation Price */
+            liquidation_price?: number | null;
+            /** Margin Ratio Pct */
+            margin_ratio_pct: number;
+            /** Mark Price */
+            mark_price: number;
+            /** Notional Usdt */
+            notional_usdt: number;
+            /** Qty */
+            qty: number;
+            /**
+             * Side
+             * @enum {string}
+             */
+            side: "long" | "short";
+            /** Stop Loss Price */
+            stop_loss_price?: number | null;
+            /** Symbol */
+            symbol: string;
+            /** Unrealised Pnl Usdt */
+            unrealised_pnl_usdt: number;
         };
         /** LiveResearchPayload */
         LiveResearchPayload: {
@@ -1626,6 +2075,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DataFreshness"];
+                };
+            };
+        };
+    };
+    get_live_dashboard_api_live_dashboard_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveDashboardPayload"];
+                };
+            };
+        };
+    };
+    get_live_handoff_api_live_handoff_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LiveHandoffPayload"];
                 };
             };
         };
