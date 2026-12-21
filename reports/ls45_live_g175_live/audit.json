@@ -1,5 +1,5 @@
 {
-  "checked_at": "2026-12-17T08:50:08.166483+00:00",
+  "checked_at": "2026-12-21T11:00:04.661733+00:00",
   "checks": [
     {
       "check": "冻结目标都有唯一 Bitget 合约映射",
@@ -15,7 +15,7 @@
     },
     {
       "check": "prior-track 订单登记表可读",
-      "detail": "未配置",
+      "detail": "4 笔迁移前生产订单已精确登记；仅这些 orderId 不计入新 track journal",
       "hard": true,
       "ok": true
     },
@@ -27,7 +27,7 @@
     },
     {
       "check": "账户权益 >= 执行下限 20.00 USDT",
-      "detail": "权益 516.67 USDT",
+      "detail": "权益 515.70 USDT",
       "hard": true,
       "ok": true
     },
@@ -51,13 +51,13 @@
     },
     {
       "check": "账户恒等式 equity = USDT 等值抵押品 + isolated margin + uPnL",
-      "detail": "516.6734 vs 388.9995 + 133.6866 + -6.0127 = 516.6734",
+      "detail": "515.6973 vs 381.3478 + 127.2584 + 7.0911 = 515.6973",
       "hard": true,
       "ok": true
     },
     {
       "check": "仓位市值 = Σ 数量 × 标记价",
-      "detail": "Bitget assets.positionValue=0 for isolated legs; current-position 重算 259.7124",
+      "detail": "Bitget assets.positionValue=0 for isolated legs; current-position 重算 243.4009",
       "hard": true,
       "ok": true
     },
@@ -111,13 +111,13 @@
     },
     {
       "check": "台账最新一行 = 当前账户（按实时标记价折算）",
-      "detail": "台账 2026-12-17 equity=516.7452；折算后应为 516.6314，交易所 516.6734",
+      "detail": "台账 2026-12-21 equity=512.0137；折算后应为 515.6912，交易所 515.6973",
       "hard": true,
       "ok": true
     },
     {
       "check": "台账 PnL 链一致",
-      "detail": "28 个相邻日全部一致",
+      "detail": "32 个相邻日全部一致",
       "hard": true,
       "ok": true
     },
@@ -213,25 +213,25 @@
     },
     {
       "check": "总名义 <= 1.75x 权益（规格上限）",
-      "detail": "gross 259.71 / equity 516.67 = 0.503x",
+      "detail": "gross 243.40 / equity 515.70 = 0.472x",
       "hard": true,
       "ok": true
     },
     {
       "check": "组合保证金占用 <= 90%",
-      "detail": "isolated margin 133.69 / equity 516.67 = 0.259x",
+      "detail": "isolated margin 126.17 / equity 515.70 = 0.245x",
       "hard": true,
       "ok": true
     },
     {
       "check": "mark 数据新鲜（<= 30h）",
-      "detail": "最新 mark 2026-12-17 07:00:00+00:00（1.8h 前）",
+      "detail": "最新 mark 2026-12-20 23:00:00+00:00（12.0h 前）",
       "hard": true,
       "ok": true
     },
     {
       "check": "账本已评估到最新可判定日（无跳过）",
-      "detail": "账本评估到 2026-12-16 / 数据到 2026-12-16",
+      "detail": "账本评估到 2026-12-20 / 数据到 2026-12-20",
       "hard": true,
       "ok": true
     },
@@ -255,26 +255,26 @@
     },
     {
       "check": "manifest data_fingerprint = 当前输入指纹",
-      "detail": "manifest=sha256:5192293872b858c7750d9baa8cd5eedb055dbb858ace8f54507b26dca347e790 current=sha256:5192293872b858c7750d9baa8cd5eedb055dbb858ace8f54507b26dca347e790",
+      "detail": "manifest=sha256:ce9e00e35e560d665e56a97a72c37c8a3e038ccc4eeff815a0edf9d3e28e4896 current=sha256:ce9e00e35e560d665e56a97a72c37c8a3e038ccc4eeff815a0edf9d3e28e4896",
       "hard": true,
       "ok": true
     },
     {
       "check": "信号事件距今（事件驱动，非每日变化）",
-      "detail": "最近一次仓位变化 2026-12-11（6 天前；无变化＝继续持有）",
+      "detail": "最近一次仓位变化 2026-12-18（3 天前；无变化＝继续持有）",
       "hard": false,
       "ok": true
     },
     {
       "check": "台账信号日 = 已应用的 active target event",
-      "detail": "台账 2026-12-11 vs active 2026-12-11",
+      "detail": "台账 2026-12-18 vs active 2026-12-18",
       "hard": true,
       "ok": true
     }
   ],
-  "equity": 516.67340334,
+  "equity": 515.69731928,
   "hard_failures": 0,
-  "position_value": 259.71241,
-  "signal_date": "2026-12-11",
+  "position_value": 243.40089,
+  "signal_date": "2026-12-18",
   "spec": "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090"
 }
