@@ -1,42 +1,54 @@
-# Atlas20 Bitget USDT-M 多空实盘 Runbook
+# Atlas20 Bitget USDT-M 衍生品实盘 Runbook
 
-> 当前启用的 aggressive track：**`PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090`**
-> （`LS104-G175-M090`）。LS45-G125 保留为独立可回滚 profile。
+> 当前启用的默认实盘 track：**`PR2026-12-L106-PURELONG-SMOOTH-G125-M090`**
+> （`l106-purelong-g125-m090`），伴随极简影子轨道 **`PR2026-12-L106-PURELONG-MINDOF-G125-M090`**（`make shadow-l106-mindof`）。
+> `ls104-g175-m090`（`PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090`）与 `ls45-g125`（`PR2026-11-LS45-H5-LS23-PROFITLOCK-STRONGER21`）完整保留为独立可回滚 profile，状态文件与成交流水绝不跨轨道共用。
 >
-> - 标的：Bitget **USDT-M 永续**，允许有符号多空账本；
-> - H5 多头 + 利润保护 + 空头路由 + 21D 强持有者再分配；
-> - LS104：H5 long 1.25x、short request 0.50x、目标 **gross 硬上限 1.75x 权益**；
-> - 交易所杠杆配置 **4x isolated**，多空每腿 initial buffer 均为 **50%**；
+> - 标的：Bitget **USDT-M 永续**；当前 `L106` 为**纯多头（Pure Long-Only）**（`direction=long_only`、`short_scale=0.0`、`short_stop_loss_pct=null`；目标账本为空时为 **100% USDT 现金**）；执行器底层保留完整有符号 `CLOSE` 平仓与空头止损归一化能力，用于切换期平除遗留空头及多空回滚轨道；
+> - `L106-Smooth` 信号内核：`Uni5 = (10,14,21,28,42)D` 五周期等权动量 × `{14,21,28}D` 连续快周期正收益比例、`1D` 日度评估 + `Top-3 Mean` `(0.80,0.95,1.10)` 领涨前沿均值迟滞、`score > 0` 绝对正动量 + `{0,1,2,3%}` 四阈值平滑相对 BTC 回退、`G4p` 正盈余波动率归一化 `(75,100,125)D × (1,2,3)σ_60` BTC 斜坡、`B2` 双账本 `(40,50,60)D` `[0.40,0.60]` 广度斜坡、`D1` `(14,21,28)D × P(70,75,80)` 平滑离散度乘数、`P0 = None`（零事后止盈锁、零 `STRONGER21` 再分配）；
+> - `L106` 敞口限制：多头 `1.25x`、空头 `0.0x`、目标 **gross 硬上限 1.25x 权益**；
+> - 交易所杠杆配置 **4x isolated**，单腿逐仓保证金目标采用统一三项式 `uPnL` 感知 **50%** 缓冲；
 > - 组合 isolated-margin utilization 硬上限 **0.90**；
-> - 空头开/加仓附带 **20% adverse move、mark-price、market stop**；
-> - 信号账本、live-parity 回测和实盘统一使用 **T+1 01:05 UTC**
->   （北京 09:05，约为收盘后 +1h5m）；旧 03:00 UTC 报告只作为 legacy 对照；
-> - 实盘主任务在 **01:05 UTC** 运行；
-> - 成本口径 20 bps，funding 使用 Bitget exact；
-> - 当前策略书：`docs/superpowers/specs/2026-11-15-ls104-g175-m090-live-design.md`；
-> - 研究记录：`RESEARCH.md` §00.152；执行与数据链硬化见 §00.153–00.155；回测产物：`reports/ls104_g175_m090_20261115/`；
-> - 实盘冻结账本：`reports/ls45_live_g175/`。
+> - 盘前准备在 **00:18 UTC（北京 08:18）** 运行并签发内容寻址 `prepared.json`（不下单）；信号账本、live-parity 回测和实盘统一使用 **T+1 01:05 UTC（北京 09:05，收盘后 +1h5m）**；独立只读巡检在 **11:00 UTC（北京 19:00）** 运行；旧 03:00 UTC 报告只作为 legacy 对照；
+> - 成本口径 20 bps，funding 使用 Bitget exact（`missing=error`）；
+> - 研究记录：`RESEARCH.md` §00.172（原 LS104 记录见 §00.152 / §00.171，执行与数据链硬化见 §00.153–00.155 / §00.166–00.171）；
+> - 当前实盘冻结账本：`reports/l106_live_g125/`；执行态与流水：`reports/l106_live_g125_live/`、`data/l106_g125_execution_state.json`。
 >
 > 本文只描述执行与恢复，不允许在实盘中临时改参数。运行时代码和状态优先于本文摘要。
 
-两个 profile 的隔离文件：
+三个 profile 的隔离文件（状态、journal、prepared 回执与 `.KILL` 互不共享，仅共用进程级执行锁 `data/derivatives_execution.lock`）：
 
-| Profile | Spec | Leverage | Gross cap | Margin cap | Targets / state / journal |
-|---|---|---:|---:|---:|---|
-| `ls45-g125` | `PR2026-11-LS45-H5-LS23-PROFITLOCK-STRONGER21` | 2x | 1.25x | 0.85 | `reports/ls45_live_g125/`, `data/ls45_g125_execution_state.json` |
-| `ls104-g175-m090` | `PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090` | 4x | 1.75x | 0.90 | `reports/ls45_live_g175/`, `data/ls45_g175_execution_state.json` |
+| Profile | Spec | 方向 | Leverage | Gross cap | Margin cap | Targets / live reports / state / kill |
+|---|---|---|---:|---:|---:|---|
+| **`l106-purelong-g125-m090`** *(当前默认)* | `PR2026-12-L106-PURELONG-SMOOTH-G125-M090` | Pure Long (`0.0x` short) | 4x | 1.25x | 0.90 | `reports/l106_live_g125/`, `reports/l106_live_g125_live/`, `data/l106_g125_execution_state.json`, `data/l106_g125_execution.KILL` |
+| `ls104-g175-m090` *(保留回滚)* | `PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090` | Long-Short (`0.50x` short) | 4x | 1.75x | 0.90 | `reports/ls45_live_g175/`, `reports/ls45_live_g175_live/`, `data/ls45_g175_execution_state.json`, `data/ls45_g175_execution.KILL` |
+| `ls45-g125` *(保留回滚)* | `PR2026-11-LS45-H5-LS23-PROFITLOCK-STRONGER21` | Long-Short (`0.25x` short) | 2x | 1.25x | 0.85 | `reports/ls45_live_g125/`, `reports/ls45_live_g125_live/`, `data/ls45_g125_execution_state.json`, `data/ls45_g125_execution.KILL` |
 
 持久选择写入仓库内、无凭据的 `config/track.env`：
 
 ```sh
-ATLAS20_TRACK_PROFILE=ls104-g175-m090
+ATLAS20_TRACK_PROFILE=l106-purelong-g125-m090
 ```
 
 wrapper 只在环境没有显式设置 `ATLAS20_TRACK_PROFILE` 时读取该文件；文件缺失或变量为空会直接
-`exit 1`，不会再静默回退 LS45。LS45 只能通过显式设置
-`ATLAS20_TRACK_PROFILE=ls45-g125` 启用。因此紧急回滚可以临时用
-`ATLAS20_TRACK_PROFILE=ls45-g125 ops/run_derivatives_daily.sh ...` 覆盖，但已持有的 LS104
-仓位必须先按 LS104 目标降低到 LS45 的风险范围，不能只切配置留下超风险仓位。
+`exit 1`，不会静默回退到旧轨道。
+
+### 0.1 `LS104 -> L106` 首轮 Bootstrap 切换平空行为与一行回滚规程
+
+1. **首轮 `--bootstrap-track` 自动平除遗留空头**：
+   - 在 `l106-purelong-g125-m090` 首次 `09:05` 实盘执行前，磁盘上不存在 `data/l106_g125_execution_state.json` 与 `reports/l106_live_g125_live/journal.csv`，`Makefile` 的 `execute-live-plan-l106` 会通过 `L106_BOOTSTRAP_ARG` 自动传入 `--bootstrap-track`；
+   - 即便 `reports/l106_live_g125/oos_targets.csv` 当前最新状态为 **100% 现金空仓**（全部资产目标权重为 `0.0`，或为纯多头账本），计划器与执行器仍会将 Bitget 账户实时持仓与 `L106` 目标账本逐合约比对，对原 `LS104` 遗留的全部在持空头腿（如 `BTCUSDT, NEARUSDT, SOLUSDT, ZECUSDT`）发出 `CLOSE`（`buy`, `reduceOnly`）市价平仓单，并在成交确认后撤销/清理残留的交易所策略止损单；
+   - `frozen_config.short_stop_loss_pct = null` 在纯多头/空仓状态下干净通过计划、执行、数据/会计审计、`audit-live-l106` 与 `monitor_live_track.py`；原 `LS45 + LS104` 时期已成交的历史订单精确登记在 `reports/l106_live_g125_live/prior_track_order_registry.json`，不混入 `L106` 的 PnL/funding 台账，同时原 `data/ls45_g175*`、`reports/ls45_live_g175*`、`data/ls45_g125*`、`reports/ls45_live_g125*` 保持 **100% 原样不动**。
+2. **一行回滚至 `ls104-g175-m090` 或 `ls45-g125`**：
+   - 持久回滚只需将 `config/track.env` 改回 `ATLAS20_TRACK_PROFILE=ls104-g175-m090`（或 `ATLAS20_TRACK_PROFILE=ls45-g125`）；单次命令级临时覆盖可直接执行：
+     ```sh
+     # 一行回滚执行至 LS104-G175-M090（4x isolated / 1.75x gross / 0.90 margin cap）：
+     ATLAS20_TRACK_PROFILE=ls104-g175-m090 ops/run_derivatives_prepare.sh && ATLAS20_TRACK_PROFILE=ls104-g175-m090 ops/run_derivatives_daily.sh ARGS=--allow-late-execution
+
+     # 一行回滚执行至 LS45-G125（2x isolated / 1.25x gross / 0.85 margin cap）：
+     ATLAS20_TRACK_PROFILE=ls45-g125 ops/run_derivatives_prepare.sh && ATLAS20_TRACK_PROFILE=ls45-g125 ops/run_derivatives_daily.sh ARGS=--allow-late-execution
+     ```
+   - 回滚注意事项：若 `L106` 运行期间产生了新的交易所成交，回滚前须将这些 `L106` 成交订单补充登记入目标回滚轨道的 `prior_track_order_registry.json`（或先完成对账），且回滚至低杠杆/低上限轨道（如 `ls45-g125` 2x / 1.25x）时必须确认账户持仓已满足目标轨道的风险与杠杆约束，不得只切配置留下超限仓位。
 
 ---
 
@@ -58,15 +70,15 @@ wrapper 只在环境没有显式设置 `ATLAS20_TRACK_PROFILE` 时读取该文�
 ```text
 08:18  ops/run_derivatives_prepare.sh
          -> hold data/derivatives_execution.lock across full pipeline
-         -> make prepare-live-ls104
-         -> refresh -> Bitget -> Top50 -> frozen signal
+         -> make prepare-live-l106  (rollback profile dispatches prepare-live-ls104 / ls45)
+         -> refresh -> Bitget -> Top50 -> frozen L106 signal
          -> data/symbol/contract/signal audits (panel lag <= 0d)
-         -> make publish-live-preparation-ls104  (no order executor)
+         -> make publish-live-preparation-l106  (no order executor)
 
 09:05  ops/run_derivatives_daily.sh
          -> wait for data/derivatives_execution.lock if prepare overran
-         -> make execute-live-plan-ls104
-         -> --require-prepared --prepared-receipt reports/ls45_live_g175_live/prepared.json
+         -> make execute-live-plan-l106
+         -> --require-prepared --prepared-receipt reports/l106_live_g125_live/prepared.json
          -> existing data/account/quote/idempotency/margin/stop gates
 
 19:00  ops/run_live_monitor.sh
@@ -88,8 +100,8 @@ wrapper 只在环境没有显式设置 `ATLAS20_TRACK_PROFILE` 时读取该文�
   与 Top50 readiness。`refresh_daily_data.py` 在 08:18 准备阶段启用有限次重试
   （默认 5 次、间隔 240 秒），在仍有重试机会时先快速检查锚点资产（`bitcoin`/`ethereum`）的 CMC `D-1` 收盘是否已终态落盘，未就绪则跳过耗时的全量 JSON 重建直接等待下一轮重试；并对 CoinGecko 历史整点收盘做累积合并及早间滞后绕过
   3 小时 TTL；某资产最终仍缺真实行、或末日成交量不完整时，宁可保持面板在完整日并停止交易，
-  也不能填零、沿用陈旧价格或伪造市值；`prepare-live-ls104` 中的 `audit-data-chain` 显式启用 `--max-panel-lag-days 0`，禁止慢日滞后 1 天的面板流入准备回执；
-- `derivatives-live-data` 与 `audit-data-ls104` 均对齐到当日 01:05 UTC 成交时钟的
+  也不能填零、沿用陈旧价格或伪造市值；`prepare-live-l106`（及回滚 `prepare-live-ls104`）中的 `audit-data-chain` 显式启用 `--max-panel-lag-days 0`，禁止慢日滞后 1 天的面板流入准备回执；
+- `derivatives-live-data` 与 `audit-data-l106`（及回滚 `audit-data-ls104`）均对齐到当日 01:05 UTC 成交时钟的
   funding 结算截止线（要求 00:00 UTC 结算已发布），同时校验 `candles/*_market.csv` 成交 K 线完整性与新鲜度，并对短暂延迟的合约执行有限轮询，
   避免 08:18 准备通过而 09:05 执行因缺少 00:00 UTC funding 硬失败；`audit_derivatives_data.py` 对 `target_weight == 0` 的平仓目标行不再要求全杠杆/新鲜度门禁阻塞退场；
 - 08:18 准备链与 09:05 执行链在 macOS 上均校验本机时区偏移必须为 `+0800`（`Asia/Shanghai`），任一步失败时，`ops/run_derivatives_prepare.sh` 与 `ops/run_derivatives_daily.sh` 都会立刻通过
@@ -116,12 +128,12 @@ wrapper 只在环境没有显式设置 `ATLAS20_TRACK_PROFILE` 时读取该文�
 2. 19:00 巡检读取真实账户、state、journal 和审计，报告异常；
 3. 负责人确认后运行 `ops/run_derivatives_prepare.sh`，再以
    `ops/run_derivatives_daily.sh ARGS=--allow-late-execution` 显式人工补跑；
-   `make derivatives-live-ls104`（已默认向执行步传入 `--allow-late-execution` 并将其与准备步隔离）会串行完成同样两步；
+   `make derivatives-live-l106`（回滚轨道对应 `make derivatives-live-ls104`；均已默认向执行步传入 `--allow-late-execution` 并将其与准备步隔离）会串行完成同样两步；
 4. 补跑重新刷新并验证真实数据、当前报价和账户，不能改变回测冻结的 01:05 时钟或绕过幂等。
 
 ## 2. 信号与执行时点
 
-事件账本每行包含权威字段 `execution_hint`。当前 LS104 账本固定为：
+事件账本每行包含权威字段 `execution_hint`。当前 `L106`（及保留回滚轨道 `LS104` / `LS45`）账本固定为：
 
 ```text
 signal_date D 00:00 UTC
@@ -147,7 +159,7 @@ engine_end = signal_end_date + 1 day + 1 hour 5 minutes + 1 second
 ```
 
 若仍以 `signal_end_date + 1 day 00:00` 结束，目标账本虽然存在，最后一批 OPEN/CLOSE
-却不会进入回测成交、持仓、量化和止损统计；`audit-signal-ls104` 会因此硬失败。
+却不会进入回测成交、持仓、量化和止损统计；`audit-signal-l106`（及 `audit-signal-ls104`）会因此硬失败。
 
 目标事件第一次应用时，计划器按当时真实权益 × 目标权重下单，并把每个腿的
 `target_quantities` 冻结到 `active_event`。此后：
@@ -182,7 +194,7 @@ engine_end = signal_end_date + 1 day + 1 hour 5 minutes + 1 second
 
 执行器自身保留的安全门禁：
 
-- 持有 `data/derivatives_execution.lock` 的进程级 `flock`（LS45/LS104 共用）；另一个实例直接退出；
+- 持有 `data/derivatives_execution.lock` 的进程级 `flock`（L106/LS104/LS45 共用）；另一个实例直接退出；
 - mark 新鲜度硬阈值 30h；日线信号只要求上一完整日线收盘，不要求 00:00 hourly mark bar；
 - 目标账本评估日必须等于数据最新可判定日；
 - `manifest.targets_sha256` 必须与 `oos_targets.csv` 字节哈希一致，防止“新账本 + 旧 manifest”
@@ -211,14 +223,17 @@ engine_end = signal_end_date + 1 day + 1 hour 5 minutes + 1 second
 kill switch：
 
 ```bash
-touch data/ls45_g175_execution.KILL   # LS104 当前 track：立即阻止新的执行
-rm data/ls45_g175_execution.KILL      # LS104 当前 track：恢复
+touch data/l106_g125_execution.KILL   # L106 当前默认 track：立即阻止新的执行
+rm data/l106_g125_execution.KILL      # L106 当前默认 track：恢复
+
+touch data/ls45_g175_execution.KILL   # LS104 rollback only
+rm data/ls45_g175_execution.KILL      # LS104 rollback only
 
 touch data/ls45_g125_execution.KILL   # LS45 rollback only
 rm data/ls45_g125_execution.KILL      # LS45 rollback only
 ```
 
-kill switch 路径必须与当前 profile 一致，不能误以为 LS45 的开关会阻断 LS104。
+kill switch 路径必须与当前激活 profile 一致，不能误以为 LS104 或 LS45 的开关会阻断 L106。
 
 注意：kill switch 阻止完整执行链和 `--protect-only` 的风险维护，不会自动平仓；已有仓位仍由交易所
 止损及人工操作管理。只有 `--reconcile-only` 可在 kill switch 存在时运行，因为它只补记已经发生的
@@ -226,25 +241,29 @@ kill switch 路径必须与当前 profile 一致，不能误以为 LS45 的开�
 
 ---
 
-## 4. 多空与空头止损
+## 4. 仓位方向、切轨平空与空头止损（回滚轨道保留）
 
-### 4.1 有符号账本
+### 4.1 有符号账本与纯多头 `L106` 行为
+
+当前默认轨道 `l106-purelong-g125-m090` 为**纯多头**（`target_weight >= 0`，`short_scale = 0.0`，`short_stop_loss_pct = null`），稳态运行时从不开立或加仓空头；执行器底层完整保留有符号账本能力，以支持 `LS104 -> L106` 切轨时平除存量空头及随时回滚至多空轨道：
 
 `target_weight > 0` 为多，`target_weight < 0` 为空。执行器：
 
 - 开多：`buy + posSide=long`（hedge）或 `buy`（one-way）；
-- 开空：`sell + posSide=short`（hedge）或 `sell`（one-way）；
+- 开空：`sell + posSide=short`（hedge）或 `sell`（one-way）——仅多空回滚轨道启用，`L106` 稳态不触发；
 - 平多：`sell`；
-- 平空：`buy`；
+- 平空：`buy`（含 `LS104 -> L106` `--bootstrap-track` 切轨时对全部无目标遗留空头腿发出的 `reduceOnly` 平仓，并在成交确认后撤销残留策略止损单）；
 - 方向翻转始终先 `CLOSE`，再 `OPEN`；
 - gross 使用 `Σ abs(signed_notional)`，不是净头寸；
-- 目标 gross 硬上限为账户权益 × 1.75（当前 `LS104-G175-M090`；保留的 `LS45-G125` 回滚 profile 为 1.25）；
+- 目标 gross 硬上限：当前默认 **`l106-purelong-g125-m090` 为账户权益 × 1.25**（保留回滚 profile `ls104-g175-m090` 为 1.75，`ls45-g125` 为 1.25）；
 - 没有新目标事件时仍保留同方向价格漂移，但如果**实际 gross 已超过硬上限**，执行器按现有
   各腿名义比例做风险降低，只发 reduce/close，不重新开仓、不加仓；这是风险 overlays，不是 alpha 再平衡；
 - 若达到 cap 所需的最小减少量低于交易所最小下单额，则使用交易所允许的最小减仓量；只有连最小减仓
   也不可行时才平掉该腿，仍不得跳过 gross 硬上限。
 
-### 4.2 空头 20% 止损
+### 4.2 空头 20% 止损（切换清理与 `ls104-g175-m090` / `ls45-g125` 回滚保护）
+
+> 注：纯多头 `l106-purelong-g125-m090` 无空头开/加仓（`short_stop_loss_pct = null`），稳态账户无空头策略止损单；以下规则在切换至 `ls104-g175-m090` / `ls45-g125` 回滚轨道，或账户存在任何空头仓位时完整生效。
 
 空头开/加仓时，订单本身附带：
 
@@ -342,12 +361,11 @@ mark price 触发。回测、计划器、成交后归一化与 `audit-live` 必�
 
 保证金路径：
 
-1. Symbol 先设置当前 profile 的 venue leverage；LS104 为 4x isolated，现有持仓和待开腿都要
-   在风险订单前做 set + readback；
+1. Symbol 先设置当前 profile 的 venue leverage；当前默认 `L106`（及回滚 `LS104`）为 **4x isolated**（回滚 `LS45` 为 2x isolated），现有持仓和待开腿都要在风险订单前做 set + readback；
 2. 成交后交易所按 4x 初始占用约 25% 名义；
 3. 执行器与回测统一按**三项式 `uPnL` 感知逐仓保证金目标**重算并调用 `set-margin(add/remove)`：
-   `target_margin = max(0.515 * Q * P_mark, 0.515 * Q * P_mark - uPnL, I_short * 0.515 * Q * P_entry)`，
-   确保浮亏（`uPnL < 0`）不会侵蚀 50% 缓冲或把空头强平价推入 `1.20 * P_entry` 止损线之内；
+   `target_margin = max(0.515 * Q * P_mark, 0.515 * Q * P_mark - uPnL, I_short * 0.515 * Q * P_entry)`
+   （在纯多头 `L106` 中 `I_short = 0`，退化为前两项取大），确保多头或空头浮亏（`uPnL < 0`）按 `1:1` 补足逐仓缓冲，绝不会因市值缩水反被抽走保证金侵蚀 50% 缓冲（也不会在回滚空头腿上把强平价推入 `1.20 * P_entry` 止损线之内）；
    杠杆切换可能改变 `positionBalance`，所以不能只使用下单前的静态 delta；
 4. `set-margin` 对瞬时网络抖动前先重读 `current_positions()` 判定余额是否已达标（避免非幂等重复扣补），交易所拒绝 `set-margin` 时同时记录 margin note 和失败；本次 run 必须是 `partial`，后续窗口重试
    会重新读取账户并再次尝试，不能写成 `ok` 后被当日幂等跳过。若持仓模式本身不是 isolated，则按上面的硬失败处理。
@@ -358,27 +376,30 @@ mark price 触发。回测、计划器、成交后归一化与 `audit-live` 必�
 
 | 路径 | 内容 |
 |---|---|
-| `reports/ls45_live_g175/oos_targets.csv` | LS104 冻结的有符号目标账本 |
-| `reports/ls45_live_g175/manifest.json` | 数据覆盖、spec、funding、冻结参数、评估日、4x/0.90 pins |
-| `reports/ls45_live_g175/data_audit.json` | 数据输入、funding cadence/publication 与合约规格门禁的完整检查 |
-| `reports/ls45_live_g175/contract_spec_snapshots.json` | 冻结 track 在保留合约快照之间的规格差异 |
-| `reports/ls45_live_g175/funding_publication_boundary_probe.json` | 真实结算边界上 `current-fund-rate` 与 history 的发布时间证据 |
-| `reports/ls45_live_g175/funding_semantics_audit.json` | Bitget `totalFunding` 与真实 position cycle 的独立对账 |
+| `reports/l106_live_g125/oos_targets.csv` | **当前默认 `L106`** 冻结的纯多头目标账本（空账本行代表 `100%` 现金） |
+| `reports/l106_live_g125/manifest.json` | `L106` 数据覆盖、`PR2026-12-L106-PURELONG-SMOOTH-G125-M090` 冻结参数、评估日、`4x / 1.25x / 0.90` pins |
+| `reports/l106_live_g125/data_audit.json` | `L106` 数据输入、funding cadence/publication 与合约规格门禁的完整检查 |
+| `reports/l106_live_g125/accounting_audit.json` | `L106` 独立回测会计与三项式逐仓保证金重放审计 |
+| `reports/l106_live_g125_live/prepared.json` | `L106` 08:18 准备阶段原子签发的内容寻址绑定回执 |
+| `reports/l106_live_g125_live/latest.json` | `L106` 最近一次真实执行或对账的计划/报告与状态 |
+| `reports/l106_live_g125_live/journal.csv` | `L106` 每日权益、仓位、成交、资金费、notes（首次 `09:05` 实盘前不存在，以触发 `--bootstrap-track`） |
+| `reports/l106_live_g125_live/audit.json` | `L106` 只读对账输出 |
+| `reports/l106_live_g125_live/health.json` | `L106` 19:00 只读巡检快照 |
+| `reports/l106_live_g125_live/signal_equivalence.json` | `L106` 冻结目标账本与回测引擎逐事件等价证明 |
+| `reports/l106_live_g125_live/venue_symbol_audit.json` | `L106` 映射合约 `4x` 杠杆、报价与规格审计输出 |
+| `reports/l106_live_g125_live/prior_track_order_registry.json` | `L106` 切换前已成交的 `LS45 + LS104` 历史生产订单精确 `orderId` 清单；只豁免历史反向对账，不继承旧轨道 PnL/funding |
+| `reports/l106_live_g125_live/acknowledged_restatements.json` | `L106` 已确认重述登记表（初始为空 `{"restatements": []}`） |
+| `data/l106_g125_execution_state.json` | `L106` 幂等 key/status、`active_event`、风险 overlay、止损高水位（首次 `09:05` 实盘前不存在） |
+| `data/l106_g125_telegram_state.json` | `L106` Telegram 播报幂等状态 |
+| `data/l106_g125_execution.KILL` | `L106` kill switch（存在即停止新执行） |
+| `data/derivatives_execution.lock` | `L106 / LS104 / LS45` 共用的进程级执行锁，防止多实例或多 profile 并发下单 |
+| `reports/derivatives_track_live/capital_flows.csv` | 账户级外部资金流；入金/出金不能计为策略 PnL |
 | `data/raw/bitget_derivatives/merged_oos_20261112/funding_publication.json` | 每个合约的 publication request time、rate relation、interval 和文件哈希 |
 | `data/raw/bitget_derivatives/merged_oos_20261112/contract_snapshots/index.json` | 合约规格变化点索引 |
-| `reports/ls104_g175_m090_20261115/README.md` | LS104 live-parity 研究摘要 |
-| `reports/ls45_live_g175_live/latest.json` | LS104 最近一次真实执行或对账的计划/报告与状态 |
-| `reports/ls45_live_g175_live/journal.csv` | LS104 每日权益、仓位、成交、止损记录、notes |
-| `reports/ls45_live_g175_live/audit.json` | LS104 只读对账输出 |
-| `reports/ls45_live_g175_live/health.json` | LS104 巡检快照 |
-| `reports/ls45_live_g175_live/prior_track_order_registry.json` | LS45 迁移前已成交生产订单的精确 orderId 清单；只豁免这些历史单，不代表 PnL/funding 继承 |
-| `data/ls45_g175_execution_state.json` | LS104 幂等 key/status、`active_event`、风险 overlay、止损高水位 |
-| `data/ls45_g175_telegram_state.json` | LS104 Telegram 播报幂等状态 |
-| `data/ls45_g175_execution.KILL` | LS104 kill switch（存在即停止新执行） |
-| `data/derivatives_execution.lock` | LS45/LS104 共用的进程级执行锁，防止两个 profile 同时下单 |
-| `reports/derivatives_track_live/capital_flows.csv` | 账户级外部资金流；入金/出金不能计为策略 PnL |
+| `reports/ls45_live_g175/*`、`reports/ls45_live_g175_live/*`、`data/ls45_g175_*` | 独立保留的 **`ls104-g175-m090`** 回滚轨道产物与状态（`L106` 绝不覆盖） |
+| `reports/ls45_live_g125/*`、`reports/ls45_live_g125_live/*`、`data/ls45_g125_*` | 独立保留的 **`ls45-g125`** 回滚轨道产物与状态（`L106` 绝不覆盖） |
 
-LS45-G125 的全部同名文件保留为独立回滚 profile，LS104 不覆盖它们。
+`ls104-g175-m090` 与 `ls45-g125` 的全部同名文件完整保留为独立回滚 profile，`L106` 不修改、不覆盖它们。
 
 `data/` 是本地运行状态，不随 git 部署。**同一账户**迁移机器时必须同步 credentials、
 当前 profile 的 execution state、telegram state、journal 和
@@ -389,35 +410,61 @@ LS45-G125 的全部同名文件保留为独立回滚 profile，LS104 不覆盖�
 
 ## 7. 常用命令
 
-### 7.1 只读检查
+### 7.1 只读检查与伴随影子评估
 
 ```bash
-make audit-live-ls104
-make audit-data-chain             # CMC 缓存 → canonical panel → PIT universe 全链审计
-make audit-symbols AUDIT_REQUIRED_LEVERAGE=4.0 AUDIT_SYMBOL_OUT=reports/ls45_live_g175_live/venue_symbol_audit.json  # 全部标的：4x、多空、翻转、止损和报价
-make derivatives-notify-ls104 ARGS=--dry-run  # LS104 Telegram 文本 dry-run
-make execution-plan-live-ls104          # 当前 LS104：读真实账户，只发计划，不下单
-make execute-plan-ls104                 # 当前 LS104：读真实账户，执行器 dry-run，不下单
-make protect-live-ls104                 # 当前 LS104：只减仓/止损/保证金维护；禁止开仓、加仓
-make reconcile-live-ls104               # 当前 LS104：只补记 journal；不计划、不下单
-ops/run_live_monitor.sh                 # 只在异常时发 Telegram
+make audit-live-l106
+make audit-data-chain                   # CMC 缓存 → canonical panel → PIT universe 全链审计
+make audit-data-l106                    # L106 数据、market 成交柱、funding 与市值缺口审计
+make audit-symbols-l106                 # 全部映射合约：4x 杠杆、方向、翻转、止损和报价
+make audit-contract-specs-l106          # L106 目标涉及合约的规格快照一致性审计
+make audit-signal-l106                  # L106 冻结账本与回测引擎逐事件等价审计
+make audit-accounting-l106              # L106 独立回测会计与 1.25x 逐仓保证金重放审计
+make derivatives-notify-l106 ARGS=--dry-run   # L106 Telegram 文本 dry-run
+make execution-plan-l106                # 当前 L106：给定权益（EQUITY=500）只算计划，不下单
+make execution-plan-live-l106           # 当前 L106：读真实账户，只发计划，不下单
+make shadow-l106-mindof                 # 运行伴随极简影子轨道 PR2026-12-L106-PURELONG-MINDOF-G125-M090
+ops/run_live_monitor.sh                 # 只读巡检（按 config/track.env 自动解析当前 L106 profile），异常才发 Telegram
 ```
 
-LS104 维护命令必须使用上面两个带 profile 路径、spec 和风险参数的 Makefile target。裸跑
-`scripts/execute_live_plan.py` 会使用脚本内保留的 LS45 回滚默认值，不是当前 live track。
+若需只做减仓/保证金保护维护（`--protect-only`，禁止开仓/加仓）或只从交易所历史补记 journal（`--reconcile-only`，不计划、不下单），必须显式绑定当前 `L106` 的路径、spec 与 `1.25x / 4x / 0.90` 参数（回滚至 `LS104` 时才使用保留的 `make protect-live-ls104` / `make reconcile-live-ls104`）：
+
+```bash
+# L106 只读保护性维护（--protect-only）与只补账（--reconcile-only）：
+.venv/bin/python scripts/execute_live_plan.py --live --notify --require-isolated --protect-only \
+  --spec PR2026-12-L106-PURELONG-SMOOTH-G125-M090 \
+  --targets-file reports/l106_live_g125/oos_targets.csv \
+  --manifest-file reports/l106_live_g125/manifest.json \
+  --state-file data/l106_g125_execution_state.json \
+  --journal-file reports/l106_live_g125_live/journal.csv \
+  --json-out reports/l106_live_g125_live/latest.json \
+  --kill-switch data/l106_g125_execution.KILL \
+  --lock-file data/derivatives_execution.lock \
+  --leverage 4.0 --max-gross-multiple 1.25 --max-margin-utilization 0.90
+
+.venv/bin/python scripts/execute_live_plan.py --live --notify --reconcile-only \
+  --spec PR2026-12-L106-PURELONG-SMOOTH-G125-M090 \
+  --state-file data/l106_g125_execution_state.json \
+  --journal-file reports/l106_live_g125_live/journal.csv \
+  --json-out reports/l106_live_g125_live/reconcile.json \
+  --kill-switch data/l106_g125_execution.KILL \
+  --lock-file data/derivatives_execution.lock
+```
+
+裸跑无参数 `scripts/execute_live_plan.py` 会使用脚本内保留的 `LS45` 回滚默认值，不是当前 `L106` live track。
 
 ### 7.2 手动执行
 
 ```bash
-ops/run_derivatives_prepare.sh                              # 08:18 准备链：只刷新/审计并写 prepared.json，不下单
-ops/run_derivatives_daily.sh                                # 09:05 执行链：校验当日准备回执后真实调仓
+ops/run_derivatives_prepare.sh                              # 08:18 准备链：按 config/track.env 调 prepare-live-l106 写 prepared.json，不下单
+ops/run_derivatives_daily.sh                                # 09:05 执行链：校验当日 L106 prepared.json 回执后真实调仓（首轮自动带 --bootstrap-track 平除旧空头）
 ops/run_derivatives_daily.sh ARGS=--allow-late-execution    # 09:05 之后显式人工补跑（接受晚于 09:05 生成的当日 receipt）
-make derivatives-live-ls104                                 # 串行执行 prepare + execute 补跑（默认向执行步传 --allow-late-execution）
-make execute-plan-ls104                                     # 只读账户的 dry-run；不下单
+make derivatives-live-l106                                  # 串行执行 prepare-live-l106 + execute-live-plan-l106（默认向执行步传 --allow-late-execution）
+make execution-plan-live-l106                               # 只读真实账户的计划预览；不下单
 ```
 
 自动流程不安装 09:05 之后的额外重试计时器。负责人确认需要人工补跑时，若单独运行 `ops/run_derivatives_daily.sh` 且 `prepared.json`
-是在 09:05 之后重新生成的，必须显式传入 `ARGS=--allow-late-execution`（一体式手工入口 `make derivatives-live-ls104` 已默认内置该补跑参数）。`--force` 也不是
+是在 09:05 之后重新生成的，必须显式传入 `ARGS=--allow-late-execution`（一体式手工入口 `make derivatives-live-l106` 已默认内置该补跑参数）。`--force` 也不是
 “强制重复交易”，不会绕过数据审计、manifest、isolated、风险、对账或幂等门禁。
 
 进程在状态落盘前崩溃时，下一次手工运行复用确定性 `clientOid`，以便从订单历史恢复已成交订单；
@@ -442,7 +489,7 @@ make execute-plan-ls104                                     # 只读账户的 dr
 
 ```bash
 make record-capital-flow AMOUNT=400 NOTE='入金'
-make audit-live-ls104
+make audit-live-l106
 ```
 
 资金流从当日 PnL 中剔除；不要把它算成收益或亏损。
@@ -469,7 +516,7 @@ make audit-live-ls104
    抵押品按交易所 `usdValue` 计入；
 9. 交易所 `positionValue` = `Σ abs(qty) × markPrice`；
 10. 所有持仓合约都能在冻结 symbol map 中唯一映射；
-11. 每腿 `marginMode=isolated`、杠杆为 profile 的 4x（LS104）/ 2x（LS45）、保证金缓冲不低于 45%；
+11. 每腿 `marginMode=isolated`、杠杆为 profile 的 **4x（L106 / LS104）** 或 **2x（LS45）**、保证金缓冲不低于 45%；
 12. API key/账户分类未命中 copy-trading/elite 逐仓限制；
 13. 执行状态带账户指纹，且与当前 Bitget 账户一致；`last_key` 和每个 `runs[*].key` 的 track spec
     都必须等于当前 profile，`runs` 必须是完整数组；旧/未绑定/跨 track state 全部失败；
@@ -479,7 +526,7 @@ make audit-live-ls104
 16. journal `funding_total` 等于持仓未变化区间的累计资金费差；
 17. journal 每笔成交都能在交易所订单历史对上数量、均价、手续费；
 18. 交易所当前 prefix 的已成交 Atlas20 订单全部已记账（反向核对）；
-    唯一例外是 drill registry 和 LS104 迁移 registry 中逐笔登记的精确历史 orderId；未登记订单仍然硬失败；
+    唯一例外是 drill registry 以及当前轨道 `prior_track_order_registry.json`（如 `reports/l106_live_g125_live/prior_track_order_registry.json` 登记的切换前 `LS45 + LS104` 精确历史 `orderId`）；未登记订单仍然硬失败；
 19. 每个当前空头都必须能由交易所 `avgPrice × 1.20` 和实时合约价格步长**独立重算**预期止损；缺 `avgPrice`、缺合约规格或无法重算都硬失败，不允许回退到 journal 旧值；
 20. 每个实际空头止损必须严格早于 Bitget 逐仓 `liquidationPrice`；缺强平价、非法强平价或 `stop >= liquidationPrice` 都硬失败；
 21. 空头 journal 入场必须记录已确认止损；
@@ -488,8 +535,8 @@ make audit-live-ls104
 24. 策略单必须与当前空头止损/数量对应，不能有孤立策略单；
 25. 有符号目标 vs 有符号实际仓位：多头正、空头负；先按 1 USDT、目标名义 1% 和 1.5 个合约步长三者取大判定。若略超容差但方向一致，且交易所**最小可成交订单**会让偏差变大（通常由最小下单额导致），允许该不可修复残差；只要存在一张可改善偏差的最小订单，仍然硬失败；
 26. 无计划外持仓；
-27. 冻结目标 gross 不超过 profile cap：LS104 为 1.75x，LS45 为 1.25x；
-28. 实际 gross = `Σ abs(notional)` ≤ profile cap × equity；LS104 的组合 isolated margin 同时 ≤0.90×equity；
+27. 冻结目标 gross 不超过 profile cap：**L106 为 1.25x**（LS104 为 1.75x，LS45 为 1.25x），且纯多头 `L106` 不允许出现负向目标权重；
+28. 实际 gross = `Σ abs(notional)` ≤ profile cap × equity；**L106 与 LS104** 的组合 isolated margin 同时 ≤0.90×equity（LS45 ≤0.85×equity）；
 29. mark 数据 ≤ 30h，且 manifest 必须有真实 `last_mark`；
 30. 账本评估日 = 数据最新可判定日；
 31. manifest 的 `tracked_spec`、`frozen_config`、成本、funding source、venue leverage、margin cap 和 gross cap 与当前 profile 完全一致；
@@ -505,21 +552,23 @@ make audit-live-ls104
 
 ---
 
-## 8.1 已登记的历史目标事件重述（2026-11-27）
+## 8.1 已登记的 LS104 历史目标事件重述（2026-11-27，仅属保留回滚轨道）
 
-`reports/ls45_live_g175_live/acknowledged_restatements.json` 登记了唯一一次已确认的
+> 注：当前默认轨道 `l106-purelong-g125-m090` 的 `reports/l106_live_g125_live/acknowledged_restatements.json` 初始为空（`{"restatements": []}`）。本小节记录保留回滚轨道 `ls104-g175-m090` 的历史归档事项：
+
+`reports/ls45_live_g175_live/acknowledged_restatements.json` 登记了 `LS104` 时期唯一一次已确认的
 目标事件重述：2026-11-27 的账本先被当时的信号代码错误构建为"全部平仓"
 （`ea13cf92`），随后按正确信号重建为"继续持有 UNI/ZEC 并新开 AVAX/XMR"（`87e9b758`）。
 
-- **当前账本与实盘 3 条空头是正确状态，不得回滚。**
-- `audit-live` 的"目标事件历史不可重述"与"冻结目标数量锚点不可改写"两项检查会把它
+- **当时账本与 3 条空头是该历史时点的正确状态（现已由 2026-12-22 `L106` 纯多头默认轨道取代，保留文件仍严禁手工篡改）。**
+- `audit-live-ls104` 的"目标事件历史不可重述"与"冻结目标数量锚点不可改写"两项检查会把它
   显示为已登记 note，而非硬失败。
 - 该登记**不是总开关**：未登记的重述、hash 对不上、同日期出现第三个 hash、或缺 `reason`
   仍然硬失败。新增登记前必须先复核。
 - **2026-11-28 与 11-29 两日的成交与 PnL 是缺陷往返造成的非策略成本**，不得用于衡量
   策略表现。详见 `RESEARCH.md` §00.166 第 6 节。
 
-## 8.2 手动复跑 `audit-data-ls104` 的正确顺序
+## 8.2 手动复跑 `audit-data-l106`（或 `audit-data-ls104`）的正确顺序
 
 该审计在数据刷新后的生产时点为绿。在 04:00 UTC 之后直接复跑会
 得到 42 项 funding `settlement_coverage` 硬失败——这是**真实陈旧缓存**，不是缺陷：
@@ -531,8 +580,8 @@ make audit-live-ls104
 
 ```sh
 make derivatives-live-data        # 刷新 mark/market/funding
-make derivatives-ls104-signal     # 重建 manifest（funding CSV 参与 data_fingerprint）
-make audit-data-ls104             # 此时才应全绿
+make derivatives-l106-signal      # 重建当前 L106 manifest（funding CSV 参与 data_fingerprint；LS104 回滚时用 derivatives-ls104-signal）
+make audit-data-l106              # 此时才应全绿（LS104 回滚时用 audit-data-ls104）
 ```
 
 **禁止**只刷新数据树就跑审计或执行：funding CSV 参与 `data_fingerprint`，指纹变化会让
@@ -545,15 +594,15 @@ make audit-data-ls104             # 此时才应全绿
 
 | 指标 | 位置 | 动作 |
 |---|---|---|
-| 执行状态 | `reports/ls45_live_g175_live/latest.json` | `status` 必须是 `ok`；`partial` 查 failures |
-| 对账 | `reports/ls45_live_g175_live/audit.json` | `hard_failures = 0` |
-| 巡检 | `reports/ls45_live_g175_live/health.json` | `issues` 为空 |
-| journal | `reports/ls45_live_g175_live/journal.csv` | 每日一行；同日重跑覆盖 |
+| 执行状态 | `reports/l106_live_g125_live/latest.json` | `status` 必须是 `ok`；`partial` 查 failures |
+| 对账 | `reports/l106_live_g125_live/audit.json` | `hard_failures = 0` |
+| 巡检 | `reports/l106_live_g125_live/health.json` | `issues` 为空 |
+| journal | `reports/l106_live_g125_live/journal.csv` | 每日一行；同日重跑覆盖 |
 | Top50 readiness | `reports/top50_data_readiness/latest.json` | `ready=true` 且 50 个成员全 READY；否则查 `failure_details`，不能手工改 status |
 | Top50 ready pointer | `reports/top50_data_readiness/latest_ready.json` | 只应指向最近一个 50/50 READY 的 as-of；日期落后即阻断新 executable-universe 风险 |
 | Top50 notifications | `data/top50_readiness_state.json` | 08:18 准备链默认不带 `--notify` 以避免每日 Top50 变动刷屏，`pending` 仅作离线记录；如需手动派发才运行 `make top50-readiness ARGS=--notify` |
-| 数据覆盖 | `reports/ls45_live_g175/manifest.json` | 当前 OOS `mark_coverage.missing_hours = 0`，mark 新鲜 ≤ 30h；历史 warmup 缺口已由 `repair_bitget_mark_gaps.py` 修到 0（87 个合约，25,555 → 0），不能和 live OOS 覆盖混为一谈 |
-| 空头止损 | `audit-live` 输出 | 所有空头必须有 `stop_loss` |
+| 数据覆盖 | `reports/l106_live_g125/manifest.json` | 当前 OOS `mark_coverage.missing_hours = 0`，mark 新鲜 ≤ 30h；历史 warmup 缺口已由 `repair_bitget_mark_gaps.py` 修到 0（87 个合约，25,555 → 0），不能和 live OOS 覆盖混为一谈 |
+| 策略单清零 / 空头止损 | `audit-live-l106` 输出 | `L106` 纯多头稳态须无孤立策略止损单与空头残仓（回滚多空轨道则所有空头必须有唯一 `stop_loss`） |
 | funding | Bitget `position-history.totalFunding` + journal | 当前持仓每日只记 `本次累计 - 上次累计`；平仓日从 position history 取最终累计并扣除上次基线；同一天多次开平分开归属；同日 retry 不得把已有 funding 覆盖成 0 |
 
 ---
@@ -567,7 +616,7 @@ launchctl print gui/$(id -u)/com.atlas20.derivatives-prepare
 launchctl print gui/$(id -u)/com.atlas20.derivatives-execute
 tail -100 ~/Library/Logs/atlas20-derivatives-prepare.log
 tail -100 ~/Library/Logs/atlas20-derivatives-execute.log
-make audit-live-ls104
+make audit-live-l106
 ```
 
 自动流程不会在 09:05 之后另起定时重试。负责人确认需要修复时，检查同一条生产日志，
@@ -576,13 +625,13 @@ make audit-live-ls104
 
 ### 全链路核对失败
 
-先运行 `--protect-only`（或只补账时 `--reconcile-only`），再跑 `make audit-live-ls104` 并查看
+先运行 `--protect-only`（或只补账时 `--reconcile-only`），再跑 `make audit-live-l106`（回滚轨道对应 `make audit-live-ls104` / `make audit-live`）并查看
 `audit.json.checks` / `health.json.issues`；
 不要只看退出码。常见原因：
 
 - mark / panel 数据过期；
-- journal 和交易所订单不一致；
-- 空头没有附带止损；
+- journal 和交易所订单不一致（或切轨前历史单漏记入 `prior_track_order_registry.json`）；
+- 残留孤立策略单（或回滚多空轨道下空头没有附带止损）；
 - 目标账本与数据评估日错位；
 - 外部资金流未记录；
 - 权限或 API key 类型不支持 isolated。
@@ -597,14 +646,14 @@ make audit-live-ls104
 5. 若仍阻塞，保留 `latest_ready.json` 的旧日期并禁止消费为今日 ready；
 6. Telegram pending 不因重跑丢失；负责人确认后运行 `make top50-readiness ARGS=--notify`；
    同日先 BLOCKED 后 READY 时，未发送的相反状态会收敛为最终状态，避免重复噪音；
-7. 任何 universe 规则变化必须另立 track/spec，不能借 readiness 修复静默改 LS104。
+7. 任何 universe 规则变化必须另立 track/spec，不能借 readiness 修复静默改当前冻结轨道。
 
 ### 出现强平、止损失效或 gross 超限
 
-1. 立即 `touch data/ls45_g175_execution.KILL`（LS104；LS45 回滚时用 `data/ls45_g125_execution.KILL`）；
+1. 立即 `touch data/l106_g125_execution.KILL`（`L106` 当前默认；`LS104` 回滚时用 `data/ls45_g175_execution.KILL`，`LS45` 回滚时用 `data/ls45_g125_execution.KILL`）；
 2. 人工核对并平掉风险腿；
 3. 修复原因；
-4. 重跑 `make audit-live-ls104`；
+4. 重跑 `make audit-live-l106`；
 5. 在 `RESEARCH.md` 记录事故与恢复；
 6. 经负责人确认后再移除 kill switch。
 
@@ -612,13 +661,13 @@ make audit-live-ls104
 
 ## 11. 研究依据与已知限制
 
-- LS104 在同一 01:05 live-parity 口径下：20bps 终值 **77.8524x / Sharpe 1.9637 / MDD -40.77%**，
-  50bps **41.4492x / 1.7174 / -46.55%**；
-- LS45-G125 对照：20bps 65.2592x / 1.9792 / -34.06%，50bps 39.3339x / 1.7694 / -39.75%；
-- 100bps 诊断 19.09x / 1.406 / -52.77%，不作为晋级门槛；
-- 报告：`reports/ls104_g175_m090_20261115/`；
-- 当前选择是研究候选直接进入真实账户测试，不把 12 个月 OOS 或 PBO/DSR 作为额外实盘硬门槛；这不等于声称策略已被长期 OOS 证明；
-- 仍需持续观察：空头实际成交与止损触发、funding、isolated 权限、资产上下架、滑点、数据缺口；
+- **当前默认 `L106-Smooth`（`PR2026-12-L106-PURELONG-SMOOTH-G125-M090`）** 在严格 `01:05 UTC` live-parity + 三项式 `uPnL` `50%` 逐仓缓冲口径（`2022-01-01..2026-12-20`，`1,815d`）下：
+  - `6 / 20 / 50 bps` 全样本终值：**`71.28x / 56.24x / 33.67x`**（`20bps` **Sharpe `1.750` / Sortino `3.785` / MDD `-31.78%` / Calmar `3.929`**，平均在险总敞口仅 `0.254x`，`0` 强平，`0` 空头止损）；
+  - 独立 `$500` 现金起点 `2026-OOS`（`2026-09-22..2026-12-20`）：**`1.0118x / 1.0012x / 0.9781x`**（OOS MaxDD `-13.3%`）；
+  - 全参数同时 `±20%` 500 次联合蒙特卡洛：**均值 `41.62x`（中心比 `0.740`）、P10 `24.57x`、`98.0% >= 20x`**（对比未平滑 `B1_LS45` 崩塌至均值 `16.41x`、P10 `7.54x`、`26.0% >= 20x`）；`1,451` 个滚动 12M 窗口亏损率 **`0.00%`（`0 / 1,451`）**；同时剔除 `SOL+ZEC+AVAX` 前三大神币因果 LOO 仍达 **`20.69x`**；经验贝叶斯多重检验收缩后前瞻期望 **Sharpe `~0.90`、几何 CAGR `~39%–41%`**；
+- **伴随极简影子 `L106-MinDOF`（`PR2026-12-L106-PURELONG-MINDOF-G125-M090`）**：`6 / 20 / 50 bps` 终值 **`97.54x / 76.54x / 45.53x`**（Sharpe `1.660`、MDD `-38.78%`、`$500 OOS` `1.0364x / 1.0265x / 1.0010x`、500 次联合 MC 均值 **`57.40x` / `100.0% >= 20x`**）；权威研究全文见 `RESEARCH.md` §00.172；
+- 保留回滚轨道历史对照：原 `LS104`（含 3 项式 `uPnL` 修复 `1A`）在 `2022-01-01..2026-12-20` `6 / 20 / 50 bps` 为 `106.97x / 77.96x / 40.67x`（Sharpe `1.885` / MDD `-40.51%` / `33` 次空头止损；2026-11-15 立项快照见 `reports/ls104_g175_m090_20261115/`）；`LS45-G125` 对照为 `86.84x / 68.22x / 40.14x`（Sharpe `1.918` / MDD `-33.83%`）；
+- 仍需持续观察：多头实际成交滑点、funding、逐仓权限与保证金重算、资产上下架、数据缺口，以及窄幅震荡期趋势回撤；
 - 最后一轮 06:35 UTC 执行后若交易所止损才触发，Bitget 会立即执行止损并关闭风险；journal 补记由
   19:00 巡检告警、人工 `--protect-only`/`--reconcile-only` 或下一交易日执行器完成。该窗口是
   自动维护频率限制，不是仓位失保。
