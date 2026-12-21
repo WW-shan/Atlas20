@@ -1256,3 +1256,520 @@ def build_parameter_ensemble_targets(
         selection_history=history,
         sleeve_targets=tuple(sleeve_targets),
     )
+
+
+L106_UNI5_SIGNAL_SPECS: tuple[MomentumSignalSpec, ...] = (
+    MomentumSignalSpec(
+        name="eq_10_14_21_28_42",
+        window_weights=(
+            (10, 0.20),
+            (14, 0.20),
+            (21, 0.20),
+            (28, 0.20),
+            (42, 0.20),
+        ),
+    ),
+)
+
+
+@dataclass(frozen=True)
+class L106PureLongSpec:
+    """Frozen specification for the L106 de-overfitted pure-long trend engine.
+
+    Defaults reproduce ``C10_FullSmooth_G4p_B2_D1_Uni5Cont_P0`` (``L106-Smooth``),
+    while ``L106_MINDOF_SPEC`` reproduces ``C6_MinDOF_SingleBook_G4p_B3b_D2_Uni5Cont_P0``
+    (``L106-MinDOF``).
+    """
+
+    name: str = "C10_FullSmooth_G4p_B2_D1_Uni5Cont_P0"
+    signal_specs: tuple[MomentumSignalSpec, ...] = L106_UNI5_SIGNAL_SPECS
+    fast_agree_windows: tuple[int, ...] | None = (14, 21, 28)
+    fast_agree_mode: str = "fraction_scale"
+    require_positive_score: bool = True
+    btc_relative_hurdles: tuple[float, ...] | None = (0.0, 0.01, 0.02, 0.03)
+    btc_ramp_windows: tuple[int, ...] = (75, 100, 125)
+    btc_ramp_vol_multipliers: tuple[float, ...] = (1.0, 2.0, 3.0)
+    btc_ramp_vol_window: int = 60
+    breadth_mode: str = "two_book_ramp"
+    breadth_windows: tuple[int, ...] = (40, 50, 60)
+    breadth_ramp_low: float = 0.40
+    breadth_ramp_high: float = 0.60
+    breadth_book_a_share: float = 0.50
+    dispersion_mode: str = "smooth_grid"
+    dispersion_windows: tuple[int, ...] = (14, 21, 28)
+    dispersion_percentiles: tuple[float, ...] = (0.70, 0.75, 0.80)
+    dispersion_lookback: int = 252
+    rebalance_days: int = 1
+    top3_mean_ratios: tuple[float, ...] = (0.80, 0.95, 1.10)
+    max_hold_rank_cap: int | None = None
+    vol_windows: tuple[int, ...] = (60,)
+    target_volatility: float = 0.80
+    weight_tolerance: float = 0.05
+    leverage: float = 1.25
+    max_gross: float = 1.25
+
+    def __post_init__(self) -> None:
+        if not self.name:
+            raise ValueError("name must be non-empty")
+        if not self.signal_specs:
+            raise ValueError("at least one signal specification is required")
+        if self.fast_agree_mode not in {"none", "fraction_scale"}:
+            raise ValueError("fast_agree_mode must be 'none' or 'fraction_scale'")
+        if self.fast_agree_windows is not None and (
+            not self.fast_agree_windows
+            or any(int(w) != w or w < 2 for w in self.fast_agree_windows)
+        ):
+            raise ValueError("fast_agree_windows must be integers >= 2")
+        if self.btc_relative_hurdles is not None and (
+            not self.btc_relative_hurdles
+            or any(not math.isfinite(float(h)) for h in self.btc_relative_hurdles)
+        ):
+            raise ValueError("btc_relative_hurdles must be finite when set")
+        if not self.btc_ramp_windows or any(
+            int(w) != w or w < 2 for w in self.btc_ramp_windows
+        ):
+            raise ValueError("btc_ramp_windows must be integers >= 2")
+        if not self.btc_ramp_vol_multipliers or any(
+            not math.isfinite(float(k)) or float(k) <= 0.0
+            for k in self.btc_ramp_vol_multipliers
+        ):
+            raise ValueError("btc_ramp_vol_multipliers must be positive and finite")
+        if int(self.btc_ramp_vol_window) != self.btc_ramp_vol_window or self.btc_ramp_vol_window < 5:
+            raise ValueError("btc_ramp_vol_window must be an integer >= 5")
+        if self.breadth_mode not in {"two_book_ramp", "unified_ramp", "none"}:
+            raise ValueError(
+                "breadth_mode must be 'two_book_ramp', 'unified_ramp', or 'none'"
+            )
+        if self.breadth_mode != "none":
+            if not self.breadth_windows or any(
+                int(w) != w or w < 2 for w in self.breadth_windows
+            ):
+                raise ValueError("breadth_windows must be integers >= 2")
+            if not (
+                0.0 <= float(self.breadth_ramp_low) < float(self.breadth_ramp_high) <= 1.0
+            ):
+                raise ValueError("breadth_ramp bounds must satisfy 0 <= low < high <= 1")
+            if not 0.0 <= float(self.breadth_book_a_share) <= 1.0:
+                raise ValueError("breadth_book_a_share must be in [0, 1]")
+        if self.dispersion_mode not in {"smooth_grid", "none"}:
+            raise ValueError("dispersion_mode must be 'smooth_grid' or 'none'")
+        if self.dispersion_mode == "smooth_grid":
+            if not self.dispersion_windows or any(
+                int(w) != w or w < 2 for w in self.dispersion_windows
+            ):
+                raise ValueError("dispersion_windows must be integers >= 2")
+            if not self.dispersion_percentiles or any(
+                not 0.0 < float(p) <= 1.0 for p in self.dispersion_percentiles
+            ):
+                raise ValueError("dispersion_percentiles must be in (0, 1]")
+            if int(self.dispersion_lookback) != self.dispersion_lookback or self.dispersion_lookback < 20:
+                raise ValueError("dispersion_lookback must be an integer >= 20")
+        if int(self.rebalance_days) != self.rebalance_days or self.rebalance_days < 1:
+            raise ValueError("rebalance_days must be an integer >= 1")
+        if not self.top3_mean_ratios or any(
+            not math.isfinite(float(r)) or float(r) <= 0.0
+            for r in self.top3_mean_ratios
+        ):
+            raise ValueError("top3_mean_ratios must be positive and finite")
+        if self.max_hold_rank_cap is not None and (
+            int(self.max_hold_rank_cap) != self.max_hold_rank_cap
+            or self.max_hold_rank_cap < 1
+        ):
+            raise ValueError("max_hold_rank_cap must be an integer >= 1 when set")
+        if not self.vol_windows or any(
+            int(w) != w or w < 5 for w in self.vol_windows
+        ):
+            raise ValueError("vol_windows must be integers >= 5")
+        if not math.isfinite(float(self.target_volatility)) or self.target_volatility <= 0.0:
+            raise ValueError("target_volatility must be positive and finite")
+        if not math.isfinite(float(self.weight_tolerance)) or self.weight_tolerance < 0.0:
+            raise ValueError("weight_tolerance must be non-negative and finite")
+        if not math.isfinite(float(self.leverage)) or self.leverage <= 0.0:
+            raise ValueError("leverage must be positive and finite")
+        if not math.isfinite(float(self.max_gross)) or self.max_gross <= 0.0:
+            raise ValueError("max_gross must be positive and finite")
+
+
+L106_SMOOTH_SPEC = L106PureLongSpec()
+L106_MINDOF_SPEC = L106PureLongSpec(
+    name="C6_MinDOF_SingleBook_G4p_B3b_D2_Uni5Cont_P0",
+    breadth_mode="unified_ramp",
+    dispersion_mode="none",
+)
+
+
+def btc_positive_vol_ramp(
+    price: pd.DataFrame,
+    index: pd.DatetimeIndex,
+    *,
+    ma_windows: tuple[int, ...] = (75, 100, 125),
+    vol_multipliers: tuple[float, ...] = (1.0, 2.0, 3.0),
+    vol_window: int = 60,
+) -> pd.Series:
+    """Positive-surplus volatility-normalized BTC macro exposure ramp (``G4p``).
+
+    Averages ``clip((BTC / SMA_w - 1) / (k * sigma_BTC_daily), 0, 1)`` across
+    ``ma_windows x vol_multipliers``, preserving the pre-warmup open convention
+    of :func:`btc_above_moving_average` and failing closed (``0.0``) on any
+    post-warmup missing observation.
+    """
+    if index.empty:
+        return pd.Series(dtype=float)
+    if "bitcoin" not in price.columns:
+        return pd.Series(0.0, index=index, dtype=float)
+    btc = pd.to_numeric(price["bitcoin"], errors="coerce")
+    vw = max(5, int(vol_window))
+    d_vol = btc.pct_change(fill_method=None).rolling(vw, min_periods=vw).std()
+    parts_r: list[np.ndarray] = []
+    for w in ma_windows:
+        wi = max(2, int(w))
+        ma = btc.rolling(wi, min_periods=wi).mean()
+        defined = btc.notna() & ma.notna() & d_vol.notna() & (ma > 0.0) & (d_vol > 0.0)
+        warmed = defined.astype(int).cummax().astype(bool)
+        rel_dist = btc / ma.where(ma > 0.0) - 1.0
+        for kv in vol_multipliers:
+            denom = max(float(kv), 1e-6) * d_vol.where(d_vol > 0.0)
+            raw_r = (rel_dist / denom).clip(0.0, 1.0)
+            clean_r = (
+                raw_r.where(defined, (~warmed).astype(float))
+                .reindex(index)
+                .fillna(0.0)
+            )
+            parts_r.append(clean_r.to_numpy(dtype=np.float64))
+    arr = np.clip(np.mean(np.vstack(parts_r), axis=0), 0.0, 1.0)
+    return pd.Series(arr, index=index, dtype=float)
+
+
+def build_l106_purelong_targets(
+    market: MarketDataBundle,
+    universe: pd.DataFrame,
+    index: pd.DatetimeIndex,
+    *,
+    spec: L106PureLongSpec | None = None,
+) -> PhaseMomentumBuildResult:
+    """Build unscaled 1.0x L106 pure-long sparse portfolio target events.
+
+    Implements the frozen ``L106`` de-overfitted pure-long architecture:
+    - ``Uni5`` equal-weight momentum ``(10, 14, 21, 28, 42)D`` + continuous
+      fast-horizon trend agreement ``frac({14, 21, 28}D > 0)``;
+    - ``1D`` daily evaluation + ``Top-3 Mean`` leader-frontier hysteresis
+      ``rho in (0.80, 0.95, 1.10)``;
+    - ``Smooth-A6`` (``score > 0`` TSMOM floor + smooth 4-hurdle BTC fallback
+      ``{0.00, 0.01, 0.02, 0.03}``);
+    - ``G4p`` positive-surplus vol-normalized BTC ramp;
+    - ``B2`` two-book smooth breadth ramp (``L106-Smooth``) or ``B3b`` unified
+      single-book breadth ramp (``L106-MinDOF``);
+    - ``D1`` smooth ``3x3`` dispersion overlay (``L106-Smooth``) or ``D2=None``
+      (``L106-MinDOF``).
+    """
+    resolved = spec or L106_SMOOTH_SPEC
+    n_dates = len(index)
+    if n_dates == 0:
+        return PhaseMomentumBuildResult(
+            targets={},
+            exposures={},
+            selection_history=pd.DataFrame(),
+            sleeve_targets=(),
+        )
+
+    start_norm = pd.Timestamp(index[0]).normalize()
+    day_nums = (index - start_norm).days.to_numpy()
+
+    # 1. Realized volatility matrix
+    v_wins = tuple(max(5, int(w)) for w in resolved.vol_windows)
+    v_dfs = [realized_volatility(market.price, window=w).reindex(index) for w in v_wins]
+    vol_df = sum(v_dfs[1:], v_dfs[0].copy()) / float(len(v_dfs))
+    vol_cols = [str(c) for c in vol_df.columns]
+    vol_col_map = {c: j for j, c in enumerate(vol_cols)}
+    vol_np = vol_df.to_numpy(dtype=np.float64)
+    btc_j = vol_col_map.get("bitcoin", -1)
+
+    # 2. Positive-surplus vol-normalized BTC macro ramp (G4p) & Breadth books (B2 / B3b)
+    g_arr = btc_positive_vol_ramp(
+        market.price,
+        index,
+        ma_windows=resolved.btc_ramp_windows,
+        vol_multipliers=resolved.btc_ramp_vol_multipliers,
+        vol_window=resolved.btc_ramp_vol_window,
+    ).to_numpy(dtype=np.float64)
+
+    books_gate_exp: list[tuple[np.ndarray, np.ndarray, float]] = []
+    if resolved.breadth_mode == "none":
+        books_gate_exp.append((g_arr > 1e-12, g_arr, 1.0))
+    else:
+        b_wins = tuple(max(2, int(w)) for w in resolved.breadth_windows)
+        b_parts = [
+            top20_breadth(market, universe, index, ma_window=bw).to_numpy(dtype=np.float64)
+            for bw in b_wins
+        ]
+        with np.errstate(invalid="ignore"):
+            br_mean_arr = np.nanmean(np.vstack(b_parts), axis=0)
+        r_lo = float(resolved.breadth_ramp_low)
+        r_hi = max(r_lo + 1e-6, float(resolved.breadth_ramp_high))
+        br_ramp = np.where(
+            np.isfinite(br_mean_arr),
+            np.clip((br_mean_arr - r_lo) / (r_hi - r_lo), 0.0, 1.0),
+            0.0,
+        )
+        a_sh = min(1.0, max(0.0, float(resolved.breadth_book_a_share)))
+        if resolved.breadth_mode == "two_book_ramp":
+            exp_b = g_arr * br_ramp
+            books_gate_exp.append((g_arr > 1e-12, g_arr, a_sh))
+            books_gate_exp.append((exp_b > 1e-12, exp_b, 1.0 - a_sh))
+        else:
+            comb_mult = a_sh + (1.0 - a_sh) * br_ramp
+            exp_u = g_arr * comb_mult
+            books_gate_exp.append((g_arr > 1e-12, exp_u, 1.0))
+
+    # 3. Cross-sectional dispersion overlay (D1 smooth 3x3 grid or D2 none)
+    if resolved.dispersion_mode == "none":
+        disp_arr = np.ones(n_dates, dtype=np.float64)
+    else:
+        lb = max(20, int(resolved.dispersion_lookback))
+        parts_d: list[pd.Series] = []
+        for w in resolved.dispersion_windows:
+            d_ser = top20_dispersion(market, universe, index, window=max(2, int(w)))
+            for p in resolved.dispersion_percentiles:
+                pc = min(0.99, max(0.05, float(p)))
+                parts_d.append(dispersion_exposure(d_ser, percentile=pc, lookback=lb))
+        disp_ser = sum(parts_d[1:], parts_d[0].copy()) / float(len(parts_d))
+        disp_arr = disp_ser.to_numpy(dtype=np.float64)
+
+    # 4. Continuous fast-horizon trend agreement & signal rankings
+    fast_scale_np: np.ndarray | None = None
+    if resolved.fast_agree_mode == "fraction_scale" and resolved.fast_agree_windows:
+        f_wins = tuple(max(2, int(w)) for w in resolved.fast_agree_windows)
+        p_full = market.price.reindex(columns=vol_cols).apply(pd.to_numeric, errors="coerce")
+        cnt_m = np.zeros((n_dates, len(vol_cols)), dtype=np.int32)
+        fin_m = np.zeros((n_dates, len(vol_cols)), dtype=np.int32)
+        for fw in f_wins:
+            r_np = (p_full / p_full.shift(fw) - 1.0).reindex(index).to_numpy(dtype=np.float64)
+            fin = np.isfinite(r_np)
+            fin_m += fin.astype(np.int32)
+            cnt_m += (fin & (r_np > 0.0)).astype(np.int32)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            fast_scale_np = np.where(
+                fin_m == len(f_wins),
+                cnt_m / float(len(f_wins)),
+                0.0,
+            )
+
+    rankings_by_sig: list[tuple[list[list[int]], np.ndarray]] = []
+    for sig_spec in resolved.signal_specs:
+        ww_map: dict[int, float] = {}
+        for w, wt in sig_spec.window_weights:
+            sw = max(2, int(w))
+            ww_map[sw] = ww_map.get(sw, 0.0) + float(wt)
+        canon_sig = MomentumSignalSpec(
+            name=sig_spec.name,
+            window_weights=tuple(sorted(ww_map.items())),
+        )
+        panel = build_signal_panel(market, universe, canon_sig, include_btc=True).reindex(index)
+        p_cols = [str(c) for c in panel.columns if str(c) in vol_col_map]
+        full_mat = np.full((n_dates, len(vol_cols)), np.nan, dtype=np.float64)
+        if p_cols:
+            p_j = np.array([vol_col_map[c] for c in p_cols], dtype=np.int64)
+            full_mat[:, p_j] = panel[p_cols].to_numpy(dtype=np.float64)
+        rks: list[list[int]] = []
+        for i in range(n_dates):
+            row = full_mat[i]
+            fin = np.flatnonzero(np.isfinite(row))
+            if fin.size == 0:
+                rks.append([])
+            else:
+                order = np.argsort(-row[fin], kind="mergesort")
+                rks.append([int(fin[k]) for k in order])
+        rankings_by_sig.append((rks, full_mat))
+
+    # 5. Fast vectorized single-pass sleeve engine across Books x Signals x Hurdles x Phases x Ratios
+    hurdles: tuple[float | None, ...] = (
+        (None,)
+        if resolved.btc_relative_hurdles is None
+        else tuple(float(h) for h in resolved.btc_relative_hurdles)
+    )
+    w_eq = 1.0 / float(len(resolved.top3_mean_ratios))
+    hyst_variants = [(float(r), w_eq) for r in resolved.top3_mean_ratios]
+    reb_days = max(1, int(resolved.rebalance_days))
+    phase_offsets = tuple(range(reb_days))
+    t_vol = float(resolved.target_volatility)
+    w_tol = float(resolved.weight_tolerance)
+    max_cap_rk = (
+        None
+        if resolved.max_hold_rank_cap is None
+        else max(1, int(resolved.max_hold_rank_cap))
+    )
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        vol_exp_mat = np.where(
+            ~np.isfinite(vol_np),
+            0.0,
+            np.where(vol_np <= 0.0, 1.0, np.minimum(1.0, t_vol / vol_np)),
+        )
+    disp_safe = np.where(np.isfinite(disp_arr), disp_arr, 1.0)
+
+    n_sigs = float(len(rankings_by_sig))
+    n_hur = float(len(hurdles))
+    n_off = float(len(phase_offsets))
+
+    sleeve_events: list[tuple[float, dict[int, tuple[int, float]]]] = []
+    all_ev_idx: set[int] = set()
+
+    for ranked_js, score_mat in rankings_by_sig:
+        for hurdle_val in hurdles:
+            elig_by_i: list[list[int]] = []
+            epos_by_i: list[dict[int, int]] = []
+            btc_fb_ok = np.zeros(n_dates, dtype=bool)
+
+            for i in range(n_dates):
+                brk = ranked_js[i]
+                if not brk:
+                    elig_by_i.append([])
+                    epos_by_i.append({})
+                    continue
+                sc_row = score_mat[i]
+                sc_btc = float(sc_row[btc_j]) if btc_j >= 0 else float("nan")
+                btc_fin = math.isfinite(sc_btc)
+                if btc_fin and sc_btc > 0.0:
+                    btc_fb_ok[i] = True
+                el: list[int] = []
+                epos: dict[int, int] = {}
+                for cj in brk:
+                    sc = float(sc_row[cj])
+                    if resolved.require_positive_score and sc <= 0.0:
+                        continue
+                    if hurdle_val is not None and cj != btc_j and btc_fin:
+                        if sc < sc_btc + hurdle_val:
+                            continue
+                    epos[cj] = len(el) + 1
+                    el.append(cj)
+                elig_by_i.append(el)
+                epos_by_i.append(epos)
+
+            for risk_on_arr, gate_exp_arr, book_w in books_gate_exp:
+                for offset in phase_offsets:
+                    sched_mask = (day_nums % reb_days) == offset
+                    for hp, hw in hyst_variants:
+                        sl_w = book_w * hw / (n_sigs * n_hur * n_off)
+                        held_j = -1
+                        prev_j = -1
+                        prev_w = 0.0
+                        events: dict[int, tuple[int, float]] = {}
+
+                        for i in range(n_dates):
+                            brk = ranked_js[i]
+                            risk_on = bool(risk_on_arr[i])
+                            if not brk or not risk_on:
+                                held_j = -1
+                            else:
+                                el = elig_by_i[i]
+                                epos = epos_by_i[i]
+                                if held_j != -1 and held_j not in epos:
+                                    held_j = -1
+                                if held_j != -1 and bool(sched_mask[i]) and el:
+                                    top1_j = el[0]
+                                    if held_j != top1_j:
+                                        rk_pos = epos[held_j]
+                                        rk_ok = (
+                                            True
+                                            if max_cap_rk is None
+                                            else (rk_pos <= max_cap_rk)
+                                        )
+                                        top_m = el[: min(3, len(el))]
+                                        s_bar = sum(
+                                            float(score_mat[i, ck]) for ck in top_m
+                                        ) / float(len(top_m))
+                                        sc_h = float(score_mat[i, held_j])
+                                        keep = rk_ok and (
+                                            sc_h >= hp * s_bar
+                                            if s_bar > 0.0
+                                            else sc_h >= s_bar
+                                        )
+                                        if not keep:
+                                            held_j = top1_j
+                                if held_j == -1 and el:
+                                    held_j = el[0]
+
+                            des_j = -1
+                            des_w = 0.0
+                            tot_scale = float(gate_exp_arr[i]) * float(disp_safe[i])
+                            if held_j != -1 and tot_scale > 1e-15:
+                                f_sc = (
+                                    float(fast_scale_np[i, held_j])
+                                    if fast_scale_np is not None
+                                    else 1.0
+                                )
+                                w_val = float(vol_exp_mat[i, held_j]) * tot_scale * f_sc
+                                if w_val > 1e-15:
+                                    des_j = held_j
+                                    des_w = w_val
+                            elif (
+                                risk_on
+                                and brk
+                                and hurdle_val is not None
+                                and btc_j >= 0
+                                and bool(btc_fb_ok[i])
+                                and tot_scale > 1e-15
+                            ):
+                                f_sc_b = (
+                                    float(fast_scale_np[i, btc_j])
+                                    if fast_scale_np is not None
+                                    else 1.0
+                                )
+                                w_b = float(vol_exp_mat[i, btc_j]) * tot_scale * f_sc_b
+                                if w_b > 1e-15:
+                                    des_j = btc_j
+                                    des_w = w_b
+
+                            is_ev = (des_j != prev_j) or (abs(des_w - prev_w) > w_tol)
+                            if i == 0 and des_j == -1 and prev_j == -1:
+                                is_ev = False
+                            if is_ev:
+                                events[i] = (des_j, des_w)
+                                all_ev_idx.add(i)
+                                prev_j = des_j
+                                prev_w = des_w
+
+                        sleeve_events.append((sl_w, events))
+
+    sorted_ev = sorted(all_ev_idx)
+    n_sl = len(sleeve_events)
+    cur_a_arr = np.full(n_sl, -1, dtype=np.int32)
+    cur_w_arr = np.zeros(n_sl, dtype=np.float64)
+    sl_weights = np.array([sw for sw, _ in sleeve_events], dtype=np.float64)
+    n_cols = len(vol_cols)
+
+    raw_targets: dict[pd.Timestamp, pd.Series] = {}
+    exposures: dict[pd.Timestamp, float] = {}
+    for ev_i in sorted_ev:
+        for s_idx in range(n_sl):
+            ev_map = sleeve_events[s_idx][1]
+            if ev_i in ev_map:
+                ca, cw = ev_map[ev_i]
+                cur_a_arr[s_idx] = ca
+                cur_w_arr[s_idx] = cw
+        act = (cur_a_arr >= 0) & (cur_w_arr > 0.0)
+        ts = pd.Timestamp(index[ev_i])
+        if not np.any(act):
+            empty_series = pd.Series(dtype=float)
+            raw_targets[ts] = empty_series
+            exposures[ts] = 0.0
+        else:
+            coin_sums = np.bincount(
+                cur_a_arr[act],
+                weights=cur_w_arr[act] * sl_weights[act],
+                minlength=n_cols,
+            )
+            nz = np.flatnonzero(coin_sums > 1e-12)
+            positive = pd.Series(
+                {vol_cols[int(j)]: float(coin_sums[int(j)]) for j in nz},
+                dtype=float,
+            ).sort_index()
+            raw_targets[ts] = positive
+            exposures[ts] = float(positive.sum())
+
+    return PhaseMomentumBuildResult(
+        targets=raw_targets,
+        exposures=exposures,
+        selection_history=pd.DataFrame(),
+        sleeve_targets=(),
+    )

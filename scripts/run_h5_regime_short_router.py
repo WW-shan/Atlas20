@@ -26,8 +26,17 @@ for path in (PROJECT_ROOT, SRC_DIR):
 
 from atlas20.derivatives.data import load_mark_candles  # noqa: E402
 from atlas20.derivatives.engine import DerivativeBacktestConfig, run_derivative_backtest  # noqa: E402
+from atlas20.derivatives.live_chain import (  # noqa: E402
+    L106_PURELONG_G125_M090_FROZEN_CONFIG,
+    L106_PURELONG_G125_M090_SPEC,
+    L106_PURELONG_MINDOF_G125_M090_FROZEN_CONFIG,
+    L106_PURELONG_MINDOF_G125_M090_SPEC,
+)
 from atlas20.derivatives.signals import (  # noqa: E402
     EXIT_SHORT_HOLDING_DAYS,
+    L106_MINDOF_SPEC,
+    L106_SMOOTH_SPEC,
+    L106PureLongSpec,
     _PreparedFunding,
     _PreparedUniverse,
     build_cross_sectional_funding_short_schedule,
@@ -35,6 +44,7 @@ from atlas20.derivatives.signals import (  # noqa: E402
     build_cross_sectional_volatility_pair_schedule,
     build_cross_sectional_weak_short_schedule,
     build_exit_short_schedule,
+    build_l106_derivative_targets,
     build_short_episode_block_windows,
     normalize_funding_rates_to_daily_carry,
     preserve_relative_weights_on_same_selection,
@@ -118,6 +128,18 @@ LS55_CANDIDATE_ID = "PR2026-11-LS55-H5-LS23-PROFITLOCK-SKIP7DNEG-MA21-S075-REDIS
 LS56_CANDIDATE_ID = "PR2026-11-LS56-H5-LS23-PROFITLOCK-SKIP7DNEG-MA21-S0625-REDISTRIBUTE"
 LS57_CANDIDATE_ID = "PR2026-11-LS57-H5-LS23-PROFITLOCK-SKIP7DNEG-MA21-STABLE1D-REDISTRIBUTE"
 LS58_CANDIDATE_ID = "PR2026-11-LS58-H5-LS23-DVOL75-RISKOFF"
+L106_SMOOTH_CANDIDATE_ID = L106_PURELONG_G125_M090_SPEC
+L106_MINDOF_CANDIDATE_ID = L106_PURELONG_MINDOF_G125_M090_SPEC
+L106_PURELONG_TRIALS = {
+    L106_SMOOTH_CANDIDATE_ID,
+    L106_MINDOF_CANDIDATE_ID,
+}
+L106_SPEC_BY_TRIAL: dict[str, L106PureLongSpec] = {
+    L106_SMOOTH_CANDIDATE_ID: L106_SMOOTH_SPEC,
+    L106_MINDOF_CANDIDATE_ID: L106_MINDOF_SPEC,
+}
+L106_SMOOTH_SPEC_PATH = "RESEARCH.md#00172-l106-purelong-smooth"
+L106_MINDOF_SPEC_PATH = "RESEARCH.md#00172-l106-purelong-mindof"
 SPEC_PATH = "docs/superpowers/specs/2026-11-11-h5-regime-short-router-design.md"
 NO_TRADE_BAND_SPEC_PATH = "docs/superpowers/specs/2026-11-11-h5-no-trade-band-design.md"
 LS17_SPEC_PATH = "docs/superpowers/specs/2026-11-11-h5-funding-basket-design.md"
@@ -496,6 +518,10 @@ FROZEN_CONFIG: dict[str, Any] = {
 
 def _trial_frozen_config(trial_id: str) -> dict[str, Any]:
     """Return the actual frozen research config recorded for one trial."""
+    if trial_id == L106_SMOOTH_CANDIDATE_ID:
+        return dict(L106_PURELONG_G125_M090_FROZEN_CONFIG)
+    if trial_id == L106_MINDOF_CANDIDATE_ID:
+        return dict(L106_PURELONG_MINDOF_G125_M090_FROZEN_CONFIG)
     config: dict[str, Any] = {**FROZEN_CONFIG}
     if trial_id in LONG60_TRIALS:
         config["long_buffer"] = LS31_LONG_BUFFER
@@ -795,6 +821,18 @@ LS39_CONSTRUCTION = (
     "Frozen LS23 with a monthly residual-gross low-volatility pair: long the "
     "four lowest 60D realized-volatility PIT Top20 non-H5 names and short the "
     "four highest at 2.5% NAV each; 28D rebalance, base priority, hard gross 1.50x"
+)
+L106_SMOOTH_CONSTRUCTION = (
+    "L106-Smooth 1.25x pure-long de-overfitted trend rotation: Uni5 (10,14,21,28,42)D "
+    "momentum with continuous fast-horizon agreement frac({14,21,28}D > 0), 1D daily "
+    "Top-3 Mean hysteresis (0.80,0.95,1.10), Smooth-A6 4-hurdle BTC fallback "
+    "{0,1,2,3%}, G4p positive-surplus vol-normalized BTC ramp, B2 two-book breadth "
+    "ramp (40,50,60)D over [0.40,0.60], D1 3x3 smooth dispersion overlay, 0.0x short"
+)
+L106_MINDOF_CONSTRUCTION = (
+    "L106-MinDOF 1.25x pure-long minimum-DOF trend rotation: identical to L106-Smooth "
+    "except B3b unified single-book breadth ramp (0.50 + 0.50 * Ramp) and D2=None "
+    "(zero dispersion parameters), 0.0x short"
 )
 
 
@@ -1895,6 +1933,8 @@ def main() -> None:
             LS56_CANDIDATE_ID,
             LS57_CANDIDATE_ID,
             LS58_CANDIDATE_ID,
+            L106_SMOOTH_CANDIDATE_ID,
+            L106_MINDOF_CANDIDATE_ID,
         ),
         required=True,
     )
@@ -1970,24 +2010,35 @@ def main() -> None:
         start_date=args.start_date,
         end_date=args.end_date,
     )
-    _, _, built, _ = _resolve_build(market, universe, index, None)
-    long_raw = _long_targets_from_build(built, index)
     symbol_map = pd.read_csv(args.raw_dir / "symbol_map.csv")
     mark_candles = load_mark_candles(args.raw_dir, symbol_map)
     available = set(mark_candles)
-    restricted, dropped = _restrict_targets(
-        long_raw,
-        available,
-        mark_candles,
-        execution_hour=int(args.execution_hour),
-        execution_minute=int(args.execution_minute),
-        execution_price_snap=str(args.execution_price_snap),
-    )
-    long_targets = scale_long_targets(
-        restricted,
-        leverage=float(FROZEN_CONFIG["h5_leverage"]),
-        max_gross=float(FROZEN_CONFIG["h5_leverage"]),
-    )
+    if args.trial_id in L106_PURELONG_TRIALS:
+        long_targets, dropped = build_l106_derivative_targets(
+            market,
+            universe,
+            index,
+            spec=L106_SPEC_BY_TRIAL[args.trial_id],
+            available=available,
+            mark_candles=mark_candles,
+        )
+        long_raw = long_targets
+    else:
+        _, _, built, _ = _resolve_build(market, universe, index, None)
+        long_raw = _long_targets_from_build(built, index)
+        restricted, dropped = _restrict_targets(
+            long_raw,
+            available,
+            mark_candles,
+            execution_hour=int(args.execution_hour),
+            execution_minute=int(args.execution_minute),
+            execution_price_snap=str(args.execution_price_snap),
+        )
+        long_targets = scale_long_targets(
+            restricted,
+            leverage=float(FROZEN_CONFIG["h5_leverage"]),
+            max_gross=float(FROZEN_CONFIG["h5_leverage"]),
+        )
     funding = _funding_for_source(
         args.funding_source,
         raw_dir=args.raw_dir,
@@ -2200,7 +2251,9 @@ def main() -> None:
         )
 
     target_total_gross = (
-        LS27_TARGET_TOTAL_GROSS
+        float(L106_PURELONG_G125_M090_FROZEN_CONFIG["max_total_gross"])
+        if args.trial_id in L106_PURELONG_TRIALS
+        else LS27_TARGET_TOTAL_GROSS
         if args.trial_id == LS27_CANDIDATE_ID
         else float(FROZEN_CONFIG["max_total_gross"])
     )
@@ -2292,7 +2345,11 @@ def main() -> None:
             else float(FROZEN_CONFIG["long_buffer"])
         ),
         short_buffer=float(FROZEN_CONFIG["short_buffer"]),
-        short_stop_loss_pct=float(FROZEN_CONFIG["short_stop_loss_pct"]),
+        short_stop_loss_pct=(
+            None
+            if args.trial_id in L106_PURELONG_TRIALS
+            else float(FROZEN_CONFIG["short_stop_loss_pct"])
+        ),
         long_stop_loss_pct=(
             float(LS41_LONG_STOP_CONFIG["long_stop_loss_pct"])
             if args.trial_id in LONG_STOP_TRIALS
@@ -2712,6 +2769,10 @@ def main() -> None:
                     if args.trial_id == LS57_CANDIDATE_ID
                     else LS58_SPEC_PATH
                     if args.trial_id == LS58_CANDIDATE_ID
+                    else L106_SMOOTH_SPEC_PATH
+                    if args.trial_id == L106_SMOOTH_CANDIDATE_ID
+                    else L106_MINDOF_SPEC_PATH
+                    if args.trial_id == L106_MINDOF_CANDIDATE_ID
                     else ""
                 ),
                 "construction": (
@@ -2803,6 +2864,10 @@ def main() -> None:
                     if args.trial_id == LS57_CANDIDATE_ID
                     else LS58_CONSTRUCTION
                     if args.trial_id == LS58_CANDIDATE_ID
+                    else L106_SMOOTH_CONSTRUCTION
+                    if args.trial_id == L106_SMOOTH_CANDIDATE_ID
+                    else L106_MINDOF_CONSTRUCTION
+                    if args.trial_id == L106_MINDOF_CANDIDATE_ID
                     else CONSTRUCTION
                 ),
                 "frozen_config": _trial_frozen_config(args.trial_id),

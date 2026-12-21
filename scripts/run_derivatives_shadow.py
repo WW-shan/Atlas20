@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import copy
+from dataclasses import replace
 import hashlib
 import json
 from pathlib import Path
@@ -42,10 +43,15 @@ from atlas20.derivatives.engine import (  # noqa: E402
 from atlas20.derivatives.execution import ContractSpec  # noqa: E402
 from atlas20.derivatives.data_audit import audit_derivatives_data  # noqa: E402
 from atlas20.derivatives.live_chain import (  # noqa: E402
+    L106_PURELONG_G125_M090_FROZEN_CONFIG,
+    L106_PURELONG_G125_M090_SPEC,
+    L106_PURELONG_MINDOF_G125_M090_FROZEN_CONFIG,
+    L106_PURELONG_MINDOF_G125_M090_SPEC,
     LS104_G175_M090_SPEC,
     file_sha256,
 )
 from atlas20.derivatives.signals import (  # noqa: E402
+    build_l106_derivative_targets,
     build_short_episode_block_windows,
     combine_long_with_cash_budgeted_short,
     normalize_funding_rates_to_daily_carry,
@@ -101,6 +107,12 @@ from scripts.run_h5_regime_short_router import (  # noqa: E402
     LS56_SPEC_PATH,
     LS57_CANDIDATE_ID,
     LS57_SPEC_PATH,
+    L106_MINDOF_CANDIDATE_ID,
+    L106_MINDOF_SPEC_PATH,
+    L106_PURELONG_TRIALS,
+    L106_SMOOTH_CANDIDATE_ID,
+    L106_SMOOTH_SPEC_PATH,
+    L106_SPEC_BY_TRIAL,
     PROFIT_LOCK_REDISTRIBUTE_CONFIG_BY_TRIAL,
     REVERSAL_SHORT_CONFIG_BY_TRIAL,
     SHORT_CANDIDATES,
@@ -139,6 +151,8 @@ TRIAL_CHOICES = (
     LS55_CANDIDATE_ID,
     LS56_CANDIDATE_ID,
     LS57_CANDIDATE_ID,
+    L106_SMOOTH_CANDIDATE_ID,
+    L106_MINDOF_CANDIDATE_ID,
 )
 _TARGET_COLUMNS = [
     "signal_date",
@@ -957,6 +971,10 @@ def _shadow_spec(trial_id: str) -> str:
         return LS56_SPEC_PATH
     if trial_id == LS57_CANDIDATE_ID:
         return LS57_SPEC_PATH
+    if trial_id == L106_SMOOTH_CANDIDATE_ID:
+        return L106_SMOOTH_SPEC_PATH
+    if trial_id == L106_MINDOF_CANDIDATE_ID:
+        return L106_MINDOF_SPEC_PATH
     if trial_id == BASELINE_ID:
         return "frozen H5 1.25x long-only baseline"
     raise ValueError(f"unsupported shadow trial: {trial_id}")
@@ -967,6 +985,10 @@ def _track_spec_for(tracked_spec: str) -> str | None:
 
     if tracked_spec == LS104_G175_M090_SPEC:
         return "docs/superpowers/specs/2026-11-15-ls104-g175-m090-live-design.md"
+    if tracked_spec == L106_PURELONG_G125_M090_SPEC:
+        return L106_SMOOTH_SPEC_PATH
+    if tracked_spec == L106_PURELONG_MINDOF_G125_M090_SPEC:
+        return L106_MINDOF_SPEC_PATH
     return None
 
 
@@ -1028,9 +1050,11 @@ def _resolve_max_total_gross(value: float | None) -> float:
     return resolved
 
 
-def _resolve_short_scale(value: float) -> float:
+def _resolve_short_scale(value: float, *, allow_zero: bool = False) -> float:
     resolved = float(value)
-    if not np.isfinite(resolved) or resolved <= 0.0:
+    if not np.isfinite(resolved) or (
+        resolved < 0.0 if allow_zero else resolved <= 0.0
+    ):
         raise ValueError("short_scale must be positive and finite")
     return resolved
 
@@ -1312,8 +1336,8 @@ def main() -> None:
     parser.add_argument(
         "--short-scale",
         type=float,
-        default=1.0,
-        help="scale the frozen short request weights; LS104 uses 2.0",
+        default=None,
+        help="scale the frozen short request weights; LS104 uses 2.0, L106 uses 0.0",
     )
     parser.add_argument(
         "--max-margin-utilization",
@@ -1428,15 +1452,30 @@ def main() -> None:
         parser.error("--short-same-side-deadband must be in [0, 1)")
     if args.require_market_fills and args.market_raw_dir is None:
         parser.error("--require-market-fills requires --market-raw-dir")
+    is_l106_purelong = args.trial_id in L106_PURELONG_TRIALS
     try:
-        max_total_gross = _resolve_max_total_gross(args.max_total_gross)
-        short_scale = _resolve_short_scale(args.short_scale)
+        max_total_gross = _resolve_max_total_gross(
+            float(L106_PURELONG_G125_M090_FROZEN_CONFIG["max_total_gross"])
+            if is_l106_purelong and args.max_total_gross is None
+            else args.max_total_gross
+        )
+        raw_short_scale = (
+            (0.0 if is_l106_purelong else 1.0)
+            if args.short_scale is None
+            else float(args.short_scale)
+        )
+        short_scale = _resolve_short_scale(
+            raw_short_scale,
+            allow_zero=is_l106_purelong,
+        )
         max_margin_utilization = _resolve_max_margin_utilization(
             args.max_margin_utilization
         )
         venue_leverage = _resolve_venue_leverage(args.venue_leverage)
     except ValueError as exc:
         parser.error(str(exc))
+    if is_l106_purelong and abs(short_scale) > 1e-15:
+        parser.error("L106 pure-long trials require --short-scale 0.0")
     try:
         short_universe = validate_short_universe(args.short_universe)
     except ValueError as exc:
@@ -1448,18 +1487,30 @@ def main() -> None:
     tracked_spec = str(args.tracked_spec or args.trial_id).strip()
     if not tracked_spec:
         parser.error("tracked_spec must not be empty")
-    if tracked_spec == LS104_G175_M090_SPEC and args.top50_readiness is None:
+    if (
+        tracked_spec in {LS104_G175_M090_SPEC, L106_PURELONG_G125_M090_SPEC}
+        and args.top50_readiness is None
+    ):
         parser.error(
-            "the LS104 live signal requires --top50-readiness; an executable "
+            f"the {tracked_spec} live signal requires --top50-readiness; an executable "
             "Top20 must be bound instead of rebuilding a CMC-only membership"
         )
     if args.expected_top50_fingerprint is not None and args.top50_readiness is None:
         parser.error("--expected-top50-fingerprint requires --top50-readiness")
     # Build an isolated per-run copy of FROZEN_CONFIG rather than mutating the
     # imported module dictionary in place across in-process invocations.
-    run_frozen_config = _scale_short_config(
-        copy.deepcopy(FROZEN_CONFIG), short_scale
-    )
+    if is_l106_purelong:
+        base_l106_cfg = (
+            L106_PURELONG_MINDOF_G125_M090_FROZEN_CONFIG
+            if args.trial_id == L106_MINDOF_CANDIDATE_ID
+            else L106_PURELONG_G125_M090_FROZEN_CONFIG
+        )
+        run_frozen_config = copy.deepcopy(base_l106_cfg)
+        run_frozen_config["short_scale"] = float(short_scale)
+    else:
+        run_frozen_config = _scale_short_config(
+            copy.deepcopy(FROZEN_CONFIG), short_scale
+        )
     configure_logging("ERROR")
 
     symbol_map = load_symbol_map(args.raw_dir)
@@ -1636,22 +1687,7 @@ def main() -> None:
         short_pool = universe
     if index.empty:
         raise SystemExit("the processed market panel has no rows in the requested window")
-    _, _, built, _ = _resolve_build(market, long_universe, index, None)
-    long_raw = _long_targets_from_build(built, index)
     available = set(marks)
-    restricted, dropped = _restrict_targets(
-        long_raw,
-        available,
-        marks,
-        execution_hour=int(args.execution_hour),
-        execution_minute=int(args.execution_minute),
-        execution_price_snap=str(args.execution_price_snap),
-    )
-    long_base = scale_long_targets(
-        restricted,
-        leverage=float(run_frozen_config["h5_leverage"]),
-        max_gross=float(run_frozen_config["h5_leverage"]),
-    )
     funding = _funding_for_source(
         args.funding_source,
         raw_dir=args.raw_dir,
@@ -1679,20 +1715,52 @@ def main() -> None:
         else funding
     )
 
-    long_targets, profit_lock_audit = build_long_targets_for_trial(
-        trial_id=args.trial_id,
-        long_targets=long_base,
-        funding_rates=signal_funding,
-        universe=long_universe,
-        available=available,
-        prices=market.price,
-    )
+    if is_l106_purelong:
+        l106_spec = replace(
+            L106_SPEC_BY_TRIAL[args.trial_id],
+            leverage=float(run_frozen_config["h5_leverage"]),
+            max_gross=float(max_total_gross),
+        )
+        long_targets, dropped = build_l106_derivative_targets(
+            market,
+            long_universe,
+            index,
+            spec=l106_spec,
+            available=available,
+            mark_candles=marks,
+        )
+        long_raw = long_targets
+        profit_lock_audit = pd.DataFrame()
+    else:
+        _, _, built, _ = _resolve_build(market, long_universe, index, None)
+        long_raw = _long_targets_from_build(built, index)
+        restricted, dropped = _restrict_targets(
+            long_raw,
+            available,
+            marks,
+            execution_hour=int(args.execution_hour),
+            execution_minute=int(args.execution_minute),
+            execution_price_snap=str(args.execution_price_snap),
+        )
+        long_base = scale_long_targets(
+            restricted,
+            leverage=float(run_frozen_config["h5_leverage"]),
+            max_gross=float(run_frozen_config["h5_leverage"]),
+        )
+        long_targets, profit_lock_audit = build_long_targets_for_trial(
+            trial_id=args.trial_id,
+            long_targets=long_base,
+            funding_rates=signal_funding,
+            universe=long_universe,
+            available=available,
+            prices=market.price,
+        )
     short_targets: dict[pd.Timestamp, pd.Series] = {}
     sleeve_audit = pd.DataFrame()
     bear_schedule: dict[pd.Timestamp, pd.Series] = {}
     exit_schedule: dict[pd.Timestamp, pd.Series] = {}
     opt_bear_threshold = (
-        float(run_frozen_config["bear_funding_threshold"]) * 3.0
+        float(run_frozen_config.get("bear_funding_threshold", 0.0)) * 3.0
         if args.normalize_funding_cadence
         else None
     )
@@ -1915,7 +1983,7 @@ def main() -> None:
             bear_rebalance_days=int(run_frozen_config["bear_rebalance_days"]),
             exit_holding_days=int(run_frozen_config["exit_holding_days"]),
         )
-        if args.short_stop_episode_block
+        if args.short_stop_episode_block and not is_l106_purelong
         else ()
     )
     short_deadband = float(args.short_same_side_deadband)
@@ -1942,7 +2010,11 @@ def main() -> None:
             liquidation_slippage_bps=5.0,
             long_buffer=float(run_frozen_config["long_buffer"]),
             short_buffer=float(run_frozen_config["short_buffer"]),
-            short_stop_loss_pct=float(run_frozen_config["short_stop_loss_pct"]),
+            short_stop_loss_pct=(
+                None
+                if run_frozen_config["short_stop_loss_pct"] is None
+                else float(run_frozen_config["short_stop_loss_pct"])
+            ),
             short_stop_reentry_block_windows=tuple(
                 sorted(
                     set(reversal_block_windows) | set(episode_block_windows),
@@ -2188,8 +2260,13 @@ def main() -> None:
         "research_only": True,
         "live_execution": False,
         "short_universe": short_universe,
-        "bear_lookback_days": bear_lookback
-        or int(run_frozen_config["bear_lookback_days"]),
+        "bear_lookback_days": (
+            bear_lookback
+            if bear_lookback is not None
+            else None
+            if run_frozen_config.get("bear_lookback_days") is None
+            else int(run_frozen_config["bear_lookback_days"])
+        ),
         "research_track": tracked_spec,
         "research_universe_history": research_short_universe,
         "start": str(start),
@@ -2578,10 +2655,18 @@ def main() -> None:
             if args.trial_id == LS56_CANDIDATE_ID
             else "- frozen long/short book: H5 1.25x + LS57 MA21 skip gated by non-negative 1D confirmation"
             if args.trial_id == LS57_CANDIDATE_ID
+            else "- frozen pure-long book: L106-Smooth 1.25x de-overfitted trend rotation (0.0x short)"
+            if args.trial_id == L106_SMOOTH_CANDIDATE_ID
+            else "- frozen pure-long book: L106-MinDOF 1.25x unified single-book de-overfitted trend rotation (0.0x short)"
+            if args.trial_id == L106_MINDOF_CANDIDATE_ID
             else "- frozen long/short book: H5 1.25x baseline"
         ),
         f"- research track: {tracked_spec}",
-        f"- bear weak-four short pool: {short_universe}; long H5 and funding-exit: Top20",
+        (
+            "- short sleeve: disabled (0.0x pure-long); universe: Top20"
+            if is_l106_purelong
+            else f"- bear weak-four short pool: {short_universe}; long H5 and funding-exit: Top20"
+        ),
         f"- execution profile: short_scale {short_scale:g}x, gross cap {max_total_gross:g}x, "
         f"margin cap {max_margin_utilization:.0%}, venue leverage {venue_leverage:g}x",
         f"- cost: {float(args.cost_bps):g} bps; capital reference: {args.capital:,.0f} units",

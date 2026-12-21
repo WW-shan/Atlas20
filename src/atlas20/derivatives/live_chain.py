@@ -133,6 +133,67 @@ LS104_G175_M090_MANIFEST_TOP_LEVEL: dict[str, Any] = {
     "venue_leverage": 4.0,
 }
 
+# L106-Smooth is the de-overfitted pure-long 1.25x live track (0.0x short
+# sleeve, zero short stops, zero profit-lock/STRONGER21 cliffs, 4x isolated
+# venue leverage, 0.90 portfolio isolated-margin utilization cap).
+L106_PURELONG_G125_M090_SPEC = "PR2026-12-L106-PURELONG-SMOOTH-G125-M090"
+L106_PURELONG_MINDOF_G125_M090_SPEC = "PR2026-12-L106-PURELONG-MINDOF-G125-M090"
+L106_PURELONG_G125_M090_FROZEN_CONFIG: dict[str, Any] = {
+    "breadth_mode": "two_book_ramp",
+    "breadth_ramp_bounds": [0.40, 0.60],
+    "breadth_windows": [40, 50, 60],
+    "btc_ramp_vol_multipliers": [1.0, 2.0, 3.0],
+    "btc_ramp_vol_window": 60,
+    "btc_ramp_windows": [75, 100, 125],
+    "btc_relative_hurdles": [0.0, 0.01, 0.02, 0.03],
+    "direction": "long_only",
+    "dispersion_lookback": 252,
+    "dispersion_mode": "smooth_grid",
+    "dispersion_percentiles": [0.70, 0.75, 0.80],
+    "dispersion_windows": [14, 21, 28],
+    "fast_agree_mode": "fraction_scale",
+    "fast_agree_windows": [14, 21, 28],
+    "h5_leverage": 1.25,
+    "long_buffer": 0.50,
+    "max_hold_rank_cap": None,
+    "max_total_gross": 1.25,
+    "profit_lock_redistribution": None,
+    "rebalance_days": 1,
+    "rebalance_no_trade_band": 0.0,
+    "require_positive_score": True,
+    "short_buffer": 0.50,
+    "short_scale": 0.0,
+    "short_stop_loss_pct": None,
+    "signal_windows": [10, 14, 21, 28, 42],
+    "target_volatility": 0.80,
+    "top3_mean_ratios": [0.80, 0.95, 1.10],
+    "vol_window": 60,
+    "weight_tolerance": 0.05,
+}
+L106_PURELONG_MINDOF_G125_M090_FROZEN_CONFIG: dict[str, Any] = {
+    **L106_PURELONG_G125_M090_FROZEN_CONFIG,
+    "breadth_mode": "unified_ramp",
+    "dispersion_lookback": None,
+    "dispersion_mode": "none",
+    "dispersion_percentiles": [],
+    "dispersion_windows": [],
+}
+L106_PURELONG_G125_M090_MANIFEST_TOP_LEVEL: dict[str, Any] = {
+    "allow_incomplete_marks": False,
+    "cost_bps": 20.0,
+    "data_audit_required": True,
+    "execution_price_model": "market_1h_open_floor",
+    "execution_utc": "01:05",
+    "fill_price_source": "bitget_market_1h_open",
+    "funding_missing_policy": "error",
+    "funding_source": "bitget-exact",
+    "max_margin_utilization": 0.90,
+    "max_total_gross": 1.25,
+    "research_only": True,
+    "short_scale": 0.0,
+    "venue_leverage": 4.0,
+}
+
 
 @dataclass(frozen=True)
 class LiveTrackProfile:
@@ -157,6 +218,13 @@ LIVE_TRACK_PROFILES: dict[str, LiveTrackProfile] = {
         spec=LS104_G175_M090_SPEC,
         frozen_config=LS104_G175_M090_FROZEN_CONFIG,
         manifest_top_level=LS104_G175_M090_MANIFEST_TOP_LEVEL,
+        venue_leverage=4.0,
+        max_margin_utilization=0.90,
+    ),
+    "l106-purelong-g125-m090": LiveTrackProfile(
+        spec=L106_PURELONG_G125_M090_SPEC,
+        frozen_config=L106_PURELONG_G125_M090_FROZEN_CONFIG,
+        manifest_top_level=L106_PURELONG_G125_M090_MANIFEST_TOP_LEVEL,
         venue_leverage=4.0,
         max_margin_utilization=0.90,
     ),
@@ -282,6 +350,8 @@ _MISSING = object()
 def _config_value_equal(actual: object, expected: object) -> bool:
     """Compare frozen JSON config values without hiding numeric type drift."""
 
+    if actual is None or expected is None:
+        return actual is None and expected is None
     if isinstance(actual, bool) or isinstance(expected, bool):
         return actual is expected
     if isinstance(actual, (int, float)) and isinstance(expected, (int, float)):
@@ -364,12 +434,14 @@ def manifest_staleness_hours(manifest: dict[str, Any], now: datetime) -> float:
                 stamp = stamp.tz_localize("UTC")
             else:
                 stamp = stamp.tz_convert("UTC")
-            age_seconds = (as_utc(now) - stamp.to_pydatetime()).total_seconds()
+            age_seconds = float(
+                (as_utc(now) - stamp.to_pydatetime()).total_seconds()
+            )
             # A small negative value is clock skew; a materially future mark is
             # corrupt data and must not be accepted as zero age.
             if age_seconds < -60.0:
                 return float("inf")
-            return max(0.0, age_seconds / 3600.0)
+            return float(max(0.0, age_seconds / 3600.0))
         except (TypeError, ValueError, OverflowError):
             return float("inf")
     return float("inf")

@@ -14,6 +14,15 @@ import heapq
 import numpy as np
 import pandas as pd
 
+from atlas20.strategies.phase_momentum import (
+    L106_MINDOF_SPEC,
+    L106_SMOOTH_SPEC,
+    L106_UNI5_SIGNAL_SPECS,
+    L106PureLongSpec,
+    build_l106_purelong_targets,
+)
+from atlas20.universe.builder import MarketDataBundle
+
 
 def _as_utc(value: object) -> pd.Timestamp:
     stamp = pd.Timestamp(value)
@@ -100,6 +109,94 @@ def scale_long_targets(
             weights = weights * (max_gross / gross)
         scaled[date] = weights
     return dict(sorted(scaled.items()))
+
+
+def _has_completed_signal_day_mark(
+    mark_candles: Mapping[str, pd.DataFrame],
+    asset: str,
+    date: pd.Timestamp,
+) -> bool:
+    """Return whether the signal day's completed 23:00 UTC mark bar exists."""
+    frame = mark_candles.get(asset)
+    if frame is None:
+        return False
+    signal_time = _as_utc(date).normalize() + pd.Timedelta(hours=23)
+    return bool(signal_time in frame.index)
+
+
+def restrict_long_targets_to_signal_marks(
+    targets: Mapping[pd.Timestamp, pd.Series],
+    *,
+    available: Set[str],
+    mark_candles: Mapping[str, pd.DataFrame],
+) -> tuple[dict[pd.Timestamp, pd.Series], pd.DataFrame]:
+    """Drop unavailable Bitget assets to cash without renormalizing the book."""
+    restricted: dict[pd.Timestamp, pd.Series] = {}
+    dropped_rows: list[dict[str, object]] = []
+    for date, raw_weights in targets.items():
+        weights = pd.to_numeric(pd.Series(raw_weights), errors="coerce").fillna(0.0)
+        weights.index = weights.index.astype(str)
+        keep_mask = weights.index.isin(available) & pd.Index(
+            [
+                _has_completed_signal_day_mark(
+                    mark_candles,
+                    str(asset),
+                    pd.Timestamp(date),
+                )
+                for asset in weights.index
+            ]
+        )
+        keep = weights[keep_mask]
+        dropped = weights[~keep_mask]
+        if not dropped.empty:
+            dropped_rows.extend(
+                {
+                    "date": date,
+                    "coin_id": str(coin_id),
+                    "weight": float(weight),
+                }
+                for coin_id, weight in dropped.items()
+                if abs(float(weight)) > 1e-15
+            )
+        restricted[pd.Timestamp(date)] = keep
+    return restricted, pd.DataFrame(dropped_rows)
+
+
+def build_l106_derivative_targets(
+    market: MarketDataBundle,
+    universe: pd.DataFrame,
+    index: pd.DatetimeIndex,
+    *,
+    spec: L106PureLongSpec | None = None,
+    available: Set[str] | None = None,
+    mark_candles: Mapping[str, pd.DataFrame] | None = None,
+) -> tuple[dict[pd.Timestamp, pd.Series], pd.DataFrame]:
+    """Build 1.25x pure-long L106 derivative targets with optional signal-mark eligibility."""
+    resolved = spec or L106_SMOOTH_SPEC
+    built = build_l106_purelong_targets(market, universe, index, spec=resolved)
+    raw_targets: dict[pd.Timestamp, pd.Series] = {}
+    for date, weights in built.targets.items():
+        timestamp = pd.Timestamp(date)
+        if timestamp not in index:
+            continue
+        if built.exposures.get(timestamp) is None:
+            continue
+        raw_targets[timestamp] = pd.to_numeric(weights, errors="coerce").fillna(0.0)
+    if available is not None and mark_candles is not None:
+        restricted, dropped = restrict_long_targets_to_signal_marks(
+            raw_targets,
+            available=available,
+            mark_candles=mark_candles,
+        )
+    else:
+        restricted = raw_targets
+        dropped = pd.DataFrame()
+    scaled = scale_long_targets(
+        restricted,
+        leverage=float(resolved.leverage),
+        max_gross=float(resolved.max_gross),
+    )
+    return scaled, dropped
 
 
 
@@ -3838,6 +3935,13 @@ __all__ = [
     "funding_mean",
     "funding_rank_percentile",
     "normalize_funding_rates_to_daily_carry",
+    "L106PureLongSpec",
+    "L106_MINDOF_SPEC",
+    "L106_SMOOTH_SPEC",
+    "L106_UNI5_SIGNAL_SPECS",
+    "build_l106_derivative_targets",
+    "build_l106_purelong_targets",
+    "restrict_long_targets_to_signal_marks",
     "scale_long_targets",
     "trim_extreme_run_single_leader_stateful",
     "weakest_top20",

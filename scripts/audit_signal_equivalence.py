@@ -399,7 +399,9 @@ def _rebuild_replay(
             end_date=end_date,
             output_dir=str(output_dir),
             track=track,
-            allow_final_provisional_fill=(track == "ls104-g175-m090"),
+            allow_final_provisional_fill=(
+                track in {"ls104-g175-m090", "l106-purelong-g125-m090"}
+            ),
             top50_readiness=str(top50_readiness) if top50_readiness is not None else None,
             top50_fingerprint=top50_fingerprint,
             require_top50_current_inputs=False,
@@ -468,7 +470,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--json-out", type=Path, default=DEFAULT_JSON_OUT)
     parser.add_argument(
         "--track",
-        choices=("ls45-g125", "ls104-g175-m090"),
+        choices=("ls45-g125", "ls104-g175-m090", "l106-purelong-g125-m090"),
         default="ls45-g125",
     )
     parser.add_argument(
@@ -502,7 +504,7 @@ def main(argv: list[str] | None = None) -> int:
 
     readiness_path: Path | None = None
     readiness_fingerprint: str | None = None
-    if args.track == "ls104-g175-m090":
+    if args.track in {"ls104-g175-m090", "l106-purelong-g125-m090"}:
         try:
             readiness_path, readiness_fingerprint = _manifest_readiness_pin(
                 manifest,

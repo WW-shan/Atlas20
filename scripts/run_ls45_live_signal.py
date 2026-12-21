@@ -20,8 +20,15 @@ import sys
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SHADOW_SCRIPT = "scripts/run_derivatives_shadow.py"
 LS45_CANDIDATE_ID = "PR2026-11-LS45-H5-LS23-PROFITLOCK-STRONGER21"
+L106_SMOOTH_CANDIDATE_ID = "PR2026-12-L106-PURELONG-SMOOTH-G125-M090"
 DEFAULT_OUTPUT_DIR = "reports/ls45_live_g125"
 LS104_OUTPUT_DIR = "reports/ls45_live_g175"
+L106_OUTPUT_DIR = "reports/l106_live_g125"
+SUPPORTED_TRACKS = (
+    "ls45-g125",
+    "ls104-g175-m090",
+    "l106-purelong-g125-m090",
+)
 DEFAULT_RAW_DIR = "data/raw/bitget_derivatives/merged_oos_20261112"
 DEFAULT_WARMUP_DIR = "data/raw/bitget_derivatives/merged_20261009"
 DEFAULT_WARMUP_MARKET_DIR = "data/raw/bitget_derivatives/merged_market_20261009"
@@ -53,12 +60,17 @@ def build_command(
     """Return the exact shadow-runner command for the selected live profile."""
 
     normalized_end = _validated_end_date(end_date)
-    if track not in {"ls45-g125", "ls104-g175-m090"}:
+    if track not in SUPPORTED_TRACKS:
         raise ValueError(f"unsupported track: {track}")
     is_ls104 = track == "ls104-g175-m090"
-    resolved_output = (
-        output_dir
-        or (LS104_OUTPUT_DIR if is_ls104 else DEFAULT_OUTPUT_DIR)
+    is_l106 = track == "l106-purelong-g125-m090"
+    uses_ready_top20 = is_ls104 or is_l106
+    resolved_output = output_dir or (
+        L106_OUTPUT_DIR
+        if is_l106
+        else LS104_OUTPUT_DIR
+        if is_ls104
+        else DEFAULT_OUTPUT_DIR
     )
     command = [
         sys.executable,
@@ -66,15 +78,17 @@ def build_command(
         "--config",
         config,
         "--trial-id",
-        LS45_CANDIDATE_ID,
+        L106_SMOOTH_CANDIDATE_ID if is_l106 else LS45_CANDIDATE_ID,
         "--tracked-spec",
         (
-            "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090"
+            L106_SMOOTH_CANDIDATE_ID
+            if is_l106
+            else "PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090"
             if is_ls104
             else "PR2026-11-LS45-H5-LS23-PROFITLOCK-STRONGER21"
         ),
         "--short-scale",
-        "2.0" if is_ls104 else "1.0",
+        "0.0" if is_l106 else "2.0" if is_ls104 else "1.0",
         "--raw-dir",
         DEFAULT_RAW_DIR,
         "--warmup-raw-dir",
@@ -91,9 +105,9 @@ def build_command(
         "--cost-bps",
         "20",
         "--max-margin-utilization",
-        "0.90" if is_ls104 else "0.85",
+        "0.90" if (is_ls104 or is_l106) else "0.85",
         "--venue-leverage",
-        "4.0" if is_ls104 else "2.0",
+        "4.0" if (is_ls104 or is_l106) else "2.0",
         "--capital",
         "1000",
         "--engine-capital",
@@ -127,7 +141,7 @@ def build_command(
     if normalized_end is not None:
         command.extend(["--end-date", normalized_end])
     readiness_path = top50_readiness
-    if is_ls104 and readiness_path is None:
+    if uses_ready_top20 and readiness_path is None:
         readiness_path = DEFAULT_TOP50_READINESS
     if readiness_path is not None:
         command.extend(["--top50-readiness", readiness_path])
@@ -135,7 +149,7 @@ def build_command(
         if readiness_path is None:
             raise ValueError("top50_fingerprint requires top50_readiness")
         command.extend(["--expected-top50-fingerprint", top50_fingerprint])
-    if is_ls104 and require_top50_current_inputs:
+    if uses_ready_top20 and require_top50_current_inputs:
         command.append("--require-top50-current-inputs")
     return command
 
@@ -147,7 +161,7 @@ def main() -> int:
     parser.add_argument("--output-dir", default=None)
     parser.add_argument(
         "--track",
-        choices=("ls45-g125", "ls104-g175-m090"),
+        choices=SUPPORTED_TRACKS,
         default="ls45-g125",
     )
     parser.add_argument(
