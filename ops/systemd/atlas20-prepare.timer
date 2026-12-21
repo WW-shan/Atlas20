@@ -1,0 +1,11 @@
+[Unit]
+Description=Prepare and audit the Atlas20 frozen book at 00:18 UTC (08:18 Beijing)
+
+[Timer]
+OnCalendar=*-*-* 00:18:00 UTC
+Persistent=false
+AccuracySec=1s
+Unit=atlas20-prepare.service
+
+[Install]
+WantedBy=timers.target

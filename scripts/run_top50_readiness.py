@@ -29,9 +29,13 @@ for path in (PROJECT_ROOT, SRC_DIR):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
+from atlas20.config import load_config  # noqa: E402
+from atlas20.data.fast_panel_cache import (  # noqa: E402
+    fast_panel_last_day,
+    read_panel_cached,
+)
 from atlas20.derivatives.live_chain import (  # noqa: E402
     last_completed_utc_day,
-    panel_lags_last_completed_day,
 )
 from atlas20.derivatives.top50_readiness import (  # noqa: E402
     TOP20_SIZE,
@@ -50,6 +54,10 @@ from atlas20.derivatives.top50_readiness import (  # noqa: E402
     select_executable_top50,
     validate_ready_payload,
     write_state,
+)
+from atlas20.universe.builder import (  # noqa: E402
+    build_rebalance_universe,
+    prepare_market_data,
 )
 
 DEFAULT_CONFIG = PROJECT_ROOT / "config" / "base.yaml"
@@ -440,6 +448,50 @@ def _mark_members_blocked(
     payload["ready"] = False
 
 
+def panel_lags_last_completed_day(panel_path: Path, now: datetime) -> bool:
+    end = fast_panel_last_day(panel_path)
+    if end is None:
+        return True
+    return end != last_completed_utc_day(now)
+
+
+_panel_lags_last_completed_day_fast = panel_lags_last_completed_day
+
+
+def _rank_current_candidates_cached(
+    *,
+    config_path: Path,
+    panel_path: Path,
+    metadata_path: Path,
+    as_of: Any,
+    limit: int,
+) -> pd.DataFrame:
+    """Identical to ``rank_current_candidates``, reading ``panel_path`` via ``read_panel_cached``."""
+
+    if limit <= 0:
+        raise ValueError("limit must be positive")
+    config = load_config(config_path).model_copy(deep=True)
+    if limit > config.universe.current_top_n_candidates:
+        raise ValueError(
+            "requested ranking limit "
+            f"{limit} exceeds current_top_n_candidates "
+            f"{config.universe.current_top_n_candidates}"
+        )
+    config.universe.universe_size = int(limit)
+    panel = read_panel_cached(panel_path)
+    metadata = pd.read_csv(metadata_path).set_index("coin_id")
+    market = prepare_market_data(panel, metadata, config)
+    day = pd.Timestamp(as_of).normalize()
+    if getattr(market.price.index, "tz", None) is not None:
+        day = day.tz_localize("UTC")
+    if day not in market.price.index:
+        raise ValueError(f"panel has no ranking row for {as_of}")
+    ranked = build_rebalance_universe(market, [day], config)
+    if ranked.empty:
+        raise ValueError(f"no eligible CMC candidates on {as_of}")
+    return ranked.sort_values("universe_rank", kind="stable").reset_index(drop=True)
+
+
 def run_readiness_cycle(
     *,
     session: ReadinessSession,
@@ -457,7 +509,12 @@ def run_readiness_cycle(
 
     moment = _as_utc(now)
     latest_signal_day = last_completed_utc_day(moment.to_pydatetime())
-    ranked = rank_fn(
+    effective_rank_fn = (
+        _rank_current_candidates_cached
+        if rank_fn is rank_current_candidates
+        else rank_fn
+    )
+    ranked = effective_rank_fn(
         config_path=session.config_path,
         panel_path=session.panel_path,
         metadata_path=session.metadata_path,

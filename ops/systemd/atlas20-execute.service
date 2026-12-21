@@ -1,0 +1,21 @@
+[Unit]
+Description=Atlas20 01:05 UTC (09:05 Beijing) prepared-book live execution
+Documentation=file:/home/ubuntu/Atlas20/docs/operations/derivatives_live_runbook.md
+Documentation=file:/home/ubuntu/Atlas20/docs/operations/linux_server_deployment.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/ubuntu/Atlas20
+EnvironmentFile=-/etc/atlas20/telegram.env
+EnvironmentFile=-/etc/atlas20/bitget.env
+Environment=ATLAS20_PROJECT_ROOT=/home/ubuntu/Atlas20
+Environment=ATLAS20_CONFIG_DIR=/etc/atlas20
+Environment=MALLOC_ARENA_MAX=2
+NoNewPrivileges=true
+PrivateTmp=true
+SyslogIdentifier=atlas20-execute
+# Execute only the exact book prepared and audited by the 00:18 UTC job.
+ExecStart=/bin/sh /home/ubuntu/Atlas20/ops/run_derivatives_daily.sh
+TimeoutStartSec=7200

@@ -30,12 +30,14 @@ for path in (PROJECT_ROOT, SRC_DIR):
 
 from atlas20.config import load_config  # noqa: E402
 from atlas20.data.completeness import assess_last_day  # noqa: E402
+from atlas20.data.fast_panel_cache import (  # noqa: E402
+    fast_panel_last_day,
+    read_panel_cached,
+)
 from atlas20.derivatives.live_chain import (  # noqa: E402
     as_utc,
     PANEL_FILENAME,
     last_completed_utc_day,
-    panel_end_date,
-    panel_lags_last_completed_day,
 )
 
 from scripts import build_datasets, download_data  # noqa: E402
@@ -185,14 +187,42 @@ def panel_path_for(config_path: str) -> Path:
     return Path(config.resolve_path(config.paths.processed_dir)) / PANEL_FILENAME
 
 
-def _panel_incomplete_reason(panel: Path) -> str | None:
-    """Detect a persisted panel whose newest day is partial or has stale live cross-checks."""
+def panel_end_date(panel: Path) -> date | None:
+    return fast_panel_last_day(panel)
 
+
+def panel_lags_last_completed_day(panel: Path, now: datetime) -> bool:
+    end = panel_end_date(panel)
+    if end is None:
+        return True
+    return end != last_completed_utc_day(now)
+
+
+_panel_end_date_fast = panel_end_date
+_panel_lags_fast = panel_lags_last_completed_day
+
+
+def _read_completeness_panel(panel: Path) -> pd.DataFrame | None:
     if not panel.is_file():
         return None
     try:
-        frame = pd.read_csv(panel)
+        return read_panel_cached(
+            panel,
+            usecols=["date", "coin_id", "volume_usd", "market_cap"],
+            copy=False,
+        )
     except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError):
+        try:
+            return read_panel_cached(panel, copy=False)
+        except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError):
+            return None
+
+
+def _panel_incomplete_reason(panel: Path) -> str | None:
+    """Detect a persisted panel whose newest day is partial or has stale live cross-checks."""
+
+    frame = _read_completeness_panel(panel)
+    if frame is None:
         return None
     if {"date", "coin_id", "volume_usd", "market_cap"}.issubset(frame.columns):
         verdict = assess_last_day(frame)
@@ -226,9 +256,8 @@ def _panel_needs_force_for_partial_day(panel: Path, now: datetime) -> bool:
 
     if panel_lags_last_completed_day(panel, now) or not panel.is_file():
         return False
-    try:
-        frame = pd.read_csv(panel)
-    except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError):
+    frame = _read_completeness_panel(panel)
+    if frame is None:
         return False
     if not {"date", "coin_id", "volume_usd", "market_cap"}.issubset(frame.columns):
         return False

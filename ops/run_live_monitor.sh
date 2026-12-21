@@ -1,5 +1,5 @@
 #!/bin/sh
-# Atlas20 19:00 Beijing (11:00 UTC) live health monitor wrapper (macOS / launchd).
+# Atlas20 19:00 Beijing (11:00 UTC) live health monitor wrapper (macOS launchd & Linux systemd).
 #
 # Read-only: never places orders and never touches the executor's state.
 # Runs the audit plus drift/gross/execution-freshness checks and pushes a
@@ -10,19 +10,30 @@
 
 set -eu
 
+# Checked-in workstation root for macOS launchd plist contract verification;
+# runtime resolves dynamically from $0 unless ATLAS20_PROJECT_ROOT is set.
+PROJECT_ROOT="/Users/ww/Project/Atlas20"
 SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
 REPO_FALLBACK="$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)"
 
-PROJECT_ROOT="/Users/ww/Project/Atlas20"
-CONFIG_DIR="$HOME/.config/atlas20"
-PROJECT_ROOT="${ATLAS20_PROJECT_ROOT:-$PROJECT_ROOT}"
-CONFIG_DIR="${ATLAS20_CONFIG_DIR:-$CONFIG_DIR}"
+PROJECT_ROOT="${ATLAS20_PROJECT_ROOT:-$REPO_FALLBACK}"
+CONFIG_DIR="${ATLAS20_CONFIG_DIR:-$HOME/.config/atlas20}"
 
 BITGET_ENV="$CONFIG_DIR/bitget.env"
 TELEGRAM_ENV="$CONFIG_DIR/telegram.env"
 TRACK_ENV="$PROJECT_ROOT/config/track.env"
 
-export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin${PATH:+:$PATH}"
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
+
+HOST_OS="${ATLAS20_HOST_OS:-$(uname -s)}"
+if [ -n "${ATLAS20_LOG_HINT:-}" ]; then
+  LOG_HINT="$ATLAS20_LOG_HINT"
+elif [ "$HOST_OS" = "Linux" ]; then
+  LOG_HINT="journalctl -u atlas20-monitor.service -n 100"
+else
+  LOG_HINT="~/Library/Logs/atlas20-live-monitor.log"
+fi
 
 NOTIFY_SCRIPT="$PROJECT_ROOT/scripts/notify_live_failure.py"
 if [ ! -f "$NOTIFY_SCRIPT" ] && [ -f "$REPO_FALLBACK/scripts/notify_live_failure.py" ]; then
@@ -30,6 +41,7 @@ if [ ! -f "$NOTIFY_SCRIPT" ] && [ -f "$REPO_FALLBACK/scripts/notify_live_failure
 fi
 
 MONITOR_PYTHON="${ATLAS20_MONITOR_PYTHON:-$PROJECT_ROOT/.venv/bin/python}"
+PYTHON_BIN="$MONITOR_PYTHON"
 NOTIFY_PYTHON="$MONITOR_PYTHON"
 if [ ! -x "$NOTIFY_PYTHON" ]; then
   if [ -x "$REPO_FALLBACK/.venv/bin/python" ]; then
@@ -70,7 +82,7 @@ fi
 
 ENFORCE_TZ="${ATLAS20_ENFORCE_SHANGHAI_TZ:-}"
 if [ -z "$ENFORCE_TZ" ]; then
-  if [ "$(uname -s)" = "Darwin" ] && [ -z "${INVOCATION_ID:-}" ] && [ -z "${PYTEST_CURRENT_TEST:-}" ]; then
+  if [ "$HOST_OS" = "Darwin" ] && [ -z "${INVOCATION_ID:-}" ] && [ -z "${PYTEST_CURRENT_TEST:-}" ]; then
     ENFORCE_TZ="1"
   else
     ENFORCE_TZ="0"
@@ -85,7 +97,7 @@ if [ "$ENFORCE_TZ" = "1" ]; then
       --stage "19:00 只读巡检" \
       --profile "$TRACK_PROFILE" \
       --exit-code 1 \
-      --log-hint "~/Library/Logs/atlas20-live-monitor.log" || true
+      --log-hint "$LOG_HINT" || true
     exit 1
   fi
 fi
@@ -131,7 +143,7 @@ case "$TRACK_PROFILE" in
       --stage "19:00 只读巡检" \
       --profile "$TRACK_PROFILE" \
       --exit-code 1 \
-      --log-hint "~/Library/Logs/atlas20-live-monitor.log" || true
+      --log-hint "$LOG_HINT" || true
     exit 1
     ;;
 esac
@@ -143,7 +155,7 @@ if [ ! -x "$MONITOR_PYTHON" ]; then
     --stage "19:00 只读巡检" \
     --profile "$TRACK_PROFILE" \
     --exit-code 127 \
-    --log-hint "~/Library/Logs/atlas20-live-monitor.log" || true
+    --log-hint "$LOG_HINT" || true
   exit 127
 fi
 
@@ -153,7 +165,7 @@ if [ ! -f "scripts/monitor_live_track.py" ]; then
     --stage "19:00 只读巡检" \
     --profile "$TRACK_PROFILE" \
     --exit-code 127 \
-    --log-hint "~/Library/Logs/atlas20-live-monitor.log" || true
+    --log-hint "$LOG_HINT" || true
   exit 127
 fi
 
@@ -217,7 +229,10 @@ if [ "$monitor_rc" -ne 0 ]; then
       --stage "19:00 只读巡检" \
       --profile "$TRACK_PROFILE" \
       --exit-code "$monitor_rc" \
-      --log-hint "~/Library/Logs/atlas20-live-monitor.log" || true
+      --log-hint "$LOG_HINT" || true
   fi
+fi
+if [ -f "$PROJECT_ROOT/scripts/export_dashboard_snapshot.py" ]; then
+  "$PYTHON_BIN" scripts/export_dashboard_snapshot.py --project-root "$PROJECT_ROOT" --quiet || true
 fi
 exit "$monitor_rc"

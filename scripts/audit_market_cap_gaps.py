@@ -26,6 +26,7 @@ for path in (PROJECT_ROOT, SRC_DIR):
         sys.path.insert(0, str(path))
 
 from atlas20.config import load_config  # noqa: E402
+from atlas20.data.fast_panel_cache import read_panel_cached  # noqa: E402
 from atlas20.logging_utils import atomic_write_text, ensure_dir  # noqa: E402
 
 
@@ -34,7 +35,14 @@ def _normalise_date(value: object) -> pd.Timestamp | None:
     return None if pd.isna(stamp) else pd.Timestamp(stamp).normalize()
 
 
-def _number(value: object) -> float:
+def _parse_panel_dates(series: pd.Series) -> pd.Series:
+    parsed = pd.to_datetime(series, utc=True, format="ISO8601", errors="coerce")
+    if parsed.isna().sum() > series.isna().sum():
+        parsed = pd.to_datetime(series, utc=True, errors="coerce")
+    return parsed.dt.normalize()
+
+
+def _number(value: Any) -> float:
     try:
         parsed = float(value)
     except (TypeError, ValueError):
@@ -50,8 +58,14 @@ def _raw_rows_by_date(
     """Return the newest cached CMC row for each date of one coin id."""
 
     by_date: dict[pd.Timestamp, tuple[dict[str, Any], Path]] = {}
+    if not wanted_dates:
+        return by_date
     requested_start = min(wanted_dates)
     requested_end = max(wanted_dates)
+    wanted_iso: dict[str, pd.Timestamp] = {
+        pd.Timestamp(ts).date().isoformat(): pd.Timestamp(ts)
+        for ts in wanted_dates
+    }
     for path in sorted(Path(history_dir).glob(f"{int(cmc_id)}_*.json")):
         try:
             _, start_text, end_text = path.stem.split("_", 2)
@@ -77,9 +91,27 @@ def _raw_rows_by_date(
         for raw in payload:
             if not isinstance(raw, dict):
                 continue
-            stamp = _normalise_date(raw.get("timeOpen") or raw.get("timeClose"))
+            raw_time = raw.get("timeOpen") or raw.get("timeClose")
+            stamp: pd.Timestamp | None
+            if (
+                isinstance(raw_time, str)
+                and len(raw_time) >= 10
+                and raw_time[4] == "-"
+                and raw_time[7] == "-"
+                and (
+                    len(raw_time) == 10
+                    or raw_time.endswith(("Z", "z", "+00:00", "-00:00"))
+                )
+            ):
+                stamp = wanted_iso.get(raw_time[:10])
+                if stamp is None:
+                    continue
+            else:
+                stamp = _normalise_date(raw_time)
+                if stamp not in wanted_dates:
+                    continue
             quote = raw.get("quote")
-            if stamp not in wanted_dates or not isinstance(quote, dict):
+            if not isinstance(quote, dict):
                 continue
             by_date[stamp] = (quote, path)
     return by_date
@@ -97,25 +129,29 @@ def build_market_cap_gap_evidence(
     missing = required.difference(panel.columns)
     if missing:
         raise ValueError(f"panel is missing columns: {sorted(missing)}")
-    frame = panel.copy()
-    frame["_date"] = pd.to_datetime(frame["date"], utc=True, errors="coerce").dt.normalize()
-    frame["_cap"] = pd.to_numeric(frame["market_cap"], errors="coerce")
-    invalid = frame.loc[~frame["_cap"].gt(0.0)].copy()
+
+    dates = _parse_panel_dates(panel["date"])
+    caps = pd.to_numeric(panel["market_cap"], errors="coerce")
+    invalid_mask = ~caps.gt(0.0)
+
+    invalid = panel.loc[invalid_mask, ["date", "coin_id", "symbol", "market_cap"]].copy()
+    invalid["_date"] = dates.loc[invalid_mask]
+    invalid["_cap"] = caps.loc[invalid_mask]
 
     cache: dict[int, dict[pd.Timestamp, tuple[dict[str, Any], Path]]] = {}
     wanted_by_id: dict[int, set[pd.Timestamp]] = {}
     for record in invalid.to_dict("records"):
         cmc_id = cmc_ids.get(str(record.get("symbol") or "").strip().upper())
-        date = record.get("_date")
-        if cmc_id is not None and not pd.isna(date):
-            wanted_by_id.setdefault(int(cmc_id), set()).add(pd.Timestamp(date))
+        date_val = record.get("_date")
+        if cmc_id is not None and not pd.isna(date_val):
+            wanted_by_id.setdefault(int(cmc_id), set()).add(pd.Timestamp(date_val))
     rows: list[dict[str, Any]] = []
     for record in invalid.to_dict("records"):
         symbol = str(record.get("symbol") or "").strip().upper()
         cmc_id = cmc_ids.get(symbol)
-        date = record.get("_date")
+        date_val = record.get("_date")
         row: dict[str, Any] = {
-            "date": None if pd.isna(date) else pd.Timestamp(date).date().isoformat(),
+            "date": None if pd.isna(date_val) else pd.Timestamp(date_val).date().isoformat(),
             "coin_id": str(record.get("coin_id") or ""),
             "symbol": symbol,
             "cmc_id": cmc_id,
@@ -131,7 +167,7 @@ def build_market_cap_gap_evidence(
             row["status"] = "missing_cmc_id"
             rows.append(row)
             continue
-        if pd.isna(date):
+        if pd.isna(date_val):
             row["status"] = "invalid_panel_date"
             rows.append(row)
             continue
@@ -141,7 +177,7 @@ def build_market_cap_gap_evidence(
                 int(cmc_id),
                 wanted_by_id[int(cmc_id)],
             )
-        raw = cache[int(cmc_id)].get(pd.Timestamp(date))
+        raw = cache[int(cmc_id)].get(pd.Timestamp(date_val))
         if raw is None:
             row["status"] = "missing_raw_cmc_row"
             rows.append(row)
@@ -182,18 +218,35 @@ def build_market_cap_gap_evidence(
             "status",
         ],
     )
-    latest = (
-        frame.sort_values(["_date", "coin_id"], kind="stable")
-        .drop_duplicates("coin_id", keep="last")
-        .copy()
-    )
+    coin_ids_str = panel["coin_id"].astype(str)
     affected = set(invalid["coin_id"].astype(str))
-    affected_latest = latest.loc[latest["coin_id"].astype(str).isin(affected)]
-    latest_panel_date = frame["_date"].max()
-    latest_panel_rows = frame.loc[frame["_date"] == latest_panel_date].copy()
-    affected_current = latest_panel_rows.loc[
-        latest_panel_rows["coin_id"].astype(str).isin(affected)
-    ]
+    if affected:
+        affected_mask = coin_ids_str.isin(affected)
+        affected_frame = pd.DataFrame(
+            {
+                "coin_id": coin_ids_str.loc[affected_mask],
+                "_date": dates.loc[affected_mask],
+                "_cap": caps.loc[affected_mask],
+            }
+        )
+        affected_latest = affected_frame.sort_values(
+            ["_date", "coin_id"], kind="stable"
+        ).drop_duplicates("coin_id", keep="last")
+        affected_last_observed_valid = bool(
+            len(affected_latest) == len(affected)
+            and affected_latest["_cap"].gt(0.0).all()
+        )
+    else:
+        affected_last_observed_valid = True
+
+    latest_panel_date = dates.max()
+    latest_mask = dates == latest_panel_date
+    latest_caps = caps.loc[latest_mask]
+    latest_coins = coin_ids_str.loc[latest_mask]
+    affected_current_mask = latest_coins.isin(affected)
+    affected_current_caps = latest_caps.loc[affected_current_mask]
+    affected_current_coins = latest_coins.loc[affected_current_mask]
+
     status_counts = Counter(str(value) for value in evidence.get("status", []))
     failing_statuses = {
         "missing_cmc_id",
@@ -202,26 +255,25 @@ def build_market_cap_gap_evidence(
         "unexpected_missing_cap",
         "inconsistent_provider_values",
     }
-    unexplained_rows = int(evidence["status"].isin(failing_statuses).sum()) if not evidence.empty else 0
+    unexplained_rows = (
+        int(evidence["status"].isin(failing_statuses).sum())
+        if not evidence.empty
+        else 0
+    )
+    latest_valid = bool(len(latest_caps) and latest_caps.gt(0.0).all())
     summary = {
-        "panel_rows": int(len(frame)),
-        "panel_assets": int(frame["coin_id"].nunique()),
+        "panel_rows": int(len(panel)),
+        "panel_assets": int(panel["coin_id"].nunique()),
         "invalid_market_cap_rows": int(len(evidence)),
         "unexplained_rows": unexplained_rows,
         "status_counts": dict(sorted(status_counts.items())),
         "affected_assets": sorted(affected),
         "affected_asset_count": len(affected),
-        "latest_panel_rows_valid": bool(
-            len(latest_panel_rows) and latest_panel_rows["_cap"].gt(0.0).all()
-        ),
-        "latest_rows_valid": bool(
-            len(latest_panel_rows) and latest_panel_rows["_cap"].gt(0.0).all()
-        ),
-        "affected_assets_current_valid": bool(affected_current["_cap"].gt(0.0).all()),
-        "affected_assets_current_count": int(affected_current["coin_id"].nunique()),
-        "affected_assets_last_observed_valid": bool(
-            len(affected_latest) == len(affected) and affected_latest["_cap"].gt(0.0).all()
-        ),
+        "latest_panel_rows_valid": latest_valid,
+        "latest_rows_valid": latest_valid,
+        "affected_assets_current_valid": bool(affected_current_caps.gt(0.0).all()),
+        "affected_assets_current_count": int(affected_current_coins.nunique()),
+        "affected_assets_last_observed_valid": affected_last_observed_valid,
         "latest_panel_date": (
             pd.Timestamp(latest_panel_date).date().isoformat()
             if not pd.isna(latest_panel_date)
@@ -254,7 +306,11 @@ def main(argv: list[str] | None = None) -> int:
             for symbol, cmc_id in config.universe.cmc_symbol_aliases.items()
         }
     )
-    panel = pd.read_csv(args.panel)
+    panel = read_panel_cached(
+        args.panel,
+        usecols=["date", "coin_id", "symbol", "market_cap"],
+        copy=False,
+    )
     evidence, summary = build_market_cap_gap_evidence(
         panel,
         history_dir=history_dir,

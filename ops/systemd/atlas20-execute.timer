@@ -1,0 +1,13 @@
+[Unit]
+Description=Run the Atlas20 derivatives rebalance once at 01:05 UTC (09:05 Beijing)
+
+[Timer]
+# Critical live invariant: Persistent=false ensures a server reboot hours after
+# 01:05 UTC NEVER auto-fires a stale rebalance without explicit operator review.
+OnCalendar=*-*-* 01:05:00 UTC
+Persistent=false
+AccuracySec=1s
+Unit=atlas20-execute.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,32 @@
+[Unit]
+Description=Atlas20 single-process Live Command Dashboard and Handoff API (:8788)
+Documentation=file:/home/ubuntu/Atlas20/docs/operations/linux_server_deployment.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/home/ubuntu/Atlas20
+EnvironmentFile=-/etc/atlas20/dashboard.env
+Environment=ATLAS20_PROJECT_ROOT=/home/ubuntu/Atlas20
+Environment=ATLAS20_CONFIG_DIR=/etc/atlas20
+Environment=ATLAS20_SERVE_WEB_DIST=1
+Environment=ATLAS20_DISABLE_SCHEDULER=1
+Environment=ATLAS20_HOST=127.0.0.1
+Environment=ATLAS20_PORT=8788
+Environment=ATLAS20_DASHBOARD_HOST=127.0.0.1
+Environment=ATLAS20_DASHBOARD_PORT=8788
+Environment=ATLAS20_ROOT_PATH=
+Environment=MALLOC_ARENA_MAX=2
+Nice=5
+MemoryHigh=140M
+MemoryMax=180M
+NoNewPrivileges=true
+PrivateTmp=true
+SyslogIdentifier=atlas20-dashboard
+ExecStart=/bin/sh /home/ubuntu/Atlas20/ops/run_dashboard_server.sh
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

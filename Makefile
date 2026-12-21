@@ -3,7 +3,7 @@ PYTHON := $(VENV)/bin/python
 PIP := $(PYTHON) -m pip
 VENV_STAMP := $(VENV)/.installed
 
-.PHONY: setup dev test test-fast lint typecheck build docker-build backup storage openapi load-test protect-logs install-launchd status-launchd clean record-capital-flow derivatives-live derivatives-live-data derivatives-ls45-signal derivatives-ls104-signal derivatives-l106-signal top50-readiness top50-readiness-unlocked top50-readiness-check derivatives-notify-ls104 derivatives-notify-l106 derivatives-live-ls104 derivatives-live-l106 prepare-live-ls104 prepare-live-l106 publish-live-preparation-ls104 publish-live-preparation-l106 execution-plan-live-ls104 execution-plan-l106 execution-plan-live-l106 execute-plan-ls104 execute-plan-l106 execute-live-plan-ls104 execute-live-plan-l106 protect-live-ls104 protect-live-l106 reconcile-live-ls104 reconcile-live-l106 shadow-l106-mindof audit-data audit-data-chain audit-data-ls104 audit-data-l106 audit-market-cap-gaps audit-market-cap-gaps-l106 audit-signal audit-signal-ls104 audit-signal-l106 audit-symbols audit-symbols-ls104 audit-symbols-l106 audit-live audit-live-ls104 audit-live-l106 audit-accounting-ls104 audit-accounting-l106 audit-contract-specs-ls104 audit-contract-specs-l106 audit-funding-semantics-ls104 audit-funding-publication-boundary-ls104
+.PHONY: setup dev test test-fast lint typecheck build build-dashboard serve-dashboard export-dashboard-snapshot docker-build backup storage openapi load-test protect-logs install-launchd status-launchd install-systemd status-systemd clean record-capital-flow derivatives-live derivatives-live-data derivatives-ls45-signal derivatives-ls104-signal derivatives-l106-signal top50-readiness top50-readiness-unlocked top50-readiness-check derivatives-notify-ls104 derivatives-notify-l106 derivatives-live-ls104 derivatives-live-l106 prepare-live-ls104 prepare-live-l106 publish-live-preparation-ls104 publish-live-preparation-l106 execution-plan-live-ls104 execution-plan-l106 execution-plan-live-l106 execute-plan-ls104 execute-plan-l106 execute-live-plan-ls104 execute-live-plan-l106 protect-live-ls104 protect-live-l106 reconcile-live-ls104 reconcile-live-l106 shadow-l106-mindof audit-data audit-data-chain audit-data-ls104 audit-data-l106 audit-market-cap-gaps audit-market-cap-gaps-l106 audit-signal audit-signal-ls104 audit-signal-l106 audit-symbols audit-symbols-ls104 audit-symbols-l106 audit-live audit-live-ls104 audit-live-l106 audit-accounting-ls104 audit-accounting-l106 audit-contract-specs-ls104 audit-contract-specs-l106 audit-funding-semantics-ls104 audit-funding-publication-boundary-ls104
 
 $(PYTHON):
 	python -m venv $(VENV)
@@ -36,6 +36,19 @@ typecheck: $(VENV_STAMP)
 
 build:
 	npm --prefix apps/web run build
+
+build-dashboard:
+	npm --prefix apps/web run build
+
+ATLAS20_HOST ?= 127.0.0.1
+ATLAS20_PORT ?= 8788
+ATLAS20_ROOT_PATH ?=
+
+serve-dashboard: $(VENV_STAMP)
+	ATLAS20_HOST="$(ATLAS20_HOST)" ATLAS20_PORT="$(ATLAS20_PORT)" ATLAS20_ROOT_PATH="$(ATLAS20_ROOT_PATH)" /bin/sh ops/run_dashboard_server.sh $(ARGS)
+
+export-dashboard-snapshot: $(VENV_STAMP)
+	$(PYTHON) scripts/export_dashboard_snapshot.py $(ARGS)
 
 docker-build:
 	docker compose build
@@ -150,7 +163,7 @@ LS104_TRACK_PROFILE = $(if $(ATLAS20_TRACK_PROFILE),$(ATLAS20_TRACK_PROFILE),$(s
 # just rolled over and the panel/01:00 mark are not ready yet, an end-date pin
 # is the last fully evaluated signal day; it lets the same target ledger be
 # audited repeatedly while the data chain catches up.
-LS104_SIGNAL_END_DATE ?= $(shell $(PYTHON) scripts/resolve_signal_end_date.py --panel data/processed/panel_daily.csv --raw-dir $(DERIVATIVES_LIVE_RAW_DIR) --execution-utc 01:05 2>/dev/null || true)
+LS104_SIGNAL_END_DATE ?= $(shell $(PYTHON) -S scripts/resolve_signal_end_date.py --panel data/processed/panel_daily.csv --raw-dir $(DERIVATIVES_LIVE_RAW_DIR) --execution-utc 01:05 2>/dev/null || true)
 
 derivatives-ls104-signal: $(VENV_STAMP)
 	$(PYTHON) scripts/run_ls45_live_signal.py --track ls104-g175-m090 --allow-final-provisional-fill $(if $(LS104_SIGNAL_END_DATE),--end-date $(LS104_SIGNAL_END_DATE))
@@ -308,7 +321,7 @@ L106_BOOTSTRAP_ARG = $(if $(wildcard $(L106_STATE)),,--bootstrap-track)
 L106_STATE_EXEC_ARG = $(if $(wildcard $(L106_STATE)),--execution-state-file $(L106_STATE),)
 L106_EXTRA_EXEC_ARGS ?=
 L106_TRACK_PROFILE = $(if $(ATLAS20_TRACK_PROFILE),$(ATLAS20_TRACK_PROFILE),$(shell [ -r config/track.env ] && sh -c '. ./config/track.env && printf "%s" "$$ATLAS20_TRACK_PROFILE"' 2>/dev/null))
-L106_SIGNAL_END_DATE ?= $(shell $(PYTHON) scripts/resolve_signal_end_date.py --panel data/processed/panel_daily.csv --raw-dir $(DERIVATIVES_LIVE_RAW_DIR) --execution-utc 01:05 2>/dev/null || true)
+L106_SIGNAL_END_DATE ?= $(shell $(PYTHON) -S scripts/resolve_signal_end_date.py --panel data/processed/panel_daily.csv --raw-dir $(DERIVATIVES_LIVE_RAW_DIR) --execution-utc 01:05 2>/dev/null || true)
 
 derivatives-l106-signal: $(VENV_STAMP)
 	$(PYTHON) scripts/run_ls45_live_signal.py --track l106-purelong-g125-m090 --allow-final-provisional-fill $(if $(L106_SIGNAL_END_DATE),--end-date $(L106_SIGNAL_END_DATE))
@@ -413,6 +426,7 @@ publish-live-preparation-l106: $(VENV_STAMP)
 		--manifest-file $(L106_MANIFEST) \
 		--track "$(L106_TRACK_PROFILE)" \
 		--spec "$(L106_SPEC)"
+	-$(PYTHON) scripts/export_dashboard_snapshot.py --quiet
 
 derivatives-live-l106: $(VENV_STAMP)
 	$(MAKE) prepare-live-l106 ARGS=
@@ -725,6 +739,55 @@ status-launchd:
 			status_ok=0; \
 		fi; \
 	done; \
+	test "$$status_ok" = "1"
+
+SYSTEMCTL ?= systemctl
+SYSTEMD_DIR ?= /etc/systemd/system
+SYSTEMD_UNITS ?= atlas20-prepare.service atlas20-prepare.timer atlas20-execute.service atlas20-execute.timer atlas20-monitor.service atlas20-monitor.timer atlas20-dashboard.service
+REQUIRE_STANDALONE_WEB ?= 0
+
+install-systemd:
+	ATLAS20_SYSTEMCTL="$(SYSTEMCTL)" ATLAS20_SYSTEMD_DIR="$(SYSTEMD_DIR)" /bin/sh ops/install_linux_server.sh $(ARGS)
+
+status-systemd:
+	@status_ok=1; \
+	for unit in $(SYSTEMD_UNITS); do \
+		dest="$(SYSTEMD_DIR)/$$unit"; \
+		if [ ! -f "$$dest" ]; then \
+			echo "[MISSING] $$dest" >&2; \
+			status_ok=0; \
+			continue; \
+		fi; \
+		case "$$unit" in \
+			atlas20-prepare.timer|atlas20-execute.timer) \
+				grep -Fqx "Persistent=false" "$$dest" || { echo "[UNSAFE] $$dest must have Persistent=false" >&2; status_ok=0; }; \
+				;; \
+		esac; \
+		case "$$unit" in \
+			*.timer) \
+				if state=$$("$(SYSTEMCTL)" is-enabled "$$unit" 2>&1); then \
+					echo "[OK] $$unit ($$state)"; \
+				else \
+					echo "[DISABLED] $$unit ($$state)" >&2; \
+					status_ok=0; \
+				fi; \
+				;; \
+			atlas20-dashboard.service) \
+				if state=$$("$(SYSTEMCTL)" is-enabled "$$unit" 2>&1); then \
+					echo "[OK] $$unit ($$state; standalone :8788 enabled)"; \
+				elif [ "$(REQUIRE_STANDALONE_WEB)" = "1" ]; then \
+					echo "[DISABLED] $$unit ($$state)" >&2; \
+					status_ok=0; \
+				else \
+					echo "[OK] $$unit (opt-in standalone :8788 disabled; zero-RAM snapshot mode)"; \
+				fi; \
+				;; \
+			*) \
+				echo "[OK] $$dest"; \
+				;; \
+		esac; \
+	done; \
+	"$(SYSTEMCTL)" list-timers --all 'atlas20-*' --no-pager 2>/dev/null || true; \
 	test "$$status_ok" = "1"
 
 derivatives-notify: $(VENV_STAMP)

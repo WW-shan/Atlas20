@@ -2,19 +2,37 @@
 # 08:18 Beijing (00:18 UTC): complete all data, signal and audit work without trading.
 set -eu
 
+# Checked-in workstation root for macOS launchd plist contract verification;
+# runtime resolves dynamically from $0 unless ATLAS20_PROJECT_ROOT is set.
 PROJECT_ROOT="/Users/ww/Project/Atlas20"
-CONFIG_DIR="$HOME/.config/atlas20"
-PROJECT_ROOT="${ATLAS20_PROJECT_ROOT:-$PROJECT_ROOT}"
-CONFIG_DIR="${ATLAS20_CONFIG_DIR:-$CONFIG_DIR}"
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+REPO_FALLBACK="$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)"
+PROJECT_ROOT="${ATLAS20_PROJECT_ROOT:-$REPO_FALLBACK}"
+CONFIG_DIR="${ATLAS20_CONFIG_DIR:-$HOME/.config/atlas20}"
 BITGET_ENV="$CONFIG_DIR/bitget.env"
 TELEGRAM_ENV="$CONFIG_DIR/telegram.env"
 TRACK_ENV="$PROJECT_ROOT/config/track.env"
-export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin${PATH:+:$PATH}"
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
+
+HOST_OS="${ATLAS20_HOST_OS:-$(uname -s)}"
+if [ -n "${ATLAS20_LOG_HINT:-}" ]; then
+  LOG_HINT="$ATLAS20_LOG_HINT"
+elif [ "$HOST_OS" = "Linux" ]; then
+  LOG_HINT="journalctl -u atlas20-prepare.service -n 100"
+else
+  LOG_HINT="~/Library/Logs/atlas20-derivatives-prepare.log"
+fi
+
+NOTIFY_SCRIPT="$PROJECT_ROOT/scripts/notify_live_failure.py"
+if [ ! -f "$NOTIFY_SCRIPT" ] && [ -f "$REPO_FALLBACK/scripts/notify_live_failure.py" ]; then
+  NOTIFY_SCRIPT="$REPO_FALLBACK/scripts/notify_live_failure.py"
+fi
 
 PYTHON_BIN="$PROJECT_ROOT/.venv/bin/python"
 if [ ! -x "$PYTHON_BIN" ]; then
-  if [ -x "/Users/ww/Project/Atlas20/.venv/bin/python" ]; then
-    PYTHON_BIN="/Users/ww/Project/Atlas20/.venv/bin/python"
+  if [ -x "$REPO_FALLBACK/.venv/bin/python" ]; then
+    PYTHON_BIN="$REPO_FALLBACK/.venv/bin/python"
   else
     PYTHON_BIN="$(command -v python3 || echo python3)"
   fi
@@ -41,9 +59,11 @@ if [ -z "${ATLAS20_TRACK_PROFILE+x}" ]; then
   set +a
 fi
 
+# macOS launchd StartCalendarInterval uses host local time (+0800 required);
+# Linux systemd timers fire in explicit UTC regardless of host /etc/localtime.
 ENFORCE_TZ="${ATLAS20_ENFORCE_SHANGHAI_TZ:-}"
 if [ -z "$ENFORCE_TZ" ]; then
-  if [ "$(uname -s)" = "Darwin" ] && [ -z "${INVOCATION_ID:-}" ] && [ -z "${PYTEST_CURRENT_TEST:-}" ]; then
+  if [ "$HOST_OS" = "Darwin" ] && [ -z "${INVOCATION_ID:-}" ] && [ -z "${PYTEST_CURRENT_TEST:-}" ]; then
     ENFORCE_TZ="1"
   else
     ENFORCE_TZ="0"
@@ -54,11 +74,11 @@ if [ "$ENFORCE_TZ" = "1" ]; then
   if [ "$local_offset" != "+0800" ]; then
     echo "host local timezone offset is $local_offset, expected +0800 (Asia/Shanghai)" >&2
     cd "$PROJECT_ROOT" 2>/dev/null || true
-    "$PYTHON_BIN" scripts/notify_live_failure.py \
+    "$PYTHON_BIN" "$NOTIFY_SCRIPT" \
       --stage "08:18 盘前准备" \
       --profile "${ATLAS20_TRACK_PROFILE:-}" \
       --exit-code 1 \
-      --log-hint "~/Library/Logs/atlas20-derivatives-prepare.log" || true
+      --log-hint "$LOG_HINT" || true
     exit 1
   fi
 fi
@@ -100,27 +120,34 @@ lock_rc=$?
 set -e
 if [ "$lock_rc" -ne 0 ]; then
   exec 9>&-
-  "$PYTHON_BIN" scripts/notify_live_failure.py \
+  "$PYTHON_BIN" "$NOTIFY_SCRIPT" \
     --stage "08:18 盘前准备" \
     --profile "$ATLAS20_TRACK_PROFILE" \
     --exit-code "$lock_rc" \
-    --log-hint "~/Library/Logs/atlas20-derivatives-prepare.log" || true
+    --log-hint "$LOG_HINT" || true
   exit "$lock_rc"
 fi
 export ATLAS20_EXECUTION_LOCK_HELD=1
 
 echo "Atlas20 pre-fill preparation: $PREPARE_TARGET (no orders)"
 set +e
-/usr/bin/make "$PREPARE_TARGET" "$@"
+if [ -x /usr/bin/make ]; then
+  /usr/bin/make "$PREPARE_TARGET" "$@"
+else
+  make "$PREPARE_TARGET" "$@"
+fi
 prepare_rc=$?
 set -e
 exec 9>&-
 unset ATLAS20_EXECUTION_LOCK_HELD
+if [ -f "$PROJECT_ROOT/scripts/export_dashboard_snapshot.py" ]; then
+  "$PYTHON_BIN" scripts/export_dashboard_snapshot.py --project-root "$PROJECT_ROOT" --quiet || true
+fi
 if [ "$prepare_rc" -ne 0 ]; then
-  "$PYTHON_BIN" scripts/notify_live_failure.py \
+  "$PYTHON_BIN" "$NOTIFY_SCRIPT" \
     --stage "08:18 盘前准备" \
     --profile "$ATLAS20_TRACK_PROFILE" \
     --exit-code "$prepare_rc" \
-    --log-hint "~/Library/Logs/atlas20-derivatives-prepare.log" || true
+    --log-hint "$LOG_HINT" || true
 fi
 exit "$prepare_rc"

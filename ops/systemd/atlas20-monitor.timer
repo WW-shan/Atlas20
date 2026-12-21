@@ -1,0 +1,11 @@
+[Unit]
+Description=Run the read-only Atlas20 health monitor daily at 11:00 UTC (19:00 Beijing)
+
+[Timer]
+OnCalendar=*-*-* 11:00:00 UTC
+Persistent=true
+AccuracySec=15s
+Unit=atlas20-monitor.service
+
+[Install]
+WantedBy=timers.target

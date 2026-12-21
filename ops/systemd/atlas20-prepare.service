@@ -1,0 +1,25 @@
+[Unit]
+Description=Atlas20 00:18 UTC (08:18 Beijing) pre-fill data, signal and audit preparation
+Documentation=file:/home/ubuntu/Atlas20/docs/operations/derivatives_live_runbook.md
+Documentation=file:/home/ubuntu/Atlas20/docs/operations/linux_server_deployment.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/ubuntu/Atlas20
+EnvironmentFile=-/etc/atlas20/telegram.env
+EnvironmentFile=-/etc/atlas20/bitget.env
+Environment=ATLAS20_PROJECT_ROOT=/home/ubuntu/Atlas20
+Environment=ATLAS20_CONFIG_DIR=/etc/atlas20
+Environment=MALLOC_ARENA_MAX=2
+# Strict CPU/IO/RAM isolation for 2GB Tokyo AWS coexistence with real-time WebSocket arb daemons:
+Nice=10
+CPUWeight=25
+IOSchedulingClass=best-effort
+MemoryMax=600M
+NoNewPrivileges=true
+PrivateTmp=true
+SyslogIdentifier=atlas20-prepare
+ExecStart=/bin/sh /home/ubuntu/Atlas20/ops/run_derivatives_prepare.sh
+TimeoutStartSec=3600

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Atlas20 09:05 Beijing: execute the exact 08:18 prepared book.
+# Atlas20 09:05 Beijing (01:05 UTC): execute the exact 08:18 prepared book.
 
 # Data, Top50, signal generation and full audits are deliberately absent here.
 # They run in ops/run_derivatives_prepare.sh earlier the same morning. The
@@ -9,11 +9,13 @@
 
 set -eu
 
-# Defaults target this workstation; the deployments below override them.
+# Checked-in workstation root for macOS launchd plist contract verification;
+# runtime resolves dynamically from $0 unless ATLAS20_PROJECT_ROOT is set.
 PROJECT_ROOT="/Users/ww/Project/Atlas20"
-CONFIG_DIR="$HOME/.config/atlas20"
-PROJECT_ROOT="${ATLAS20_PROJECT_ROOT:-$PROJECT_ROOT}"
-CONFIG_DIR="${ATLAS20_CONFIG_DIR:-$CONFIG_DIR}"
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+REPO_FALLBACK="$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)"
+PROJECT_ROOT="${ATLAS20_PROJECT_ROOT:-$REPO_FALLBACK}"
+CONFIG_DIR="${ATLAS20_CONFIG_DIR:-$HOME/.config/atlas20}"
 
 BITGET_ENV="$CONFIG_DIR/bitget.env"
 TELEGRAM_ENV="$CONFIG_DIR/telegram.env"
@@ -21,12 +23,27 @@ TRACK_ENV="$PROJECT_ROOT/config/track.env"
 
 # launchd starts jobs with a minimal PATH; systemd units start with almost
 # none. make, git and the venv python all need to be reachable.
-export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+export PATH="/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin${PATH:+:$PATH}"
+export MALLOC_ARENA_MAX="${MALLOC_ARENA_MAX:-2}"
+
+HOST_OS="${ATLAS20_HOST_OS:-$(uname -s)}"
+if [ -n "${ATLAS20_LOG_HINT:-}" ]; then
+  LOG_HINT="$ATLAS20_LOG_HINT"
+elif [ "$HOST_OS" = "Linux" ]; then
+  LOG_HINT="journalctl -u atlas20-execute.service -n 100"
+else
+  LOG_HINT="~/Library/Logs/atlas20-derivatives-execute.log"
+fi
+
+NOTIFY_SCRIPT="$PROJECT_ROOT/scripts/notify_live_failure.py"
+if [ ! -f "$NOTIFY_SCRIPT" ] && [ -f "$REPO_FALLBACK/scripts/notify_live_failure.py" ]; then
+  NOTIFY_SCRIPT="$REPO_FALLBACK/scripts/notify_live_failure.py"
+fi
 
 PYTHON_BIN="$PROJECT_ROOT/.venv/bin/python"
 if [ ! -x "$PYTHON_BIN" ]; then
-  if [ -x "/Users/ww/Project/Atlas20/.venv/bin/python" ]; then
-    PYTHON_BIN="/Users/ww/Project/Atlas20/.venv/bin/python"
+  if [ -x "$REPO_FALLBACK/.venv/bin/python" ]; then
+    PYTHON_BIN="$REPO_FALLBACK/.venv/bin/python"
   else
     PYTHON_BIN="$(command -v python3 || echo python3)"
   fi
@@ -47,7 +64,7 @@ set +a
 # The non-secret profile pin lives in the repository so launchd, systemd and
 # an interactive shell all read the same tracked value. Credentials remain in
 # the external config directory. An explicit environment variable wins, which
-# keeps emergency rollback to LS45 one command away.
+# keeps emergency rollback to LS104/LS45 one command away.
 if [ -z "${ATLAS20_TRACK_PROFILE+x}" ]; then
   if [ ! -r "$TRACK_ENV" ]; then
     echo "missing track profile file: $TRACK_ENV" >&2
@@ -61,7 +78,7 @@ fi
 
 ENFORCE_TZ="${ATLAS20_ENFORCE_SHANGHAI_TZ:-}"
 if [ -z "$ENFORCE_TZ" ]; then
-  if [ "$(uname -s)" = "Darwin" ] && [ -z "${INVOCATION_ID:-}" ] && [ -z "${PYTEST_CURRENT_TEST:-}" ]; then
+  if [ "$HOST_OS" = "Darwin" ] && [ -z "${INVOCATION_ID:-}" ] && [ -z "${PYTEST_CURRENT_TEST:-}" ]; then
     ENFORCE_TZ="1"
   else
     ENFORCE_TZ="0"
@@ -72,11 +89,11 @@ if [ "$ENFORCE_TZ" = "1" ]; then
   if [ "$local_offset" != "+0800" ]; then
     echo "host local timezone offset is $local_offset, expected +0800 (Asia/Shanghai)" >&2
     cd "$PROJECT_ROOT" 2>/dev/null || true
-    "$PYTHON_BIN" scripts/notify_live_failure.py \
+    "$PYTHON_BIN" "$NOTIFY_SCRIPT" \
       --stage "09:05 自动执行" \
       --profile "${ATLAS20_TRACK_PROFILE:-}" \
       --exit-code 1 \
-      --log-hint "~/Library/Logs/atlas20-derivatives-execute.log" || true
+      --log-hint "$LOG_HINT" || true
     exit 1
   fi
 fi
@@ -122,24 +139,31 @@ with open(path, "a", encoding="utf-8") as handle:
 wait_rc=$?
 set -e
 if [ "$wait_rc" -ne 0 ]; then
-  "$PYTHON_BIN" scripts/notify_live_failure.py \
+  "$PYTHON_BIN" "$NOTIFY_SCRIPT" \
     --stage "09:05 自动执行" \
     --profile "$ATLAS20_TRACK_PROFILE" \
     --exit-code "$wait_rc" \
-    --log-hint "~/Library/Logs/atlas20-derivatives-execute.log" || true
+    --log-hint "$LOG_HINT" || true
   exit "$wait_rc"
 fi
 
 echo "Atlas20 09:05 prepared-plan execution: $LIVE_TARGET"
 set +e
-/usr/bin/make "$LIVE_TARGET" "$@"
+if [ -x /usr/bin/make ]; then
+  /usr/bin/make "$LIVE_TARGET" "$@"
+else
+  make "$LIVE_TARGET" "$@"
+fi
 daily_rc=$?
 set -e
+if [ -f "$PROJECT_ROOT/scripts/export_dashboard_snapshot.py" ]; then
+  "$PYTHON_BIN" scripts/export_dashboard_snapshot.py --project-root "$PROJECT_ROOT" --quiet || true
+fi
 if [ "$daily_rc" -ne 0 ]; then
-  "$PYTHON_BIN" scripts/notify_live_failure.py \
+  "$PYTHON_BIN" "$NOTIFY_SCRIPT" \
     --stage "09:05 自动执行" \
     --profile "$ATLAS20_TRACK_PROFILE" \
     --exit-code "$daily_rc" \
-    --log-hint "~/Library/Logs/atlas20-derivatives-execute.log" || true
+    --log-hint "$LOG_HINT" || true
 fi
 exit "$daily_rc"
