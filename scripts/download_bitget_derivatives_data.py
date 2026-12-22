@@ -44,7 +44,7 @@ for path in (PROJECT_ROOT, SRC_DIR):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from atlas20.derivatives.bitget import BitgetClient, CANDLE_COLUMNS  # noqa: E402
+from atlas20.derivatives.bitget import BitgetClient, CANDLE_COLUMNS, _RateLimiter  # noqa: E402
 from atlas20.derivatives.data_audit import required_last_mark_time  # noqa: E402
 from atlas20.derivatives.integrity import deduplicate_by_keys_or_raise  # noqa: E402
 from atlas20.derivatives.mapping import build_symbol_map  # noqa: E402
@@ -101,8 +101,124 @@ DEFAULT_TYPES = ("mark", "index", "market")
 _WINDOW_DAYS = 89
 DEFAULT_FUNDING_REFRESH_HOURS = 12.0
 MAX_RETRYABLE_MARK_TAIL_LAG = pd.Timedelta(hours=3)
+MAX_TRANSIENT_FAILURE_MARK_TAIL_LAG = pd.Timedelta(hours=72)
+SHARED_WORKER_MIN_RATE_LIMIT_SECONDS = 0.10
+TRANSIENT_SEQUENTIAL_RETRY_SPACING_SECONDS = 0.15
 DEFAULT_MAX_WORKERS = 8
 _STATE_FLUSH_INTERVAL = 32
+_TRANSIENT_HTTP_STATUS_CODES = {429, 500, 502, 503, 504}
+_TRANSIENT_ERROR_MARKERS = (
+    "http 429",
+    "too many requests",
+    "http 500",
+    "http 502",
+    "http 503",
+    "http 504",
+    "timed out",
+    "timeout",
+    "connection reset",
+    "connection refused",
+    "connection aborted",
+    "temporarily unavailable",
+    "network is unreachable",
+    "remote disconnected",
+)
+
+
+def _is_transient_fetch_error(exc: Exception | None) -> bool:
+    """Return whether a candle download exception looks transient and retryable."""
+    if exc is None:
+        return False
+    if isinstance(exc, requests.HTTPError):
+        response = getattr(exc, "response", None)
+        if response is not None:
+            status_code = getattr(response, "status_code", None)
+            if isinstance(status_code, int):
+                return status_code in _TRANSIENT_HTTP_STATUS_CODES
+        message = str(exc).lower()
+        return any(marker in message for marker in _TRANSIENT_ERROR_MARKERS)
+    if isinstance(exc, requests.RequestException):
+        return True
+    message = str(exc).lower()
+    if isinstance(exc, OSError):
+        return any(marker in message for marker in _TRANSIENT_ERROR_MARKERS)
+    return any(marker in message for marker in _TRANSIENT_ERROR_MARKERS)
+
+
+def _retry_transient_candle_jobs(
+    client: Any,
+    fetch_jobs: list[tuple[str, str, pd.Timestamp, pd.Timestamp, str]],
+    prefetched_windows: dict[
+        tuple[str, str, str], tuple[pd.DataFrame | None, Exception | None]
+    ],
+    *,
+    max_requests: int = 0,
+    spacing_seconds: float = TRANSIENT_SEQUENTIAL_RETRY_SPACING_SECONDS,
+    sleep_fn: Callable[[float], None] = time_module.sleep,
+) -> set[str]:
+    """Retry transient parallel candle errors sequentially before recording errors.
+
+    Returns the set of uppercase Bitget symbols that still failed transiently on
+    a ``mark`` candle window after the sequential retry pass.
+    """
+    transient_jobs: list[tuple[str, str, pd.Timestamp, pd.Timestamp, str]] = []
+    for job in fetch_jobs:
+        _, sym, w_start, _, c_type = job
+        job_key = (sym, c_type, w_start.isoformat())
+        res = prefetched_windows.get(job_key)
+        if res is None:
+            continue
+        _, err = res
+        if _is_transient_fetch_error(err):
+            transient_jobs.append(job)
+
+    if not transient_jobs:
+        return set()
+
+    LOGGER.warning(
+        "retrying %s transient candle job(s) sequentially with %.2fs spacing",
+        len(transient_jobs),
+        spacing_seconds,
+    )
+    remaining_transient_mark_symbols: set[str] = set()
+    budget_exhausted = False
+    for cid, sym, w_start, w_end, c_type in transient_jobs:
+        job_key = (sym, c_type, w_start.isoformat())
+        if max_requests > 0 and getattr(client, "request_count", 0) >= max_requests:
+            if not budget_exhausted:
+                LOGGER.warning(
+                    "request budget reached during sequential retry at %s %s",
+                    sym,
+                    c_type,
+                )
+                budget_exhausted = True
+            if c_type == "mark":
+                remaining_transient_mark_symbols.add(sym.upper())
+            continue
+        if spacing_seconds > 0.0:
+            sleep_fn(spacing_seconds)
+        try:
+            frame = client.fetch_history_candles(sym, c_type, w_start, w_end)
+            prefetched_windows[job_key] = (frame, None)
+            LOGGER.info(
+                "sequential retry recovered %s %s %s (%s rows)",
+                cid,
+                sym,
+                c_type,
+                len(frame),
+            )
+        except Exception as retry_exc:  # noqa: BLE001
+            prefetched_windows[job_key] = (None, retry_exc)
+            LOGGER.warning(
+                "sequential retry %s %s %s failed: %s",
+                cid,
+                sym,
+                c_type,
+                retry_exc,
+            )
+            if c_type == "mark" and _is_transient_fetch_error(retry_exc):
+                remaining_transient_mark_symbols.add(sym.upper())
+    return remaining_transient_mark_symbols
 
 
 def _supports_parallel_client(client: Any, max_workers: int) -> bool:
@@ -116,10 +232,16 @@ def _supports_parallel_client(client: Any, max_workers: int) -> bool:
 def _make_worker_client_getter(
     client: Any,
 ) -> tuple[Callable[[], Any], Callable[[], None]]:
-    """Create isolated thread-local ``BitgetClient`` instances for worker pools."""
+    """Create isolated thread-local ``BitgetClient`` instances sharing one rate limiter."""
 
     if not (isinstance(client, BitgetClient) and type(client.session) is requests.Session):
         return (lambda: client), (lambda: None)
+
+    shared_limiter = getattr(client, "rate_limiter", None)
+    if shared_limiter is None:
+        shared_limiter = _RateLimiter(
+            max(float(client.rate_limit_seconds), SHARED_WORKER_MIN_RATE_LIMIT_SECONDS)
+        )
 
     tls = threading.local()
     lock = threading.Lock()
@@ -134,6 +256,7 @@ def _make_worker_client_getter(
                 max_retries=client.max_retries,
                 retry_backoff_seconds=client.retry_backoff_seconds,
                 rate_limit_seconds=client.rate_limit_seconds,
+                rate_limiter=shared_limiter,
             )
             tls.client = worker_client
             with lock:
@@ -380,11 +503,17 @@ def _mark_tail_gaps(
     output_dir: Path,
     *,
     required_last: pd.Timestamp,
+    transient_failed_symbols: set[str] | None = None,
 ) -> tuple[list[str], list[str]]:
     """Split stale marks into retryable last-bar lag and deeper data gaps."""
 
     retryable: list[str] = []
     blocked: list[str] = []
+    transient_set = {
+        str(sym).strip().upper()
+        for sym in (transient_failed_symbols or set())
+        if str(sym).strip()
+    }
     normal = symbol_map.loc[
         symbol_map["contract_status"].astype(str).str.lower().eq("normal")
     ]
@@ -401,7 +530,12 @@ def _mark_tail_gaps(
             continue
         last = pd.Timestamp(times.max())
         lag = abs(last - required)
-        if lag <= MAX_RETRYABLE_MARK_TAIL_LAG:
+        max_lag = (
+            MAX_TRANSIENT_FAILURE_MARK_TAIL_LAG
+            if (symbol in transient_set and last < required)
+            else MAX_RETRYABLE_MARK_TAIL_LAG
+        )
+        if lag <= max_lag:
             retryable.append(symbol)
         else:
             blocked.append(symbol)
@@ -416,17 +550,35 @@ def _refresh_mark_tails(
     required_last: pd.Timestamp,
     max_workers: int = DEFAULT_MAX_WORKERS,
 ) -> None:
-    """Fetch only the two hours before the required bar and merge it atomically."""
+    """Fetch the missing tail through the required bar and merge it atomically."""
 
-    start = pd.Timestamp(required_last) - pd.Timedelta(hours=2)
+    default_start = pd.Timestamp(required_last) - pd.Timedelta(hours=2)
     end = pd.Timestamp(required_last) + pd.Timedelta(hours=1)
+    starts_by_symbol: dict[str, pd.Timestamp] = {}
+    for sym in symbols:
+        times = _mark_times(output_dir / "candles" / f"{sym}_mark.csv")
+        if times is not None:
+            last_cached = pd.Timestamp(times.max())
+            starts_by_symbol[sym] = min(
+                last_cached + pd.Timedelta(hours=1),
+                default_start,
+            )
+        else:
+            starts_by_symbol[sym] = default_start
+
     fetched: dict[str, pd.DataFrame] = {}
     if len(symbols) > 1 and _supports_parallel_client(client, max_workers):
         get_worker_client, finalize_workers = _make_worker_client_getter(client)
 
         def _fetch_one(sym: str) -> tuple[str, pd.DataFrame | None, Exception | None]:
             try:
-                return sym, get_worker_client().fetch_history_candles(sym, "mark", start, end), None
+                return (
+                    sym,
+                    get_worker_client().fetch_history_candles(
+                        sym, "mark", starts_by_symbol[sym], end
+                    ),
+                    None,
+                )
             except Exception as exc:  # noqa: BLE001
                 return sym, None, exc
 
@@ -442,7 +594,9 @@ def _refresh_mark_tails(
     else:
         for symbol in symbols:
             try:
-                fetched[symbol] = client.fetch_history_candles(symbol, "mark", start, end)
+                fetched[symbol] = client.fetch_history_candles(
+                    symbol, "mark", starts_by_symbol[symbol], end
+                )
             except Exception as exc:  # noqa: BLE001 - the next bounded poll can retry
                 LOGGER.warning("live mark tail refresh %s failed: %s", symbol, exc)
 
@@ -580,6 +734,7 @@ def _wait_for_live_mark_tail(
     max_wait_seconds: float,
     poll_seconds: float,
     max_workers: int = DEFAULT_MAX_WORKERS,
+    transient_failed_symbols: set[str] | None = None,
     sleep_fn: Callable[[float], None] = time_module.sleep,
     clock_fn: Callable[[], float] = time_module.monotonic,
 ) -> list[str]:
@@ -596,6 +751,7 @@ def _wait_for_live_mark_tail(
             symbol_map,
             output_dir,
             required_last=required,
+            transient_failed_symbols=transient_failed_symbols,
         )
         if not retryable and not blocked:
             return []
@@ -1518,7 +1674,7 @@ def main() -> None:
     parser.add_argument("--max-requests", type=int, default=0, help="0 means unlimited")
     parser.add_argument("--rate-limit-seconds", type=float, default=0.05)
     parser.add_argument("--timeout-seconds", type=float, default=30.0)
-    parser.add_argument("--client-retries", type=int, default=4)
+    parser.add_argument("--client-retries", type=int, default=6)
     parser.add_argument("--retry-backoff-seconds", type=float, default=1.0)
     parser.add_argument("--force", action="store_true")
     parser.add_argument("--funding-only", action="store_true")
@@ -1733,6 +1889,7 @@ def main() -> None:
     dirty_updates = 0
     series_items: list[dict[str, Any]] = []
     fetch_jobs: list[tuple[str, str, pd.Timestamp, pd.Timestamp, str]] = []
+    transient_failed_mark_symbols: set[str] = set()
 
     try:
         for record in selected.to_dict("records"):
@@ -1826,6 +1983,15 @@ def main() -> None:
             finally:
                 finalize_workers()
 
+            transient_failed_mark_symbols.update(
+                _retry_transient_candle_jobs(
+                    client,
+                    fetch_jobs,
+                    prefetched_windows,
+                    max_requests=int(args.max_requests),
+                )
+            )
+
         for item in series_items:
             coin_id = str(item["coin_id"])
             symbol = str(item["symbol"])
@@ -1858,6 +2024,8 @@ def main() -> None:
                         )
                     except Exception as exc:  # noqa: BLE001 - keep the audit moving across contracts
                         LOGGER.warning("%s %s %s failed: %s", coin_id, symbol, candle_type, exc)
+                        if candle_type == "mark" and _is_transient_fetch_error(exc):
+                            transient_failed_mark_symbols.add(symbol.upper())
                         window_state[key] = {"status": "error", "error": str(exc)}
                         state_dirty = True
                         dirty_updates += 1
@@ -1914,6 +2082,7 @@ def main() -> None:
             max_wait_seconds=float(args.wait_for_live_mark_seconds),
             poll_seconds=float(args.wait_for_live_mark_poll_seconds),
             max_workers=int(args.max_workers),
+            transient_failed_symbols=transient_failed_mark_symbols,
         )
         for row in coverage_rows:
             if row.get("candle_type") != "mark":

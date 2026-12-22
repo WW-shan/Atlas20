@@ -17,6 +17,10 @@ expected window to detect listing/delisting gaps.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+import math
+import random
+import threading
 import time
 from typing import Any
 
@@ -52,10 +56,64 @@ _CANDLE_PAGE_LIMIT = 100
 _MAX_WINDOW_DAYS = 89
 _HOUR_MS = 3_600_000
 _SUCCESS_CODES = {"0", "00000"}
+_MAX_RETRY_BACKOFF_SECONDS = 20.0
+_MAX_RETRY_AFTER_SECONDS = 60.0
 
 
 class BitgetAPIError(RuntimeError):
     """Raised when Bitget answers with an error code or malformed payload."""
+
+
+class _RateLimiter:
+    """Thread-safe shared pacing gate across concurrent ``BitgetClient`` instances."""
+
+    def __init__(
+        self,
+        min_interval_seconds: float,
+        *,
+        clock_fn: Callable[[], float] = time.monotonic,
+        sleep_fn: Callable[[float], None] = time.sleep,
+    ) -> None:
+        self.min_interval_seconds = max(0.0, float(min_interval_seconds))
+        self._clock_fn = clock_fn
+        self._sleep_fn = sleep_fn
+        self._lock = threading.Lock()
+        self._next_request_at = 0.0
+
+    def acquire(self) -> float:
+        """Reserve the next request slot and sleep outside the lock if needed."""
+        if self.min_interval_seconds <= 0.0:
+            return 0.0
+        with self._lock:
+            now = float(self._clock_fn())
+            scheduled = max(now, self._next_request_at)
+            wait_seconds = max(0.0, scheduled - now)
+            self._next_request_at = scheduled + self.min_interval_seconds
+        if wait_seconds > 0.0:
+            self._sleep_fn(wait_seconds)
+        return wait_seconds
+
+    def __call__(self) -> float:
+        return self.acquire()
+
+
+def _retry_after_seconds(response: Any) -> float | None:
+    """Parse a numeric ``Retry-After`` HTTP header when present."""
+    headers = getattr(response, "headers", None)
+    if headers is None or not hasattr(headers, "get"):
+        return None
+    raw = headers.get("Retry-After")
+    if raw is None:
+        raw = headers.get("retry-after")
+    if raw is None:
+        return None
+    try:
+        seconds = float(str(raw).strip())
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(seconds) or seconds < 0.0:
+        return None
+    return min(seconds, _MAX_RETRY_AFTER_SECONDS)
 
 
 def _utc_timestamp(value: str | pd.Timestamp) -> pd.Timestamp:
@@ -151,9 +209,10 @@ class BitgetClient:
         *,
         base_url: str = BITGET_BASE_URL,
         timeout_seconds: float = 30.0,
-        max_retries: int = 4,
+        max_retries: int = 6,
         retry_backoff_seconds: float = 1.0,
         rate_limit_seconds: float = 0.05,
+        rate_limiter: Callable[[], Any] | None = None,
         session: requests.Session | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
@@ -161,6 +220,7 @@ class BitgetClient:
         self.max_retries = max_retries
         self.retry_backoff_seconds = retry_backoff_seconds
         self.rate_limit_seconds = rate_limit_seconds
+        self.rate_limiter = rate_limiter
         self.session = session or requests.Session()
         headers = getattr(self.session, "headers", None)
         if headers is not None:
@@ -168,11 +228,28 @@ class BitgetClient:
         self.request_count = 0
         self.last_request_time_ms: int | None = None
 
+    def _retry_delay(
+        self,
+        attempt: int,
+        *,
+        response: Any = None,
+        jitter: bool = False,
+    ) -> float:
+        backoff = max(0.0, float(self.retry_backoff_seconds)) * float(2**attempt)
+        base = min(_MAX_RETRY_BACKOFF_SECONDS, backoff)
+        delay = base * random.uniform(0.8, 1.3) if (jitter and base > 0.0) else base
+        retry_after = _retry_after_seconds(response) if response is not None else None
+        if retry_after is not None:
+            delay = max(delay, retry_after)
+        return float(delay)
+
     def _get(self, path: str, params: dict[str, Any]) -> dict[str, Any]:
         url = f"{self.base_url}{path}"
         self.last_request_time_ms = None
         last_error: Exception | None = None
         for attempt in range(self.max_retries):
+            if self.rate_limiter is not None:
+                self.rate_limiter()
             try:
                 response = self.session.get(url, params=params, timeout=self.timeout_seconds)
             except (requests.RequestException, OSError) as exc:
@@ -196,7 +273,7 @@ class BitgetClient:
                 last_error = exc
                 if attempt + 1 >= self.max_retries:
                     raise
-                time.sleep(self.retry_backoff_seconds * (2**attempt))
+                time.sleep(self._retry_delay(attempt))
                 continue
 
             if response.ok:
@@ -217,7 +294,7 @@ class BitgetClient:
                     request_time_ms = 0
                 if request_time_ms > 0:
                     self.last_request_time_ms = request_time_ms
-                if self.rate_limit_seconds > 0:
+                if self.rate_limiter is None and self.rate_limit_seconds > 0:
                     time.sleep(self.rate_limit_seconds)
                 return payload
 
@@ -228,7 +305,13 @@ class BitgetClient:
                 )
                 if attempt + 1 >= self.max_retries:
                     break
-                time.sleep(self.retry_backoff_seconds * (2**attempt))
+                time.sleep(
+                    self._retry_delay(
+                        attempt,
+                        response=response if response.status_code == 429 else None,
+                        jitter=(response.status_code == 429),
+                    )
+                )
                 continue
 
             raise BitgetAPIError(
@@ -458,6 +541,7 @@ __all__ = [
     "FUNDING_COLUMNS",
     "BitgetAPIError",
     "BitgetClient",
+    "_RateLimiter",
     "candle_frame",
     "funding_frame",
 ]
