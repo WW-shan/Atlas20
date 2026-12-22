@@ -155,14 +155,16 @@ def pit_bundle() -> dict[str, Any]:
         load_mark_candles(warmup_dir, symbol_map),
         load_mark_candles(raw_dir, symbol_map),
     )
-    _, ready_history = load_ready_top20_history(
+    cutoff_date = pd.Timestamp("2026-12-20").date()
+    _, raw_ready_history = load_ready_top20_history(
         readiness_path,
-        expected_as_of=pd.Timestamp("2026-12-20").date(),
+        expected_as_of=None,
         panel_path=processed_dir / "panel_daily.csv",
         metadata_path=processed_dir / "metadata.csv",
         symbol_map_path=raw_dir / "symbol_map.csv",
         require_current_inputs=False,
     )
+    ready_history = {d: v for d, v in raw_ready_history.items() if d <= cutoff_date}
     config.universe.universe_size = max(
         60,
         max(

@@ -3,7 +3,7 @@ PYTHON := $(VENV)/bin/python
 PIP := $(PYTHON) -m pip
 VENV_STAMP := $(VENV)/.installed
 
-.PHONY: setup dev test test-fast lint typecheck build build-dashboard serve-dashboard export-dashboard-snapshot docker-build backup storage openapi load-test protect-logs install-launchd status-launchd install-systemd status-systemd clean record-capital-flow derivatives-live derivatives-live-data derivatives-ls45-signal derivatives-ls104-signal derivatives-l106-signal top50-readiness top50-readiness-unlocked top50-readiness-check derivatives-notify-ls104 derivatives-notify-l106 derivatives-live-ls104 derivatives-live-l106 prepare-live-ls104 prepare-live-l106 publish-live-preparation-ls104 publish-live-preparation-l106 execution-plan-live-ls104 execution-plan-l106 execution-plan-live-l106 execute-plan-ls104 execute-plan-l106 execute-live-plan-ls104 execute-live-plan-l106 protect-live-ls104 protect-live-l106 reconcile-live-ls104 reconcile-live-l106 shadow-l106-mindof audit-data audit-data-chain audit-data-ls104 audit-data-l106 audit-market-cap-gaps audit-market-cap-gaps-l106 audit-signal audit-signal-ls104 audit-signal-l106 audit-symbols audit-symbols-ls104 audit-symbols-l106 audit-live audit-live-ls104 audit-live-l106 audit-accounting-ls104 audit-accounting-l106 audit-contract-specs-ls104 audit-contract-specs-l106 audit-funding-semantics-ls104 audit-funding-publication-boundary-ls104
+.PHONY: setup dev test test-fast lint typecheck build build-dashboard serve-dashboard export-dashboard-snapshot docker-build backup storage openapi load-test protect-logs install-launchd status-launchd install-systemd status-systemd clean record-capital-flow derivatives-live derivatives-live-data derivatives-ls45-signal derivatives-ls104-signal derivatives-l106-signal top50-readiness top50-readiness-unlocked top50-readiness-check derivatives-notify-ls104 derivatives-notify-l106 derivatives-live-ls104 derivatives-live-l106 prepare-live-ls104 prepare-live-l106 publish-live-preparation-ls104 publish-live-preparation-l106 execution-plan-live-ls104 execution-plan-l106 execution-plan-live-l106 execute-plan-ls104 execute-plan-l106 execute-live-plan-ls104 execute-live-plan-l106 protect-live-ls104 protect-live-l106 reconcile-live-ls104 reconcile-live-l106 shadow-l106-mindof shadow-l107-mincore audit-data audit-data-chain audit-data-ls104 audit-data-l106 audit-market-cap-gaps audit-market-cap-gaps-l106 audit-signal audit-signal-ls104 audit-signal-l106 audit-symbols audit-symbols-ls104 audit-symbols-l106 audit-live audit-live-ls104 audit-live-l106 audit-accounting-ls104 audit-accounting-l106 audit-contract-specs-ls104 audit-contract-specs-l106 audit-funding-semantics-ls104 audit-funding-publication-boundary-ls104
 
 $(PYTHON):
 	python -m venv $(VENV)
@@ -303,6 +303,8 @@ derivatives-live-ls104: $(VENV_STAMP)
 L106_SPEC ?= PR2026-12-L106-PURELONG-SMOOTH-G125-M090
 L106_MINDOF_SPEC ?= PR2026-12-L106-PURELONG-MINDOF-G125-M090
 L106_MINDOF_OUTPUT_DIR ?= reports/l106_shadow_mindof_g125
+L107_MINCORE_SPEC ?= PR2026-12-L107-PURELONG-MINCORE-DUALOHLC-SHADOW
+L107_MINCORE_OUTPUT_DIR ?= reports/l107_shadow_mincore
 L106_TARGETS ?= reports/l106_live_g125/oos_targets.csv
 L106_MANIFEST ?= reports/l106_live_g125/manifest.json
 L106_STATE ?= data/l106_g125_execution_state.json
@@ -529,6 +531,17 @@ shadow-l106-mindof: $(VENV_STAMP)
 		--allow-final-provisional-fill \
 		$(if $(L106_SIGNAL_END_DATE),--end-date $(L106_SIGNAL_END_DATE)) \
 		--output-dir $(L106_MINDOF_OUTPUT_DIR) $(ARGS)
+
+shadow-l107-mincore: $(VENV_STAMP)
+	$(PYTHON) scripts/run_l107_dual_ohlc_shadow.py \
+		--config config/base.yaml \
+		--raw-dir $(DERIVATIVES_LIVE_RAW_DIR) \
+		--warmup-raw-dir data/raw/bitget_derivatives/merged_20261009 \
+		--market-raw-dir $(DERIVATIVES_LIVE_RAW_DIR) \
+		--warmup-market-raw-dir data/raw/bitget_derivatives/merged_market_20261009 \
+		--top50-readiness reports/top50_data_readiness/latest_ready.json \
+		$(if $(L106_SIGNAL_END_DATE),--end-date $(L106_SIGNAL_END_DATE)) \
+		--output-dir $(L107_MINCORE_OUTPUT_DIR) $(ARGS)
 
 # Legacy L125 research refresher. The live chain above no longer calls these
 # targets; they remain only for reproducing the previous research track.

@@ -726,11 +726,16 @@ def test_l106_profile_makefile_and_pre_cutover_disk_invariants() -> None:
     ]
     assert track_lines == [f"ATLAS20_TRACK_PROFILE={L106_PROFILE_NAME}"]
 
-    # CRITICAL: L106 state and journal MUST NOT exist on disk before 09:05 live cutover!
+    # Before cutover neither state nor journal existed; post-cutover both exist and
+    # must stay strictly isolated to L106_SPEC_ID (never sharing LS104/LS45 state).
     l106_state = PROJECT_ROOT / "data" / "l106_g125_execution_state.json"
     l106_journal = PROJECT_ROOT / "reports" / "l106_live_g125_live" / "journal.csv"
-    assert not l106_state.exists(), "L106_STATE must not exist before first live run"
-    assert not l106_journal.exists(), "L106_JOURNAL must not exist before first live run"
+    if l106_state.exists():
+        state_doc = json.loads(l106_state.read_text(encoding="utf-8"))
+        assert state_doc["active_event"]["track_spec"] == L106_SPEC_ID
+        assert l106_journal.exists(), "L106_JOURNAL must exist once L106_STATE exists"
+    else:
+        assert not l106_journal.exists(), "L106_JOURNAL must not exist before first live run"
 
     # Prior order registry covers 100% of LS45 + LS104 order IDs.
     l106_prior = json.loads(
@@ -778,7 +783,16 @@ def test_l106_profile_makefile_and_pre_cutover_disk_invariants() -> None:
         text=True,
     )
     assert f"--spec {L106_SPEC_ID}" in exec_dry
-    assert "--bootstrap-track" in exec_dry
+    if l106_state.exists():
+        assert "--bootstrap-track" not in exec_dry
+    else:
+        assert "--bootstrap-track" in exec_dry
+    exec_dry_bootstrap = subprocess.check_output(
+        ["make", "-n", "execute-live-plan-l106", "L106_STATE=/nonexistent/l106_state.json"],
+        cwd=PROJECT_ROOT,
+        text=True,
+    )
+    assert "--bootstrap-track" in exec_dry_bootstrap
     assert "--leverage 4.0" in exec_dry
     assert "--max-gross-multiple 1.25" in exec_dry
     assert "--max-margin-utilization 0.90" in exec_dry
