@@ -1,0 +1,229 @@
+{
+  "account_fingerprint": "cb05dac7a33ea24f",
+  "active_event": {
+    "applied_at": "2026-12-22T01:05:07.596802+00:00",
+    "equity_at_execution": 522.55291065,
+    "execution_hint": "2026-12-22T01:05:00+00:00",
+    "position_failures": [],
+    "position_status": "ok",
+    "prices": {
+      "bitcoin": 44840.1,
+      "near": 2.1494,
+      "solana": 57.618,
+      "zcash": 606.44
+    },
+    "signal_date": "2026-11-10",
+    "stopped_symbols": {},
+    "target_quantities": {},
+    "target_weights": {},
+    "targets_sha256": "9d5d5199754698696802b1e1eb6bab574b3241158ba3690f7bc35d7fae63b815",
+    "track_spec": "PR2026-12-L106-PURELONG-SMOOTH-G125-M090"
+  },
+  "attempt_counts": {
+    "PR2026-12-L106-PURELONG-SMOOTH-G125-M090|2026-11-10|9d5d5199754698696802b1e1eb6bab574b3241158ba3690f7bc35d7fae63b815|2026-12-22": 1
+  },
+  "last_key": "PR2026-12-L106-PURELONG-SMOOTH-G125-M090|2026-11-10|9d5d5199754698696802b1e1eb6bab574b3241158ba3690f7bc35d7fae63b815|2026-12-22",
+  "last_run_at": "2026-12-22T01:06:14.766487+00:00",
+  "last_run_mode": "execution",
+  "last_status": "ok",
+  "runs": [
+    {
+      "failures": [],
+      "fills": [
+        {
+          "action": "CLOSE",
+          "asset": "near",
+          "avg_price": 2.149,
+          "child_client_oids": [
+            "a205c045e8db0a4607a04femfd286e89024bd84c"
+          ],
+          "child_fills": [
+            {
+              "avg_price": 2.149,
+              "client_oid": "a205c045e8db0a4607a04femfd286e89024bd84c",
+              "fee": 0.0111748,
+              "fee_coin": "USDT",
+              "leg_type": "post_only",
+              "notional": 55.874,
+              "order_id": "1519074546265735168",
+              "qty": 26.0,
+              "status": "filled"
+            }
+          ],
+          "child_order_ids": [
+            "1519074546265735168"
+          ],
+          "client_oid": "a205c045e8db0a4607a04femfd286e89024bd84c",
+          "execution_mode": "maker_first",
+          "fee": 0.0111748,
+          "fee_coin": "USDT",
+          "filled_size": 26.0,
+          "maker_filled_qty": 26.0,
+          "normalized_stop_loss": null,
+          "notional": 55.874,
+          "order_id": "1519074546265735168",
+          "position_side": "short",
+          "reason": "",
+          "requested_size": 26.0,
+          "requested_stop_loss": null,
+          "side": "buy",
+          "status": "filled",
+          "stop_loss": null,
+          "stop_order_type": "",
+          "stop_trigger_by": "",
+          "strategy_order_id": "",
+          "symbol": "NEARUSDT",
+          "taker_filled_qty": 0,
+          "triggered_at": ""
+        },
+        {
+          "action": "CLOSE",
+          "asset": "solana",
+          "avg_price": 57.652,
+          "child_client_oids": [
+            "a205c045e8db0a4607a04fecf3a6390aa5e4f70f"
+          ],
+          "child_fills": [
+            {
+              "avg_price": 57.652,
+              "client_oid": "a205c045e8db0a4607a04fecf3a6390aa5e4f70f",
+              "fee": 0.0345912,
+              "fee_coin": "USDT",
+              "leg_type": "ioc_collar",
+              "notional": 57.652,
+              "order_id": "1519074673348952064",
+              "qty": 1.0,
+              "status": "filled"
+            }
+          ],
+          "child_order_ids": [
+            "1519074673348952064"
+          ],
+          "client_oid": "a205c045e8db0a4607a04fecf3a6390aa5e4f70f",
+          "execution_mode": "maker_first",
+          "fee": 0.0345912,
+          "fee_coin": "USDT",
+          "filled_size": 1.0,
+          "maker_filled_qty": 0,
+          "normalized_stop_loss": null,
+          "notional": 57.652,
+          "order_id": "1519074673348952064",
+          "position_side": "short",
+          "reason": "",
+          "requested_size": 1.0,
+          "requested_stop_loss": null,
+          "side": "buy",
+          "status": "filled",
+          "stop_loss": null,
+          "stop_order_type": "",
+          "stop_trigger_by": "",
+          "strategy_order_id": "",
+          "symbol": "SOLUSDT",
+          "taker_filled_qty": 1.0,
+          "triggered_at": ""
+        },
+        {
+          "action": "CLOSE",
+          "asset": "zcash",
+          "avg_price": 607.09,
+          "child_client_oids": [
+            "a205c045e8db0a4607a04fem66ce7da97f53b383"
+          ],
+          "child_fills": [
+            {
+              "avg_price": 607.09,
+              "client_oid": "a205c045e8db0a4607a04fem66ce7da97f53b383",
+              "fee": 0.01117045,
+              "fee_coin": "USDT",
+              "leg_type": "post_only",
+              "notional": 55.8522,
+              "order_id": "1519074757356666880",
+              "qty": 0.092,
+              "status": "filled"
+            }
+          ],
+          "child_order_ids": [
+            "1519074757356666880"
+          ],
+          "client_oid": "a205c045e8db0a4607a04fem66ce7da97f53b383",
+          "execution_mode": "maker_first",
+          "fee": 0.01117045,
+          "fee_coin": "USDT",
+          "filled_size": 0.092,
+          "maker_filled_qty": 0.092,
+          "normalized_stop_loss": null,
+          "notional": 55.8522,
+          "order_id": "1519074757356666880",
+          "position_side": "short",
+          "reason": "",
+          "requested_size": 0.092,
+          "requested_stop_loss": null,
+          "side": "buy",
+          "status": "filled",
+          "stop_loss": null,
+          "stop_order_type": "",
+          "stop_trigger_by": "",
+          "strategy_order_id": "",
+          "symbol": "ZECUSDT",
+          "taker_filled_qty": 0,
+          "triggered_at": ""
+        },
+        {
+          "action": "CLOSE",
+          "asset": "bitcoin",
+          "avg_price": 44876.6,
+          "child_client_oids": [
+            "a205c045e8db0a4607a04femd305bc2225fdda8b"
+          ],
+          "child_fills": [
+            {
+              "avg_price": 44876.6,
+              "client_oid": "a205c045e8db0a4607a04femd305bc2225fdda8b",
+              "fee": 0.01346298,
+              "fee_coin": "USDT",
+              "leg_type": "post_only",
+              "notional": 67.3149,
+              "order_id": "1519074786280587264",
+              "qty": 0.0015,
+              "status": "filled"
+            }
+          ],
+          "child_order_ids": [
+            "1519074786280587264"
+          ],
+          "client_oid": "a205c045e8db0a4607a04femd305bc2225fdda8b",
+          "execution_mode": "maker_first",
+          "fee": 0.01346298,
+          "fee_coin": "USDT",
+          "filled_size": 0.0015,
+          "maker_filled_qty": 0.0015,
+          "normalized_stop_loss": null,
+          "notional": 67.3149,
+          "order_id": "1519074786280587264",
+          "position_side": "short",
+          "reason": "",
+          "requested_size": 0.0015,
+          "requested_stop_loss": null,
+          "side": "buy",
+          "status": "filled",
+          "stop_loss": null,
+          "stop_order_type": "",
+          "stop_trigger_by": "",
+          "strategy_order_id": "",
+          "symbol": "BTCUSDT",
+          "taker_filled_qty": 0,
+          "triggered_at": ""
+        }
+      ],
+      "key": "PR2026-12-L106-PURELONG-SMOOTH-G125-M090|2026-11-10|9d5d5199754698696802b1e1eb6bab574b3241158ba3690f7bc35d7fae63b815|2026-12-22",
+      "mode": "execution",
+      "ran_at": "2026-12-22T01:06:14.766487+00:00",
+      "status": "ok",
+      "target_quantities": {}
+    }
+  ],
+  "stop_reconciliation_through": "2026-12-22T01:05:07.596802+00:00",
+  "telegram_sent_at": "2026-12-22T01:06:16.284157+00:00",
+  "telegram_sent_key": "PR2026-12-L106-PURELONG-SMOOTH-G125-M090|2026-11-10|9d5d5199754698696802b1e1eb6bab574b3241158ba3690f7bc35d7fae63b815|2026-12-22",
+  "track_bootstrapped_at": "2026-12-22T01:05:07.596802+00:00"
+}
