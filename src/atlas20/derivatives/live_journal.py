@@ -19,6 +19,13 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from decimal import (
+    ROUND_DOWN,
+    ROUND_HALF_EVEN,
+    ROUND_HALF_UP,
+    Decimal,
+    InvalidOperation,
+)
 from math import fsum, isclose, isfinite
 from pathlib import Path
 from typing import Any
@@ -246,17 +253,84 @@ def _identifiers(trade: Mapping[str, Any], key: str) -> set[str]:
     return set(children).union({parent} if parent else set())
 
 
+def is_venue_quote_quantization(
+    left: float | int | str,  # noqa: PYI041
+    right: float | int | str,  # noqa: PYI041
+    *,
+    min_decimals: int = 2,
+    max_decimals: int = 8,
+    max_abs_diff: float = 0.01,
+    max_rel_diff: float = 2e-3,
+) -> bool:
+    """Whether two quote values differ only by venue decimal quantization."""
+    if (
+        isinstance(min_decimals, bool)
+        or isinstance(max_decimals, bool)
+        or min_decimals < 0
+        or max_decimals < min_decimals
+        or not isfinite(max_abs_diff)
+        or not 0 <= max_abs_diff <= 0.01
+        or not isfinite(max_rel_diff)
+        or not 0 <= max_rel_diff <= 2e-3
+    ):
+        return False
+
+    values: list[Decimal] = []
+    for value in (left, right):
+        if isinstance(value, bool) or not isinstance(value, (float, int, str)):
+            return False
+        try:
+            parsed = Decimal(str(value))
+        except (InvalidOperation, ValueError):
+            return False
+        if not parsed.is_finite() or parsed <= 0:
+            return False
+        values.append(parsed)
+
+    first, second = values
+    try:
+        first_float = float(first)
+        second_float = float(second)
+        diff_float = abs(float(first - second))
+    except (OverflowError, ValueError):
+        return False
+    if not all(isfinite(value) for value in (first_float, second_float, diff_float)):
+        return False
+    larger_float = max(first_float, second_float)
+    if diff_float <= max(1e-6, larger_float * 1e-8):
+        return True
+    if diff_float > max_abs_diff + 1e-12 or diff_float / larger_float > max_rel_diff:
+        return False
+
+    for decimals in range(min_decimals, max_decimals + 1):
+        quantum = Decimal(1).scaleb(-decimals)
+        for exact, less_precise in ((first, second), (second, first)):
+            for rounding in (ROUND_DOWN, ROUND_HALF_UP, ROUND_HALF_EVEN):
+                try:
+                    if exact == less_precise.quantize(quantum, rounding=rounding):
+                        return True
+                except InvalidOperation:
+                    continue
+    return False
+
+
 def check_child_notional(child: Mapping[str, Any], *, price_tick: float | None = None) -> float:
-    """The exchange can truncate a VWAP by up to one venue price tick."""
-    qty = _number(child.get("qty"), "child qty", positive=True)
-    price = _number(child.get("avg_price"), "child avg_price", positive=True)
+    """Validate a child quote against its exact quantity-price product."""
+    raw_qty = child.get("qty")
+    raw_price = child.get("avg_price")
+    qty = _number(raw_qty, "child qty", positive=True)
+    price = _number(raw_price, "child avg_price", positive=True)
     value = _number(child.get("notional"), "child notional", positive=True)
     tick = _number(child.get("price_tick", 0.0) if price_tick is None else price_tick, "child price tick")
-    # Pre-tick receipts store a truncated VWAP and a separately reported
-    # quote value (e.g. 0.092 * 607.09 vs 55.8522). Permit at most one
-    # 0.0001 USDT unit there, still bounded by two parts per million.
-    legacy = min(0.0001, value * 2e-6) if price_tick is None and "price_tick" not in child else 0.0
-    if tick < 0 or tick > price or abs(value - qty * price) > max(1e-6, qty * tick + 1e-9, value * 1e-8, legacy):
+    try:
+        exact_notional = Decimal(str(raw_qty)) * Decimal(str(raw_price))
+    except (InvalidOperation, ValueError, TypeError):
+        raise ValueError("journal child notional conflicts with quantity and price") from None
+    if not exact_notional.is_finite() or exact_notional <= 0 or tick < 0 or tick > price:
+        raise ValueError("journal child notional conflicts with quantity and price")
+    tick_tolerance = qty * tick + 1e-9
+    within_price_tick = abs(value - float(exact_notional)) <= tick_tolerance
+    if not is_venue_quote_quantization(value, str(exact_notional)) and not within_price_tick:
         raise ValueError("journal child notional conflicts with quantity and price")
     return value
 

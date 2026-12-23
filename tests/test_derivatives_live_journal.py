@@ -12,6 +12,8 @@ from atlas20.derivatives.live_journal import (
     JOURNAL_COLUMNS,
     JournalEntry,
     append_capital_flow,
+    check_child_notional,
+    is_venue_quote_quantization,
     latest_position_quantities,
     latest_row,
     load_capital_flows,
@@ -46,6 +48,81 @@ def _entry(date: str, equity: float, day_pnl: float | None, **kwargs) -> Journal
         }]),
         notes=kwargs.get("notes", []),
     )
+
+
+@pytest.mark.parametrize(
+    "exact,quantized",
+    [
+        ("55.8526857", "55.85"),
+        ("55.8526857", "55.852"),
+        ("55.8526857", "55.853"),
+        ("55.8526857", "55.8526"),
+        ("55.8526857", "55.8527"),
+        ("55.8526857", "55.85268"),
+        ("55.8526857", "55.85269"),
+        ("55.8526857", "55.852685"),
+        ("55.8526857", "55.852686"),
+    ],
+)
+def test_check_child_notional_accepts_venue_quote_decimals(exact: str, quantized: str) -> None:
+    child = {"qty": "1", "avg_price": exact, "notional": quantized}
+
+    assert check_child_notional(child) == float(quantized)
+
+
+@pytest.mark.parametrize(
+    "qty,price,notional",
+    [
+        ("1", "55.85228", "55.851"),
+        ("1", "55.85228", "55.86"),
+        ("1", "55.85228", "55.84"),
+        ("1", "55.85228", "55.8"),
+        ("1", "8.0", "8.01"),
+        ("1", "8.0", "99999"),
+    ],
+)
+def test_check_child_notional_rejects_non_quantized_values(
+    qty: str, price: str, notional: str,
+) -> None:
+    child = {"qty": qty, "avg_price": price, "notional": notional}
+
+    with pytest.raises(ValueError, match="notional conflicts"):
+        check_child_notional(child)
+
+
+def test_check_child_notional_keeps_single_price_tick_vwap_bound() -> None:
+    child = {"qty": "0.092", "avg_price": "607.09", "notional": "55.85225"}
+
+    assert check_child_notional(child, price_tick=0.01) == 55.85225
+
+
+@pytest.mark.parametrize(
+    "left,right,accepted",
+    [
+        ("55.85228", "55.8522", True),
+        ("55.85228", "55.8523", True),
+        ("55.85228", "55.852", True),
+        ("55.85228", "55.85", True),
+        ("55.8526", "55.853", True),
+        ("55.856", "55.86", True),
+        ("55.85", "55.851", True),
+        ("55.85228", "55.851", False),
+        ("55.85228", "55.86", False),
+        ("55.85228", "55.84", False),
+        ("55.85228", "55.8", False),
+        ("8.0", "8.01", False),
+        ("8.0", "99999.0", False),
+        (True, "8.0", False),
+        ("Infinity", "8.0", False),
+        ("0", "8.0", False),
+    ],
+)
+def test_is_venue_quote_quantization_is_symmetric_and_bounded(left, right, accepted) -> None:
+    assert is_venue_quote_quantization(left, right) is accepted
+
+
+def test_is_venue_quote_quantization_does_not_allow_widened_relative_limit() -> None:
+    assert not is_venue_quote_quantization("1.0", "1.009", max_rel_diff=1.0)
 
 
 def test_missing_journal_is_an_empty_frame(tmp_path: Path) -> None:

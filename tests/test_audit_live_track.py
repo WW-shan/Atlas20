@@ -9,6 +9,7 @@ import pytest
 from atlas20.derivatives.execution import ContractSpec
 from atlas20.derivatives.live_journal import (
     JournalEntry,
+    is_venue_quote_quantization,
     latest_short_quantities,
     protected_short_stops,
     protected_short_symbols,
@@ -16,6 +17,7 @@ from atlas20.derivatives.live_journal import (
 from scripts.audit_live_track import (
     _active_event_is_delayed,
     _active_event_state_issues,
+    _child_notional_matches_venue,
     _event_quantity_history_issues,
     _event_quantity_issues,
     _execution_floor_issue,
@@ -2876,26 +2878,109 @@ def test_venue_trade_must_match_order_identity_even_if_numbers_coincide(field, b
     assert _trade_mismatch(trade, {**venue, field: bad})
 
 
+@pytest.mark.parametrize(
+    "decimals,truncated,rounded",
+    [
+        (2, "55.85", "55.85"),
+        (3, "55.852", "55.853"),
+        (4, "55.8526", "55.8527"),
+        (5, "55.85268", "55.85269"),
+        (6, "55.852685", "55.852686"),
+    ],
+)
+@pytest.mark.parametrize("recorded_first", [True, False])
+@pytest.mark.parametrize("quantized_value", ["truncated", "rounded"])
+def test_child_notional_reconciles_venue_quantization_in_both_directions(
+    decimals: int,
+    truncated: str,
+    rounded: str,
+    recorded_first: bool,
+    quantized_value: str,
+) -> None:
+    exact = "55.8526857"
+    quantized = truncated if quantized_value == "truncated" else rounded
+    assert len(quantized.partition(".")[2]) == decimals
+    recorded, history = (quantized, exact) if recorded_first else (exact, quantized)
+    child = {"notional": recorded}
+    venue = {"cumExecQty": "1", "avgPrice": exact, "cumExecValue": history}
+
+    assert _child_notional_matches_venue(child, venue)
+
+
+@pytest.mark.parametrize(
+    "left,right,accepted",
+    [
+        ("55.85228", "55.8522", True),
+        ("55.85228", "55.8523", True),
+        ("55.85228", "55.852", True),
+        ("55.85228", "55.85", True),
+        ("55.8526", "55.853", True),
+        ("55.856", "55.86", True),
+        ("55.85", "55.85228", True),
+        ("55.852", "55.85228", True),
+        ("55.85", "55.851", True),
+        (8, "8.0", True),
+        ("55.85228", "55.851", False),
+        ("55.85228", "55.86", False),
+        ("55.85228", "55.84", False),
+        ("55.85228", "55.8", False),
+        ("8.0", "8.01", False),
+        ("8.0", "99999", False),
+        (True, "8.0", False),
+        ("NaN", "8.0", False),
+    ],
+)
+def test_shared_quote_quantization_helper_is_symmetric_and_bounded(left, right, accepted) -> None:
+    assert is_venue_quote_quantization(left, right) is accepted
+
+
+@pytest.mark.parametrize(
+    "qty,price,recorded,history,accepted",
+    [
+        ("0.092", "607.09", "55.8522", "55.85228", True),
+        ("0.092", "607.09", "55.8523", "55.85228", True),
+        ("0.092", "607.09", "55.852", "55.85228", True),
+        ("0.092", "607.09", "55.85", "55.85228", True),
+        ("1", "55.85228", "55.851", "55.85", False),
+        ("1", "55.85228", "55.85228", "55.86", False),
+        ("1", "55.85228", "55.85228", "55.84", False),
+        ("1", "55.85228", "55.85228", "55.8", False),
+        ("1", "8.0", "8.0", "8.01", False),
+        ("1", "8.0", "8.0", "99999", False),
+    ],
+)
+def test_child_notional_is_anchored_to_exact_venue_quantity_price(
+    qty: str, price: str, recorded: str, history: str, accepted: bool,
+) -> None:
+    child = {"notional": recorded}
+    venue = {"cumExecQty": qty, "avgPrice": price, "cumExecValue": history}
+
+    assert _child_notional_matches_venue(child, venue) is accepted
+
+
+def test_child_notional_allows_multi_fill_vwap_price_tick_bound() -> None:
+    child = {"notional": "55.85225"}
+    venue = {"cumExecQty": "0.092", "avgPrice": "607.09", "cumExecValue": "55.8523"}
+
+    assert _child_notional_matches_venue(child, venue, price_tick=0.01)
+
+
 @pytest.mark.parametrize("qty,price,recorded,history,accepted", [
-    # 55.8522 is truncation toward zero. Nearest 4dp rounding gives 55.8523.
     pytest.param(0.092, 607.09, 55.8522, "55.85228", True, id="zec-cutover"),
-    (0.01, 501.239, 5.0123, "5.01239", False),
+    (0.01, 501.239, 5.0123, "5.01239", True),
     (0.01, 1.239, 0.0123, "0.01239", False),
     (0.092, 607.09, 55.85228, "55.85228", True),
-    (0.092, 607.09, 55.8523, "55.85228", True),
     (8, 1, 99999.0, "8.0", False),
-    (8, 1, 8.0, "8.00005", False),
-    (0.092, 607.09, 55.8500, "55.85228", False),
-    (0.092, 607.09, 55.86, "55.85228", False),
-    (0.092, 607.09, 55.8520, "55.85228", False),
-    (0.092, 607.09, 55.85233, "55.85228", True),
-    (0.092, 607.09, 55.85225, "55.85228", True),
+    (8, 1, 8.0, "8.00005", True),
+    (0.092, 607.09, 55.8520, "55.85228", True),
+    (0.092, 607.09, 55.85233, "55.85228", False),
+    (0.092, 607.09, 55.85225, "55.85228", False),
     (1, 1, 0.0, "0", False),
     (1, 1, -1.0, "-1", False),
     (1, 1, float("nan"), "1", False),
     (1, 1, 1.0, "inf", False),
 ])
-def test_child_notional_reconciles_with_bitget_quote_tolerance(
+def test_child_notional_reconciliation_checks_quantization_and_exact_venue_product(
     qty, price, recorded, history, accepted,
 ) -> None:
     order_id = "1519074757356666880"

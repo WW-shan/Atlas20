@@ -27,6 +27,7 @@ import argparse
 import hashlib
 from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal, InvalidOperation
 from math import fsum, isfinite, ulp
 import json
 from pathlib import Path
@@ -78,6 +79,7 @@ from atlas20.derivatives.live_journal import (  # noqa: E402
     check_child_notional,
     DEFAULT_CAPITAL_FLOWS_FILE,
     effective_event_target_quantities,
+    is_venue_quote_quantization,
     load_journal,
     net_capital_flow,
     protected_short_stops,
@@ -1622,18 +1624,53 @@ def _unjournaled_order_ids(
     return sorted(set(missing))
 
 
-def _child_notional_matches_venue(child: Mapping[str, Any], venue: Mapping[str, Any]) -> bool:
-    venue_issue = _finite_number_issue(venue.get("cumExecValue"), "cumExecValue")
-    child_issue = _finite_number_issue(child.get("notional"), "child notional")
-    if venue_issue is not None or child_issue is not None:
+def _child_notional_matches_venue(
+    child: Mapping[str, Any],
+    venue: Mapping[str, Any],
+    *,
+    price_tick: float | None = None,
+) -> bool:
+    history_raw = venue.get("cumExecValue")
+    recorded_raw = child.get("notional")
+    if not is_venue_quote_quantization(recorded_raw, history_raw):
         return False
-    history = float(venue["cumExecValue"])
-    recorded = float(child["notional"])
-    if history <= 0 or recorded <= 0:
+    history = float(history_raw)
+    recorded = float(recorded_raw)
+    if abs(history - recorded) <= 1e-6:
+        return True
+    if (
+        _finite_number_issue(venue.get("cumExecQty"), "cumExecQty") is not None
+        or _finite_number_issue(venue.get("avgPrice"), "avgPrice") is not None
+    ):
         return False
-    standard_tolerance = max(1e-6, history * 1e-8)
-    bitget_quote_tolerance = min(0.0001, history * 2e-6)
-    return abs(history - recorded) <= max(standard_tolerance, bitget_quote_tolerance)
+    if float(venue["cumExecQty"]) <= 0 or float(venue["avgPrice"]) <= 0:
+        return False
+    try:
+        venue_qty = Decimal(str(venue["cumExecQty"]))
+        venue_price = Decimal(str(venue["avgPrice"]))
+        history_value = Decimal(str(history_raw))
+        recorded_value = Decimal(str(recorded_raw))
+        exact_venue = venue_qty * venue_price
+    except (InvalidOperation, TypeError, ValueError):
+        return False
+    if not exact_venue.is_finite() or exact_venue <= 0:
+        return False
+
+    tick_tolerance: Decimal | None = None
+    if price_tick is not None:
+        if _finite_number_issue(price_tick, "price tick") is not None or price_tick < 0:
+            return False
+        try:
+            tick_tolerance = venue_qty * Decimal(str(price_tick)) + Decimal("1e-9")
+        except (InvalidOperation, TypeError, ValueError):
+            return False
+
+    recorded_matches = is_venue_quote_quantization(recorded_raw, str(exact_venue))
+    history_matches = is_venue_quote_quantization(history_raw, str(exact_venue))
+    if tick_tolerance is not None:
+        recorded_matches = recorded_matches or abs(recorded_value - exact_venue) <= tick_tolerance
+        history_matches = history_matches or abs(history_value - exact_venue) <= tick_tolerance
+    return recorded_matches and history_matches
 
 
 def _venue_order_reconciliation(
@@ -1763,10 +1800,14 @@ def _venue_order_reconciliation(
                 if flag_missing_recent:
                     missing_ids.append(c_id)
                 continue
-            if not _child_notional_matches_venue(child, venue_child):
-                mismatches.append(f"{parent_id}[child {c_id}]: notional differs from venue cumExecValue")
             c_sym = str(venue_child.get("symbol") or symbol).upper()
             c_spec = specs_by_symbol.get(c_sym)
+            if not _child_notional_matches_venue(
+                child,
+                venue_child,
+                price_tick=(c_spec.price_multiplier if c_spec is not None else None),
+            ):
+                mismatches.append(f"{parent_id}[child {c_id}]: notional differs from venue cumExecValue")
             c_mismatch = _trade_mismatch(
                 {**child, **{k: trade[k] for k in ("symbol", "side", "position_side") if k in trade}},
                 venue_child,
