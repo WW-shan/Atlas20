@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
+import pytest
 
 from atlas20.derivatives import data_audit
 from atlas20.derivatives.data_audit import audit_derivatives_data
@@ -209,6 +210,301 @@ def test_valid_fixture_passes_and_has_a_stable_fingerprint(tmp_path: Path) -> No
     assert first.hard_failures == []
     assert first.provenance["fingerprint"] == second.provenance["fingerprint"]
     assert first.provenance["fingerprint"].startswith("sha256:")
+
+
+@pytest.mark.parametrize("issue", ["hash-unavailable", "replaced-during-audit"])
+def test_audit_requires_stable_input_files_and_complete_hashes(tmp_path, monkeypatch, issue):
+    paths = _prefill_snapshot(tmp_path)
+    market = paths["raw"] / "candles" / "BTCUSDT_market.csv"
+    original = data_audit._file_sha256
+
+    def hash_file(path, *, cache=None):
+        if path == market:
+            if issue == "hash-unavailable":
+                return None
+            market.write_text("open_time,open,high,low,close\n")
+        return original(path, cache=cache)
+
+    monkeypatch.setattr(data_audit, "_file_sha256", hash_file)
+    report = _audit(paths)
+    assert not report.passed
+    assert any("provenance" in item for item in report.hard_failures)
+
+
+@pytest.mark.parametrize("malformed", ["{", "[]"])
+def test_a_present_but_malformed_manifest_cannot_disable_the_market_gate(tmp_path, malformed):
+    paths = _fixture(tmp_path)
+    paths["manifest"].write_text(malformed)
+    report = _audit(paths)
+    assert not report.passed
+    assert any("manifest" in item for item in report.hard_failures)
+
+
+def test_snapshot_interval_cache_detects_same_size_backdated_revisions(tmp_path):
+    import os
+    from atlas20.derivatives.funding_cadence import load_snapshot_funding_intervals
+
+    path = tmp_path / "contracts.json"
+    path.write_text('[{"symbol": "BTCUSDT", "fundInterval": "4"}]')
+    original = path.stat()
+    assert load_snapshot_funding_intervals(tmp_path)["BTCUSDT"] == {4.0}
+    path.write_text(path.read_text().replace('"4"', '"8"'))
+    os.utime(path, ns=(original.st_atime_ns, original.st_mtime_ns))
+    assert load_snapshot_funding_intervals(tmp_path)["BTCUSDT"] == {8.0}
+
+
+@pytest.mark.parametrize("historical", [False, True])
+@pytest.mark.parametrize(
+    ("series", "failure"),
+    [
+        ("panel", "panel."),
+        ("mark", "marks.bitcoin."),
+        ("market", "marks.bitcoin.market."),
+    ],
+)
+def test_header_only_csv_cannot_satisfy_completed_day_audit(
+    tmp_path: Path, series: str, failure: str, historical: bool
+) -> None:
+    paths = _fixture(tmp_path)
+    candles = paths["raw"] / "candles"
+    mark = candles / "BTCUSDT_mark.csv"
+    market = candles / "BTCUSDT_market.csv"
+    market.write_bytes(mark.read_bytes())
+    path = {"panel": paths["panel"], "mark": mark, "market": market}[series]
+    pd.read_csv(path, nrows=0).to_csv(path, index=False)
+    cache = data_audit.GateSafeAuditCache()
+    for _ in range(2):
+        report = _audit(
+            paths,
+            require_market_candles=True,
+            historical_panel_day=pd.Timestamp("2026-11-13").date() if historical else None,
+            cache=cache,
+        )
+        assert not report.passed
+        assert any(item.startswith(failure) for item in report.hard_failures)
+
+
+@pytest.mark.parametrize("historical", [False, True])
+def test_a_previous_observation_before_the_recent_window_exposes_a_gap(
+    tmp_path: Path, historical: bool
+) -> None:
+    paths = _fixture(tmp_path)
+    path = paths["raw"] / "candles" / "BTCUSDT_mark.csv"
+    frame = pd.read_csv(path).iloc[[0, -3, -2, -1]].copy()
+    frame.iloc[0, 0] = "2026-11-10T00:00:00+00:00"
+    frame.to_csv(path, index=False)
+    report = _audit(
+        paths,
+        historical_panel_day=pd.Timestamp("2026-11-13").date() if historical else None,
+    )
+    assert not report.passed
+    assert any("marks.bitcoin.recent_gap" in item for item in report.hard_failures)
+
+
+def test_single_funding_print_cannot_hide_a_due_settlement(tmp_path: Path) -> None:
+    paths = _fixture(tmp_path)
+    path = paths["raw"] / "funding" / "bitcoin.csv"
+    frame = pd.read_csv(path).tail(1)
+    frame.to_csv(path, index=False)
+    manifest_path = paths["raw"] / "funding_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["bitcoin"].update(first=manifest["bitcoin"]["last"], rows=1)
+    manifest_path.write_text(json.dumps(manifest))
+    publication_path = paths["raw"] / "funding_publication.json"
+    publication = json.loads(publication_path.read_text())
+    publication["assets"]["bitcoin"]["funding_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+    publication_path.write_text(json.dumps(publication))
+
+    report = _audit(paths, required_funding_assets={"bitcoin"})
+    assert not report.passed
+    assert any("funding.bitcoin.settlement_coverage" in item for item in report.hard_failures)
+
+    # A new listing with no second settlement due yet is eligible.
+    fresh = _audit(paths, required_funding_assets={"bitcoin"}, required_through=datetime(
+        2026, 11, 13, 23, 0, tzinfo=timezone.utc
+    ))
+    assert fresh.passed, fresh.hard_failures
+
+
+def test_unmapped_required_funding_asset_is_not_silently_skipped(tmp_path: Path) -> None:
+    report = _audit(_fixture(tmp_path), required_funding_assets={"ethereum"})
+    assert not report.passed
+    assert any("ethereum" in item and "funding" in item for item in report.hard_failures)
+
+
+def test_explicit_funding_list_cannot_exclude_a_required_short(tmp_path: Path) -> None:
+    report = _audit(_fixture(tmp_path), required_short_assets={"bitcoin"}, required_funding_assets=set())
+    assert not report.passed
+    assert any("funding.bitcoin.settlement_coverage" in item for item in report.hard_failures)
+
+
+def test_funding_symbol_must_be_present_on_every_row(tmp_path: Path) -> None:
+    paths = _fixture(tmp_path)
+    path = paths["raw"] / "funding" / "bitcoin.csv"
+    frame = pd.read_csv(path)
+    frame.loc[2, "symbol"] = ""
+    frame.to_csv(path, index=False)
+    report = _audit(paths)
+    assert not report.passed
+    assert any("funding.bitcoin.symbol" in item for item in report.hard_failures)
+
+
+def _prefill_snapshot(tmp_path: Path) -> dict[str, Path]:
+    paths = _fixture(tmp_path)
+    raw = paths["raw"]
+    mark = raw / "candles" / "BTCUSDT_mark.csv"
+    pd.read_csv(mark).iloc[:-2].to_csv(mark, index=False)
+    (mark.parent / "BTCUSDT_market.csv").write_bytes(mark.read_bytes())
+    paths["manifest"].write_text(json.dumps({
+        "fill_price_source": "bitget_market_1h_open", "final_execution_provisional": True,
+    }))
+    funding = raw / "funding" / "bitcoin.csv"
+    rates = pd.read_csv(funding)
+    rates.loc[len(rates)] = ["BTCUSDT", "2026-11-14T00:00:00Z", 0.0001]
+    rates.to_csv(funding, index=False)
+    manifest_path = raw / "funding_manifest.json"
+    manifest = json.loads(manifest_path.read_text())
+    manifest["bitcoin"].update(last="2026-11-14T00:00:00Z", rows=len(rates))
+    manifest_path.write_text(json.dumps(manifest))
+    pub = raw / "funding_publication.json"
+    publication = json.loads(pub.read_text())
+    publication["assets"]["bitcoin"].update(
+        funding_last="2026-11-14T00:00:00Z", history_last="2026-11-14T00:00:00Z",
+        current_settlement_time="2026-11-14T00:00:00Z", verified_at="2026-11-14T00:17:00Z",
+        current_request_time="2026-11-14T00:17:00Z", history_request_time="2026-11-14T00:17:00Z",
+        funding_sha256=hashlib.sha256(funding.read_bytes()).hexdigest(),
+        publication_lag_seconds=1020.0, history_lag_seconds=1020.0,
+    )
+    pub.write_text(json.dumps(publication))
+    return paths
+
+
+def test_recovered_funding_proof_uses_its_own_observation_clock(tmp_path: Path) -> None:
+    from scripts.recover_ready_snapshot import reverify_funding
+
+    paths = _prefill_snapshot(tmp_path)
+    raw = paths["raw"]
+    path = raw / "funding" / "bitcoin.csv"
+    history = pd.read_csv(path)
+    history["funding_time"] = pd.to_datetime(history["funding_time"], utc=True, format="mixed")
+    history.to_csv(path, index=False)
+    cutoff = pd.Timestamp("2026-11-14T01:05Z")
+    recovery = pd.Timestamp("2026-11-15T05:00Z")
+
+    class Venue:
+        last_request_time_ms = int(recovery.timestamp() * 1000)
+
+        def fetch_funding_history(self, symbol: str):
+            return history.copy()
+
+        def fetch_funding_time(self, symbol: str):
+            return {"ratePeriod": "8"}
+
+    _, proof, entry = reverify_funding(
+        client=Venue(), path=path, coin_id="bitcoin", symbol="BTCUSDT", cutoff=cutoff,
+        observed_at=recovery, declared_interval_hours=8.0,
+    )
+    (raw / "funding_manifest.json").write_text(json.dumps({"bitcoin": entry}))
+    (raw / "funding_publication.json").write_text(json.dumps({"assets": {"bitcoin": proof}}))
+
+    def audit_at(observation: pd.Timestamp):
+        return audit_derivatives_data(
+            raw, paths["panel"], paths["symbol_map"], paths["manifest"], min_panel_assets=1,
+            now=cutoff.to_pydatetime(), publication_now=observation.to_pydatetime(),
+            expected_panel_day=pd.Timestamp("2026-11-13").date(), required_funding_assets={"bitcoin"},
+        )
+
+    report = audit_at(recovery)
+    assert report.passed, report.hard_failures
+    assert any("publication_time" in item for item in audit_at(cutoff).hard_failures)
+
+
+@pytest.mark.parametrize("cash", [True, False])
+def test_frozen_prefill_at_execution_preserves_identity_and_rejects_old_fill_gaps(
+    tmp_path: Path, cash: bool
+) -> None:
+    paths = _prefill_snapshot(tmp_path)
+    prepared = datetime(2026, 11, 14, 0, 18, tzinfo=timezone.utc)
+    execution = datetime(2026, 11, 14, 1, 5, tzinfo=timezone.utc)
+    assets = set() if cash else {"bitcoin"}
+    cache = data_audit.GateSafeAuditCache()
+
+    def audit(at: datetime):
+        return audit_derivatives_data(
+            paths["raw"], paths["panel"], paths["symbol_map"], paths["manifest"],
+            now=at, publication_now=at, min_panel_assets=1, cache=cache,
+            required_through=execution if at < execution else None,
+            required_leverage=4.0, required_leverage_assets=assets, required_funding_assets=assets,
+        )
+
+    first, second = audit(prepared), audit(execution)
+    assert first.passed and second.passed, (first.hard_failures, second.hard_failures)
+    assert first.provenance == second.provenance
+    market = paths["raw"] / "candles" / "BTCUSDT_market.csv"
+    pd.read_csv(market).drop(index=1).to_csv(market, index=False)
+    assert not audit(execution).passed
+
+
+@pytest.mark.parametrize("bad", ["symbol", "tail", "source-time"])
+def test_publication_requires_venue_observation_of_the_actual_contract_and_tail(
+    tmp_path: Path, bad: str
+) -> None:
+    paths = _prefill_snapshot(tmp_path)
+    pub = paths["raw"] / "funding_publication.json"
+    publication = json.loads(pub.read_text())
+    entry = publication["assets"]["bitcoin"]
+    if bad == "symbol":
+        entry.update(symbol="ETHUSDT")
+    elif bad == "tail":
+        entry.update(history_last="2026-11-13T16:00Z", current_settlement_time="2026-11-13T16:00Z")
+    else:
+        entry.update(history_request_time="2026-11-13T23:59Z", current_request_time=None)
+    pub.write_text(json.dumps(publication))
+    report = _audit(paths, required_funding_assets={"bitcoin"})
+    assert not report.passed
+    assert any("publication" in item for item in report.hard_failures)
+
+
+def test_historical_gap_is_measured_relative_to_requested_day(tmp_path: Path) -> None:
+    paths = _fixture(tmp_path)
+    mark = paths["raw"] / "candles" / "BTCUSDT_mark.csv"
+    frame = pd.read_csv(mark)
+    future = pd.concat([frame] * 2, ignore_index=True)
+    future["open_time"] = pd.date_range("2026-11-14T02:00:00Z", periods=len(future), freq="h")
+    pd.concat([frame.drop(index=5), future], ignore_index=True).to_csv(mark, index=False)
+    report = audit_derivatives_data(
+        paths["raw"], paths["panel"], paths["symbol_map"],
+        now=datetime(2026, 11, 18, 1, 5, tzinfo=timezone.utc), min_panel_assets=1,
+        historical_panel_day=pd.Timestamp("2026-11-13").date(),
+    )
+    assert not report.passed
+    assert any("marks.bitcoin.recent_gap" in item for item in report.hard_failures)
+
+
+def test_partial_funding_manifest_cannot_hide_a_truncated_head(tmp_path: Path) -> None:
+    paths = _fixture(tmp_path)
+    path = paths["raw"] / "funding" / "bitcoin.csv"
+    pd.read_csv(path).iloc[1:].to_csv(path, index=False)
+    report = _audit(paths)
+    assert not report.passed
+    assert any("funding.bitcoin.manifest_matches" in item for item in report.hard_failures)
+
+
+def test_top50_prefill_requires_the_0000_settlement_for_the_0105_execution(tmp_path: Path) -> None:
+    from atlas20.derivatives.top50_readiness import audit_selected_top50, select_executable_top50
+
+    paths = _fixture(tmp_path)
+    mark = paths["raw"] / "candles" / "BTCUSDT_mark.csv"
+    pd.read_csv(mark).iloc[:-2].to_csv(mark, index=False)
+    ranked = pd.DataFrame([{"coin_id": "bitcoin", "symbol": "BTC", "universe_rank": 1}])
+    selection = select_executable_top50(
+        ranked, pd.read_csv(paths["symbol_map"]), as_of=pd.Timestamp("2026-11-13").date(), size=1
+    )
+    result = audit_selected_top50(
+        raw_dir=paths["raw"], scoped_panel=paths["panel"], scoped_symbol_map=paths["symbol_map"],
+        selection=selection, now=pd.Timestamp("2026-11-14T00:18Z"),
+    )
+    assert any("funding.bitcoin.settlement_coverage" in item for item in result.hard_failures)
 
 
 def test_funding_csv_bytes_are_part_of_the_provenance_fingerprint(
@@ -844,6 +1140,24 @@ def test_required_leverage_is_checked_for_every_target_asset(tmp_path: Path) -> 
     )
 
 
+@pytest.mark.parametrize('content', [
+    None, 'signal_date,asset\n', 'signal_date,asset,target_weight\n2026-12-20,bitcoin,NaN\n',
+    'signal_date,asset,target_weight\n2026-12-20,bitcoin,0.2\nbad,near,0.2\n',
+    'signal_date,asset,target_weight\n2026-12-20,bitcoin,0.2\n2026-12-20,BITCOIN,0.2\n',
+    'signal_date,asset,target_weight\n0,bitcoin,0.1\n',
+])
+def test_malformed_target_evidence_is_not_a_cash_book(tmp_path, content) -> None:
+    from scripts.audit_derivatives_data import _target_assets
+
+    path = tmp_path / 'targets.csv'
+    if content is not None:
+        path.write_text(content)
+    with pytest.raises(SystemExit, match='targets file'):
+        _target_assets(path)
+    path.write_text('signal_date,asset,target_weight\n')
+    assert _target_assets(path) == set()
+
+
 def test_target_asset_reader_covers_latest_longs_and_shorts_separately(tmp_path: Path) -> None:
     from scripts.audit_derivatives_data import _required_short_assets, _target_assets
 
@@ -1148,6 +1462,18 @@ def test_publication_evidence_rejects_a_current_rate_conflict(
         "funding.bitcoin.publication_rate" in item
         for item in report.hard_failures
     )
+
+
+def test_current_publication_cannot_certify_an_absent_funding_rate(tmp_path: Path) -> None:
+    paths = _fixture(tmp_path)
+    path = paths["raw"] / "funding_publication.json"
+    publication = json.loads(path.read_text())
+    entry = publication["assets"]["bitcoin"]
+    entry.update(latest_source="current_fund_rate", current_funding_rate=None, rate_relation="fallback")
+    path.write_text(json.dumps(publication))
+    report = _audit(paths, required_funding_assets={"bitcoin"})
+    assert not report.passed
+    assert any("funding.bitcoin.publication" in item for item in report.hard_failures)
 
 
 def test_publication_evidence_must_match_the_funding_file_hash(tmp_path: Path) -> None:
@@ -1648,3 +1974,76 @@ def test_audit_cli_target_assets_ignore_flat_close_rows(tmp_path: Path) -> None:
 
     assert _target_assets(targets) == {"bitcoin", "ripple"}
     assert _required_short_assets(targets) == {"ripple"}
+
+
+def test_provenance_uses_project_path_for_symlinked_data(tmp_path, monkeypatch):
+    from atlas20.derivatives.data_audit import _provenance_name
+
+    project = tmp_path / "project"
+    project.mkdir()
+    external = tmp_path / "storage"
+    external.mkdir()
+    (project / "data").symlink_to(external, target_is_directory=True)
+    monkeypatch.chdir(project)
+    assert _provenance_name(project / "data/processed/panel_daily.csv", project / "data/raw") == "data/processed/panel_daily.csv"
+    assert _provenance_name(project / "data/raw/symbol_map.csv", external / "raw") == "symbol_map.csv"
+
+
+@pytest.mark.parametrize("source", ["unreferenced", "ready", "target", "traded"])
+def test_rwa_scope_includes_ready_and_previously_traded_assets(tmp_path, source):
+    paths = _fixture(tmp_path)
+    file = paths["raw"] / "contracts.json"
+    file.write_text(json.dumps([dict(json.loads(file.read_text())[0], isRwa=" YES ")]))
+    if source == "ready":
+        paths["manifest"].write_text(json.dumps({"executable_universe": {"members": [{"coin_id": "bitcoin"}]}}))
+    if source == "traded":
+        (paths["raw"] / "oos_trades.csv").write_text("asset,quantity\nbitcoin,2\n")
+        paths["manifest"].write_text("{}")
+    report = _audit(paths, required_leverage_assets={"bitcoin"} if source == "target" else set())
+    assert any("RWA" in item for item in report.hard_failures) == (source != "unreferenced")
+    if source == "unreferenced":
+        assert report.passed
+
+
+@pytest.mark.parametrize(("price", "valid"), [(50, True), (200, True), (49.9, False), (200.1, False)])
+def test_executable_market_price_ratio_uses_completed_day_and_inclusive_bounds(tmp_path, price, valid):
+    paths = _fixture(tmp_path)
+    panel = pd.read_csv(paths["panel"])
+    panel.loc[panel.coin_id == "bitcoin", "price"] = price
+    panel.to_csv(paths["panel"], index=False)
+    report = _audit(paths, required_leverage_assets={"bitcoin"})
+    assert any("price_ratio" in issue for issue in report.hard_failures) == (not valid)
+    assert _audit(paths, required_leverage_assets={"bitcoin"}, price_ratio_bounds=(0.4, 2.5)).passed
+
+
+def test_refresh_error_preserves_unrelated_coverage_but_gates_required_asset(tmp_path):
+    paths = _fixture(tmp_path)
+    manifest = paths["raw"] / "funding_manifest.json"
+    entry = json.loads(manifest.read_text())
+    entry["bitcoin"]["refresh_error"] = "funding history could not be restored"
+    manifest.write_text(json.dumps(entry))
+    (paths["raw"] / "funding" / "bitcoin.csv").unlink()
+    assert _audit(paths).passed
+    assert any("refresh" in issue for issue in _audit(paths, required_funding_assets={"bitcoin"}).hard_failures)
+
+
+def test_funding_recovery_error_blocks_a_ready_member_even_when_target_is_cash(tmp_path):
+    paths = _fixture(tmp_path)
+    paths['manifest'].write_text(json.dumps({'executable_universe': {'members': [{'coin_id': 'bitcoin'}]}}))
+    manifest = paths['raw'] / 'funding_manifest.json'
+    entry = json.loads(manifest.read_text())
+    entry['bitcoin']['refresh_error'] = 'funding history could not be restored'
+    manifest.write_text(json.dumps(entry))
+    assert any('refresh' in issue for issue in _audit(paths).hard_failures)
+
+
+def test_ready_member_cannot_silently_switch_a_frozen_rwa_to_the_crypto_record(tmp_path):
+    paths = _fixture(tmp_path)
+    paths['manifest'].write_text(json.dumps({'executable_universe': {'members': [
+        {'coin_id': 'bitcoin', 'bitget_symbol': 'STOCKUSDT'},
+    ]}}))
+    file = paths['raw'] / 'contracts.json'
+    contracts = json.loads(file.read_text())
+    contracts.append(dict(contracts[0], symbol='STOCKUSDT', isRwa='YES'))
+    file.write_text(json.dumps(contracts))
+    assert any('STOCKUSDT' in issue for issue in _audit(paths).hard_failures)

@@ -10,6 +10,7 @@ without real supply history remains unrankable.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 import pandas as pd
@@ -22,8 +23,13 @@ class ValidationResult:
     """Outcome of the data sufficiency check for one asset."""
 
     passed: bool
-    summary: dict
+    summary: dict[str, Any]
     history: pd.DataFrame
+
+
+def utc_days(values: pd.Series) -> pd.Series:
+    """Convert mixed provider instants to timezone-naive UTC calendar days."""
+    return pd.to_datetime(values, errors="coerce", utc=True, format="mixed").dt.tz_convert(None).dt.normalize()
 
 
 def summarize_market_history(
@@ -46,7 +52,7 @@ def summarize_market_history(
         frame[column] = pd.to_numeric(frame[column], errors="coerce")
     if "date" not in frame.columns:
         frame["date"] = pd.NaT
-    frame["date"] = pd.to_datetime(frame["date"]).dt.normalize()
+    frame["date"] = utc_days(frame["date"])
 
     frame = frame.dropna(subset=["date"])
     frame = frame[frame["price"] > 0]

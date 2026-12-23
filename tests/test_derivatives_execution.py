@@ -37,6 +37,41 @@ def _position(asset: str = "near", *, size: float, entry: float, mark: float, ma
     )
 
 
+@pytest.mark.parametrize("ask, collar", [(1.02, 0), (1.02, 15), (1.00, 200)])
+def test_long_plan_reserves_executable_book_and_collar_without_repricing_signal(
+    ask: float, collar: float,
+) -> None:
+    spec = _spec(price_multiplier=0.0001, price_precision=4)
+    plan = build_execution_plan(
+        AccountState(equity=500, available_margin=500), {"near": 1.25}, {"near": spec}, {"near": 1.0},
+        leverage=4, max_margin_utilization=0.9, max_gross_multiple=1.25, max_gross_exposure=625,
+        taker_fee_rate=0.002, mark_prices={"near": 1.0},
+        long_ask_prices={"near": ask}, ioc_collar_bps=collar,
+    )
+    [order] = plan.orders
+    ceiling = spec.round_up_price(ask * (1 + collar / 10_000))
+    loss = max(ask * 1.002, ceiling * 1.0006) - 1
+    assert order.size <= 1.25 * (500 - order.size * loss)
+    assert order.size + 1 > 1.25 * (500 - (order.size + 1) * loss)
+    assert order.price == 1
+    assert plan.expected_margin == pytest.approx(order.size * (DEFAULT_MARGIN + ceiling - 1))
+    assert plan.risk_cap_quantities == {"near": order.size}
+
+
+def test_long_ask_changes_the_cash_budget_but_preserves_frozen_quantity_when_funded() -> None:
+    def plan(available: float):
+        return build_execution_plan(
+            AccountState(equity=500, available_margin=available), {"near": 0.1}, {"near": _spec()},
+            {"near": 1.0}, leverage=4, max_gross_multiple=1.25, max_margin_utilization=0.90,
+            taker_fee_rate=0.002, target_quantities={"near": 100}, long_ask_prices={"near": 1.02},
+        )
+
+    assert plan(500).orders[0].size == 100
+    limited = plan(52)
+    assert limited.orders[0].size == 96
+    assert limited.desired_target_notional == {"near": 100}
+
+
 def test_empty_account_opens_the_target_sized_from_live_equity() -> None:
     plan = build_execution_plan(
         AccountState(equity=500.0, available_margin=500.0),
@@ -970,3 +1005,389 @@ def test_available_margin_scale_below_venue_minimum_is_skipped() -> None:
 
     assert plan.orders == []
     assert any("below venue minimum; skipped" in warning for warning in plan.warnings)
+
+
+def test_negative_equity_closes_underwater_positions_without_dividing_by_zero() -> None:
+    plan = build_execution_plan(
+        AccountState(-3, 0, {"near": _position(size=2, entry=5, mark=2, margin=3)}),
+        {"near": 0.1}, {"near": _spec()}, {"near": 2},
+    )
+    assert [(order.action, order.size) for order in plan.orders] == [("CLOSE", 2)]
+    assert plan.expected_margin == 0
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), -float("inf")])
+def test_nonfinite_target_weight_cannot_turn_a_held_asset_into_a_close(value: float) -> None:
+    with pytest.raises(ValueError, match="weight"):
+        build_execution_plan(
+            AccountState(100, 50, {"near": _position(size=10, entry=5, mark=5, margin=26)}),
+            {"near": value}, {"near": _spec()}, {"near": 5},
+        )
+
+
+def test_underwater_same_side_book_is_reduced_to_actual_margin_limit() -> None:
+    # 120 gross fits 1.25x but the 36 loss lifts the required margin to 97.8.
+    for rebalance in (True, False):
+        plan = build_execution_plan(
+            AccountState(100, 40, {"near": _position(size=120, entry=1.30, mark=1, margin=60)}),
+            {"near": 1.2}, {"near": _spec()}, {"near": 1},
+            leverage=4, max_gross_exposure=125, max_margin_utilization=0.90,
+            rebalance_to_target=rebalance,
+        )
+        assert [(order.action, order.size) for order in plan.orders] == [("REDUCE", 10)]
+        assert plan.expected_margin == pytest.approx(89.65)
+
+
+def test_existing_loss_buffer_is_reserved_before_funding_another_open() -> None:
+    plan = build_execution_plan(
+        AccountState(100, 20, {"near": _position(size=10, entry=6, mark=5, margin=25)}),
+        {"near": 0.5, "sol": 0.5}, {"near": _spec(), "sol": _spec("SOLUSDT")},
+        {"near": 5, "sol": 5}, leverage=4, max_margin_utilization=0.90,
+    )
+    # Existing leg needs 10.75. Remaining 9.25 funds 3 SOL at 2.578 each.
+    assert [(order.asset, order.size) for order in plan.orders] == [("sol", 3)]
+    assert plan.desired_target_notional["sol"] == 50
+
+
+def test_fresh_event_forces_minimum_reduction_for_existing_cap_breach() -> None:
+    plan = build_execution_plan(
+        AccountState(100, 40, {"near": _position(size=126, entry=1, mark=1, margin=65)}),
+        {"near": 1.25}, {"near": _spec(min_order_qty=3)}, {"near": 1},
+        max_gross_exposure=125, leverage=4,
+    )
+    # Minimum quantity is 3, the step is 1, so a USD 5 minimum allows a 5-unit trade.
+    assert [(order.action, order.size) for order in plan.orders] == [("REDUCE", 5)]
+    assert plan.expected_gross_notional == 121
+
+
+def test_maintenance_closes_orphan_first_without_shrinking_a_safe_survivor() -> None:
+    positions = {
+        "near": _position(size=100, entry=1, mark=1, margin=51.5),
+        "sol": _position("sol", size=30, entry=1, mark=1, margin=15.45),
+    }
+    plan = build_execution_plan(
+        AccountState(100, 33, positions), {"near": 1.0},
+        {"near": _spec(), "sol": _spec("SOLUSDT")}, {"near": 1, "sol": 1},
+        leverage=4, max_gross_exposure=125, rebalance_to_target=False,
+    )
+    assert [(order.action, order.asset) for order in plan.orders] == [("CLOSE", "sol")]
+    assert plan.expected_gross_notional == 100
+
+
+def test_instrument_nonfinite_steps_do_not_bypass_required_grid_checks() -> None:
+    spec = ContractSpec.from_bitget_instrument({
+        "symbol": "BADUSDT", "quantityMultiplier": "nan", "minOrderAmount": "inf",
+        "minOrderQty": "NaN", "pricePrecision": "-1", "quantityPrecision": "-2",
+    })
+    assert spec.quantity_multiplier == spec.min_order_qty == spec.min_order_usdt == 0.0
+    assert spec.price_precision is None and spec.quantity_precision is None
+
+
+def test_maintenance_target_caps_use_position_mark_when_quote_has_drifted() -> None:
+    plan = build_execution_plan(
+        AccountState(100, 50, {"near": _position(size=125, entry=1, mark=1.1, margin=65)}),
+        {"near": 1.25}, {"near": _spec()}, {"near": 1},
+        leverage=4, max_gross_exposure=125, rebalance_to_target=False,
+    )
+    assert [(order.action, order.size) for order in plan.orders] == [("REDUCE", 12)]
+    assert plan.expected_margin == pytest.approx(113 * 1.1 * 0.515)
+
+
+def test_partial_close_on_a_changed_quantity_grid_cannot_trigger_a_flip() -> None:
+    plan = build_execution_plan(
+        AccountState(100, 80, {"near": _position(size=3.5, entry=5, mark=5, margin=10)}),
+        {"near": -0.5}, {"near": _spec()}, {"near": 5}, leverage=4,
+    )
+    assert [(order.action, order.size) for order in plan.orders] == [("REDUCE", 3)]
+    assert plan.signed_target_notional == {"near": 2.5}
+
+
+@pytest.mark.parametrize("qty, entry, margin", [(115, 1.365, 75), (135, 1, 70)])
+def test_changed_quantity_grid_rounds_the_required_sale_up_to_a_legal_lot(
+    qty: float, entry: float, margin: float,
+) -> None:
+    plan = build_execution_plan(
+        AccountState(100, 100 - margin + qty * (entry - 1), {
+            "near": _position(size=qty, entry=entry, mark=1, margin=margin),
+        }), {"near": 1.25}, {"near": _spec(quantity_multiplier=10, min_order_qty=10)},
+        {"near": 1}, leverage=4, max_gross_exposure=125, max_gross_multiple=1.25,
+        max_margin_utilization=0.90, taker_fee_rate=0.002, rebalance_to_target=False,
+    )
+    assert [(o.action, o.size) for o in plan.orders] == [("REDUCE", 20)]
+    assert plan.expected_margin <= 0.9 * (100 - 20 * 0.002)
+    assert plan.expected_gross_notional <= 1.25 * (100 - 20 * 0.002)
+    assert plan.risk_cap_quantities == {"near": qty - 20}
+
+
+@pytest.mark.parametrize("target_small", [False, True])
+def test_off_grid_leg_below_the_minimum_reserves_risk_for_a_sale_on_another_leg(
+    target_small: bool,
+) -> None:
+    targets = {"near": 1.1}
+    if target_small:
+        targets["sol"] = 0.1
+    plan = build_execution_plan(
+        AccountState(100, 33.8225, {
+            "near": _position(size=124, entry=1, mark=1, margin=63.86),
+            "sol": _position("sol", size=1.5, entry=3, mark=3, margin=2.3175),
+        }), targets, {"near": _spec(), "sol": _spec("SOLUSDT")}, {"near": 1, "sol": 3},
+        leverage=4, max_gross_exposure=125, max_gross_multiple=1.25,
+        max_margin_utilization=0.90, taker_fee_rate=0.002, rebalance_to_target=False,
+    )
+    # A 1.5-unit CLOSE is off grid. One unit is below the partial reduction minimum.
+    assert [(o.asset, o.action, o.size) for o in plan.orders] == [("near", "REDUCE", 5)]
+    assert plan.expected_gross_notional == pytest.approx(119 + 4.5)
+    assert plan.expected_margin == pytest.approx((119 + 4.5) * 0.515)
+
+
+@pytest.mark.parametrize("qty, sale", [(0.5, 0), (3.5, 3)])
+def test_incomplete_exit_retains_the_actual_old_quantity_and_blocks_new_risk(
+    qty: float, sale: float,
+) -> None:
+    plan = build_execution_plan(
+        AccountState(100, 100 - qty * 2.575, {
+            "near": _position(size=qty, entry=5, mark=5, margin=qty * 2.575),
+        }), {"sol": 0.5}, {"near": _spec(), "sol": _spec("SOLUSDT")}, {"near": 5, "sol": 1},
+        leverage=4, max_gross_exposure=125, max_gross_multiple=1.25, max_margin_utilization=0.90,
+    )
+    assert [(o.action, o.size) for o in plan.orders] == ([("REDUCE", sale)] if sale else [])
+    assert plan.expected_gross_notional == pytest.approx(2.5)
+    assert plan.desired_target_notional["sol"] == pytest.approx(50)
+    assert any("cannot fully close" in message for message in plan.warnings)
+
+
+def test_cash_can_close_a_whole_lot_below_the_minimum_order_amount() -> None:
+    plan = build_execution_plan(
+        AccountState(100, 98.455, {"near": _position(size=1, entry=3, mark=3, margin=1.545)}),
+        {}, {"near": _spec()}, {"near": 3}, leverage=4, max_gross_exposure=125,
+        max_gross_multiple=1.25, max_margin_utilization=0.90, min_rebalance_usdt=5,
+    )
+    assert [(o.action, o.size) for o in plan.orders] == [("CLOSE", 1)]
+    assert plan.expected_gross_notional == plan.expected_margin == 0
+
+
+def test_untradeable_off_grid_position_cannot_disappear_from_the_cap_check() -> None:
+    plan = build_execution_plan(
+        AccountState(20, 6.095, {"near": _position(size=0.9, entry=30, mark=30, margin=13.905)}),
+        {}, {"near": _spec()}, {"near": 30}, leverage=4, max_gross_exposure=25,
+        max_gross_multiple=1.25, max_margin_utilization=0.90, min_rebalance_usdt=5,
+    )
+    assert plan.orders == []
+    assert plan.expected_gross_notional == pytest.approx(27)
+    assert plan.expected_margin == pytest.approx(13.905)
+    assert any("cannot fully close" in message for message in plan.warnings)
+    assert any("still exceed" in message for message in plan.warnings)
+
+
+def test_changed_grid_uses_one_transfer_threshold_for_the_entire_leg() -> None:
+    # The fractional remainder and the tradeable units share a single balance.
+    qty = 100.5
+    entry = 1 + 89.99997 / qty - DEFAULT_MARGIN
+    margin = 90.01197
+    plan = build_execution_plan(
+        AccountState(100, 100 - margin + qty * (entry - 1), {
+            "near": _position(size=qty, entry=entry, mark=1, margin=margin),
+        }), {"near": 1.25}, {"near": _spec()}, {"near": 1}, leverage=4,
+        max_gross_exposure=125, max_gross_multiple=1.25, max_margin_utilization=0.90,
+        min_rebalance_usdt=5, taker_fee_rate=0.002, rebalance_to_target=False,
+    )
+    assert not plan.orders
+    assert [intent.operation for intent in plan.margin_intents] == ["remove"]
+    assert plan.margin_intents[0].amount == pytest.approx(0.012)
+    assert plan.expected_margin == pytest.approx(89.99997)
+
+
+def test_forced_reduction_can_close_a_small_aligned_leg_if_no_partial_sale_is_possible() -> None:
+    plan = build_execution_plan(
+        AccountState(100, 34.595, {
+            "near": _position(size=124, entry=1, mark=1, margin=63.86),
+            "sol": _position("sol", size=1, entry=3, mark=3, margin=1.545),
+        }), {"near": 1.1, "sol": 0.1}, {"near": _spec(), "sol": _spec("SOLUSDT")},
+        {"near": 1, "sol": 3}, leverage=4, max_gross_exposure=125, max_gross_multiple=1.25,
+        max_margin_utilization=0.90, min_rebalance_usdt=5, rebalance_to_target=False,
+    )
+    assert [(o.asset, o.action, o.size) for o in plan.orders] == [
+        ("near", "REDUCE", 5), ("sol", "CLOSE", 1),
+    ]
+    assert plan.risk_cap_quantities == {"near": 119, "sol": 0}
+
+
+def test_increase_sizes_against_the_existing_mark_and_freezes_at_the_quoted_price() -> None:
+    plan = build_execution_plan(
+        AccountState(100, 60, {"near": _position(size=20, entry=5, mark=5.5, margin=56.65)}),
+        {"near": 1.25}, {"near": _spec()}, {"near": 5}, leverage=4, max_gross_exposure=125,
+    )
+    assert [(order.action, order.size) for order in plan.orders] == [("INCREASE", 2)]
+    assert plan.expected_gross_notional == pytest.approx(121)
+    assert plan.signed_target_notional == {"near": 110}
+
+
+def test_new_order_reserves_the_loss_buffer_when_mark_is_below_the_buy_quote() -> None:
+    plan = build_execution_plan(
+        AccountState(100, 100), {"near": 1.25}, {"near": _spec()}, {"near": 5},
+        mark_prices={"near": 4}, leverage=4, max_gross_exposure=125, max_margin_utilization=0.60,
+    )
+    # Buying at 5 with a mark of 4 costs one unit of equity as well as fees.
+    qty = 16
+    assert plan.orders[0].size == qty
+    assert plan.expected_margin == pytest.approx(qty * (4 * 0.515 + 1))
+    assert plan.expected_gross_notional == pytest.approx(qty * 4)
+    assert plan.signed_target_notional == {"near": qty * 5}
+    assert plan.expected_margin <= 0.60 * (100 - qty * (1 + 5 * 0.0006))
+
+
+@pytest.mark.parametrize("rebalance", [True, False])
+@pytest.mark.parametrize("quote", [1.0, 0.99, 1.01])
+def test_underwater_cap_reserves_only_the_exit_basis_and_fee(
+    rebalance: bool, quote: float,
+) -> None:
+    held = _position(size=120, entry=1.385, mark=1, margin=100)
+    spec = _spec(min_order_qty=0.001, quantity_multiplier=0.001, quantity_precision=3)
+    plan = build_execution_plan(
+        AccountState(100, 46.2, {"near": held}), {"near": 1.25}, {"near": spec},
+        {"near": quote}, leverage=4, max_gross_exposure=125,
+        max_margin_utilization=0.90, rebalance_to_target=rebalance,
+    )
+    assert len(plan.orders) == 1 and plan.orders[0].action == "REDUCE"
+    sold = plan.orders[0].size
+    net_cost = 1 - quote + quote * 0.0006
+    assert plan.expected_margin <= 0.90 * (100 - sold * net_cost) + 1e-9
+    # Removing one fewer step would breach the cap. The original loss was
+    # already in the equity snapshot and must never be subtracted twice.
+    assert (120 - sold + 0.001) * 0.90 > 0.90 * (100 - (sold - 0.001) * net_cost)
+    assert plan.risk_cap_quantities["near"] == pytest.approx(120 - sold)
+
+
+def test_open_and_maker_allowance_use_equity_after_closing_an_underwater_leg() -> None:
+    held = _position(size=100, entry=1.30, mark=1, margin=80)
+    spec = _spec("SOLUSDT", min_order_qty=0.01, quantity_multiplier=0.01, quantity_precision=2)
+    plan = build_execution_plan(
+        AccountState(100, 50, {"near": held}), {"sol": 1.25},
+        {"near": _spec(), "sol": spec}, {"near": 0.60, "sol": 1},
+        leverage=4, max_gross_exposure=125, max_margin_utilization=0.90,
+    )
+    assert [order.action for order in plan.orders] == ["CLOSE", "OPEN"]
+    buy = plan.orders[1]
+    after_close = 100 - 100 * (1 - 0.60) - 60 * 0.0006
+    assert buy.size == spec.round_down_qty(0.90 * after_close / (0.515 + 0.90 * 0.0006))
+    assert buy.max_size is not None
+    assert buy.max_size * 0.515 <= 0.90 * (after_close - buy.max_size * 0.0006) + 1e-9
+
+
+def test_margin_normalization_avoids_a_sale_but_counts_unreleased_dust() -> None:
+    spec = _spec(min_order_qty=0.001, quantity_multiplier=0.001, quantity_precision=3)
+    for entry, expected_orders in [(1.20, []), (1.385, ["REDUCE"])]:
+        plan = build_execution_plan(
+            AccountState(100, 40, {"near": _position(size=100, entry=entry, mark=1, margin=90.005)}),
+            {"near": 1}, {"near": spec}, {"near": 1}, leverage=4,
+            max_gross_exposure=125, max_margin_utilization=0.90,
+        )
+        assert [order.action for order in plan.orders] == expected_orders
+        if not expected_orders:
+            assert [intent.operation for intent in plan.margin_intents] == ["remove"]
+        else:
+            assert plan.expected_margin == pytest.approx(90.005 * (100 - plan.orders[0].size) / 100)
+
+
+def test_portfolio_reduction_can_turn_an_expected_margin_release_into_dust() -> None:
+    spec = _spec(min_order_qty=0.001, quantity_multiplier=0.001, quantity_precision=3)
+    plan = build_execution_plan(
+        AccountState(100, 38.31, {
+            "near": _position(size=120, entry=1.385, mark=1, margin=100),
+            "sol": _position("sol", size=15, entry=1, mark=1, margin=15 * 0.526),
+        }), {"near": 1.20, "sol": 0.01}, {"near": spec, "sol": spec},
+        {"near": 1, "sol": 1}, leverage=4, max_gross_exposure=125, max_margin_utilization=0.90,
+    )
+    remaining = plan.risk_cap_quantities
+    # Before forced reductions, SOL could release 0.011. The final amount is
+    # below the transfer threshold so it remains posted on the venue.
+    assert remaining["sol"] * 0.011 < 0.01
+    assert plan.expected_margin == pytest.approx(0.90 * remaining["near"] + 0.526 * remaining["sol"])
+    assert plan.expected_margin <= 0.90 * (100 - sum(o.notional for o in plan.orders) * 0.0006)
+
+
+@pytest.mark.parametrize("posted", [45.858, 43.0, 60.0])
+def test_increase_budgets_the_existing_release_before_the_new_venue_deposit(posted: float) -> None:
+    # At 45.858 posted, netting the deposit with the release would strand
+    # 0.008 on NEAR. At 43, a net top-up hides the required pre-open release.
+    positions = {
+        "near": _position(size=40, entry=1.30, mark=1, margin=posted),
+        "sol": _position("sol", size=30, entry=1.537, mark=1, margin=31.56),
+    }
+    plan = build_execution_plan(
+        AccountState(100, 96.55 - posted, positions), {"near": 0.9, "sol": 0.3},
+        {"near": _spec(), "sol": _spec("SOLUSDT")}, {"near": 1, "sol": 1},
+        leverage=4, max_gross_exposure=125, max_gross_multiple=1.25,
+        max_margin_utilization=0.90, taker_fee_rate=0.002, min_rebalance_usdt=5,
+    )
+    assert [(o.action, o.size) for o in plan.orders] == [("INCREASE", 50)]
+    assert [(m.asset, m.operation) for m in plan.margin_intents] == [
+        ("near", "remove"), ("near", "add"),
+    ]
+    release, top_up = plan.margin_intents
+    assert posted - release.amount == pytest.approx(40 * 0.515 + 12)
+    locked = posted - release.amount + 50 / 4 + top_up.amount + 31.56
+    assert locked == pytest.approx(0.90 * (100 - 50 * 0.002))
+    assert plan.expected_margin == pytest.approx(locked)
+    assert plan.orders[0].max_size == pytest.approx(50)
+
+
+@pytest.mark.parametrize("value", [float("inf"), float("nan"), -1.0])
+def test_mark_price_must_be_a_usable_price(value: float) -> None:
+    with pytest.raises(ValueError, match="mark"):
+        build_execution_plan(
+            AccountState(100, 100), {"near": 1}, {"near": _spec()}, {"near": 5},
+            mark_prices={"near": value}, leverage=4, max_gross_exposure=125,
+        )
+
+
+@pytest.mark.parametrize("quote", [1.0, 1.01, 0.99])
+def test_live_gross_covers_post_fill_equity_and_maker_rounding(quote: float) -> None:
+    spec = _spec(min_order_qty=.001, quantity_multiplier=.001, quantity_precision=3)
+    plan = build_execution_plan(
+        AccountState(100, 100), {"near": 1.25}, {"near": spec}, {"near": quote},
+        mark_prices={"near": 1}, leverage=4, max_gross_exposure=125, taker_fee_rate=.002,
+        max_gross_multiple=1.25, max_margin_utilization=.9,
+    )
+    order = plan.orders[0]
+    debit = max(0, quote - 1 + .002 * quote)
+    assert order.size == spec.round_down_qty(min(125 / quote, 125 / (1 + 1.25 * debit)))
+    assert order.max_size is not None
+    assert order.max_size <= 1.25 * (100 - order.max_size * debit) + 1e-9
+
+
+def test_live_gross_reserves_realized_cost_of_rotation_and_maintenance() -> None:
+    held = _position(size=130, entry=1, mark=1, margin=67)
+    spec = _spec(min_order_qty=.001, quantity_multiplier=.001, quantity_precision=3)
+    for targets in ({"near": 1.25}, {"sol": 1.25}):
+        plan = build_execution_plan(
+            AccountState(100, 33, {"near": held}), targets,
+            {"near": spec, "sol": _spec("SOLUSDT", min_order_qty=.001, quantity_multiplier=.001,
+                                       quantity_precision=3)}, {"near": .97, "sol": 1},
+            max_gross_exposure=125, max_gross_multiple=1.25, taker_fee_rate=.002,
+            max_margin_utilization=.9, leverage=4, rebalance_to_target="sol" in targets,
+        )
+        sold = plan.orders[0].size
+        assert plan.orders[0].reduce_only
+        debit = sold * .03 + sum(o.notional * .002 for o in plan.orders)
+        assert 119 < plan.expected_gross_notional <= 1.25 * (100 - debit) + 1e-9
+
+
+@pytest.mark.parametrize("gross_cap", [1.25, None])
+def test_held_winner_reserves_protection_first_and_ratchets_only_leftover_cash(gross_cap):
+    from atlas20.derivatives.execution import isolated_target_margin
+
+    leg = _position(size=20, entry=5, mark=10, margin=51.5)
+    plan = build_execution_plan(
+        AccountState(300, 54, {"near": leg}), {"near": 2 / 3, "sol": 1 / 3},
+        {"near": _spec(), "sol": _spec("SOLUSDT")}, {"near": 10, "sol": 5}, leverage=4,
+        max_gross_multiple=gross_cap, max_margin_utilization=0.90, taker_fee_rate=0.002,
+    )
+    assert [(order.asset, order.size) for order in plan.orders] == [("sol", 20)]
+    assert sum(intent.amount for intent in plan.margin_intents if intent.asset == "near") == pytest.approx(2.30)
+    assert plan.expected_margin == pytest.approx(105.30)
+    for side, mark, posted, required in [("long", 10, 51.5, 51.5), ("long", 12, 51.5, 60),
+                                         ("long", 4, 51.5, 61.2), ("short", 3, 51.5, 51.5),
+                                         ("short", 6, 51.5, 81.8), ("long", 10, 120, 103)]:
+        assert isolated_target_margin(qty=20, mark_price=mark, entry_price=5, margin_ratio=0.515,
+                                      side=side, current_locked=posted, leverage=4) == pytest.approx(required)

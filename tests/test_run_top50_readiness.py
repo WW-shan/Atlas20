@@ -357,6 +357,42 @@ def test_cycle_backfills_once_then_reassesses(tmp_path) -> None:
     assert assessment_calls[1]["latest_signal_day"] == date(2026, 11, 15)
 
 
+def test_backfill_reselects_members_after_venue_mapping_changes(tmp_path) -> None:
+    from dataclasses import asdict
+    from scripts.run_top50_readiness import run_readiness_cycle
+
+    session = _session(tmp_path)
+    ranked = _write_rank_inputs(session, count=51)
+    full_map = pd.read_csv(session.symbol_map_path)
+    before = full_map.copy()
+    before.loc[0, ["bitget_symbol", "contract_status"]] = ["", "missing"]
+    before.to_csv(session.symbol_map_path, index=False)
+    after_backfill = False
+
+    def replace_map(_command):
+        nonlocal after_backfill
+        full_map.to_csv(session.symbol_map_path, index=False)
+        after_backfill = True
+        return 0
+
+    def assess(*, selection, **_kwargs):
+        rows = [dict(asdict(member), status="READY") for member in selection.members]
+        payload = _ready_payload()
+        if not after_backfill:
+            rows[0].update(status="BLOCKED", failure_details=["live_mark: missing hour"])
+        payload.update(members=rows, top20=rows[:20], ready=after_backfill)
+        return payload, set() if after_backfill else {rows[0]["coin_id"]}
+
+    result = run_readiness_cycle(
+        session=session, now=pd.Timestamp("2026-11-16T00:18Z"),
+        now_fn=lambda: pd.Timestamp("2026-11-16T00:20Z"),
+        notify=False, dry_run=False, runner=replace_map, send_message=lambda _: None,
+        rank_fn=lambda **_: ranked, assess_fn=assess,
+    )
+    assert result["payload"]["top20"][0]["coin_id"] == "coin-1"
+    assert result["payload"]["members"][-1]["coin_id"] == "coin-50"
+
+
 def test_cycle_no_backfill_stops_after_the_blocked_assessment(tmp_path) -> None:
     from scripts.run_top50_readiness import run_readiness_cycle
 

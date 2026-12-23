@@ -6,6 +6,9 @@ from dataclasses import dataclass
 
 import pandas as pd
 
+# Treat numerical noise on flat price histories as zero risk information.
+MIN_REALIZED_VOLATILITY = 1e-12
+
 
 @dataclass(frozen=True)
 class RiskOverlayDefinition:
@@ -130,7 +133,7 @@ def btc_above_volatility_scaled_trailing(
     """
     btc = price["bitcoin"]
     trailing_high = btc.rolling(lookback, min_periods=lookback).max()
-    daily_vol = btc.pct_change().rolling(vol_window, min_periods=vol_window).std()
+    daily_vol = btc.pct_change(fill_method=None).rolling(vol_window, min_periods=vol_window).std()
     band = vol_multiple * daily_vol * (lookback ** 0.5)
     exit_level = trailing_high * (1.0 - band)
     raw = _open_only_during_warm_up(btc >= exit_level, btc.notna() & exit_level.notna())
@@ -141,7 +144,7 @@ def btc_above_volatility_scaled_trailing(
 
 def realized_volatility(price: pd.DataFrame, window: int = 30) -> pd.DataFrame:
     """Annualized trailing realized volatility per asset (decimal, not %)."""
-    return price.pct_change().rolling(window, min_periods=window).std() * (365 ** 0.5)
+    return price.pct_change(fill_method=None).rolling(window, min_periods=window).std() * (365 ** 0.5)
 
 
 def volatility_target_leverage(
@@ -157,10 +160,13 @@ def volatility_target_leverage(
     back, clamped to ``[min_leverage, max_leverage]``. Undefined warm-up rows
     (before an asset's first defined volatility) fall back to 1.0 so the
     strategy is not silently flat at the start. An undefined volatility after
-    warm-up is missing data and gives 0.0 (fail closed).
+    warm-up is missing data and gives 0.0 (fail closed). A measured flat
+    window also gives zero, even when a positive leverage floor is set.
     """
     vol = realized_volatility(price, window)
-    leverage = (target_volatility / vol).clip(lower=min_leverage, upper=max_leverage)
+    usable = vol.gt(MIN_REALIZED_VOLATILITY) & vol.lt(float("inf"))
+    leverage = (target_volatility / vol.where(usable)).clip(lower=min_leverage, upper=max_leverage)
+    leverage = leverage.where(usable, 0.0)
     # One missing price blanks the rolling std for a whole window. The 1.0
     # fallback used to cover that stretch too, so exposure jumped to full for
     # a month after a provider gap. Same rule as _open_only_during_warm_up for

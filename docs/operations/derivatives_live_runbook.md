@@ -11,7 +11,7 @@
 > - 组合 isolated-margin utilization 硬上限 **0.90**；
 > - 盘前准备在 **00:18 UTC（北京 08:18）** 运行并签发内容寻址 `prepared.json` 及 Schema `1.0` 闲置资金交接快照 `capital_handoff.json`（不下单）；信号账本、live-parity 回测和实盘统一使用 **T+1 01:05 UTC（北京 09:05，收盘后 +1h5m）**；独立只读巡检在 **11:00 UTC（北京 19:00）** 运行；同时支持 macOS `launchd` 与 Linux `systemd`（`ops/systemd/`、`ops/install_linux_server.sh`，见 `docs/operations/linux_server_deployment.md`）；旧 03:00 UTC 报告只作为 legacy 对照；
 > - 实盘执行路由：Bitget UTA v3（`/api/v3/*`，Maker `2.0 bps` / Taker `6.0 bps`）默认启用 **Smart Maker-First**（`--execution-mode auto`：`L106` 解析为 `post_only -> ±15 bps IOC collar -> market`，回滚轨道解析为 `ioc_collar`）；保守回测成本口径 20 bps，funding 使用 Bitget exact（`missing=error`）；
-> - 研究记录：`RESEARCH.md` §00.172–00.173（原 LS104 记录见 §00.152 / §00.171，执行与数据链硬化见 §00.153–00.155 / §00.166–00.171）；
+> - 策略与执行依据见 `RESEARCH.md` §00.172–00.173、§00.175。§00.174 的 L107 仅供影子跟踪。
 > - 当前实盘冻结账本：`reports/l106_live_g125/`；执行态、成交流水与套利交接/统一看板快照：`reports/l106_live_g125_live/`（含 `capital_handoff.json`、`dashboard_snapshot.json` 与 `GET /api/live/handoff`）、`data/l106_g125_execution_state.json`。
 >
 > 本文只描述执行与恢复，不允许在实盘中临时改参数。运行时代码和状态优先于本文摘要。
@@ -33,21 +33,14 @@ ATLAS20_TRACK_PROFILE=l106-purelong-g125-m090
 wrapper 只在环境没有显式设置 `ATLAS20_TRACK_PROFILE` 时读取该文件；文件缺失或变量为空会直接
 `exit 1`，不会静默回退到旧轨道。
 
-### 0.1 `LS104 -> L106` 首轮 Bootstrap 切换平空行为与一行回滚规程
+### 0.1 首次切换记录与历史回滚边界
 
-1. **首轮 `--bootstrap-track` 自动平除遗留空头**：
-   - 在 `l106-purelong-g125-m090` 首次 `09:05` 实盘执行前，磁盘上不存在 `data/l106_g125_execution_state.json` 与 `reports/l106_live_g125_live/journal.csv`，`Makefile` 的 `execute-live-plan-l106` 会通过 `L106_BOOTSTRAP_ARG` 自动传入 `--bootstrap-track`；
-   - 即便 `reports/l106_live_g125/oos_targets.csv` 当前最新状态为 **100% 现金空仓**（全部资产目标权重为 `0.0`，或为纯多头账本），计划器与执行器仍会将 Bitget 账户实时持仓与 `L106` 目标账本逐合约比对，对原 `LS104` 遗留的全部在持空头腿（如 `BTCUSDT, NEARUSDT, SOLUSDT, ZECUSDT`）发出 `CLOSE`（`buy`, `reduceOnly`）市价平仓单，并在成交确认后撤销/清理残留的交易所策略止损单；
+1. **首次切换已完成**
+   - `--bootstrap-track` 只适用于执行状态和账本均为空的新轨道。当前 L106 已建立基线，日常执行直接核对多仓或现金。不得删除状态或账本来重做首次切换。
+   - 仅首次切换需要按实际持仓退出不在新目标内的历史仓位，并清理关联条件单。
    - `frozen_config.short_stop_loss_pct = null` 在纯多头/空仓状态下干净通过计划、执行、数据/会计审计、`audit-live-l106` 与 `monitor_live_track.py`；原 `LS45 + LS104` 时期已成交的历史订单精确登记在 `reports/l106_live_g125_live/prior_track_order_registry.json`，不混入 `L106` 的 PnL/funding 台账，同时原 `data/ls45_g175*`、`reports/ls45_live_g175*`、`data/ls45_g125*`、`reports/ls45_live_g125*` 保持 **100% 原样不动**。
-2. **一行回滚至 `ls104-g175-m090` 或 `ls45-g125`**：
-   - 持久回滚只需将 `config/track.env` 改回 `ATLAS20_TRACK_PROFILE=ls104-g175-m090`（或 `ATLAS20_TRACK_PROFILE=ls45-g125`）；单次命令级临时覆盖可直接执行：
-     ```sh
-     # 一行回滚执行至 LS104-G175-M090（4x isolated / 1.75x gross / 0.90 margin cap）：
-     ATLAS20_TRACK_PROFILE=ls104-g175-m090 ops/run_derivatives_prepare.sh && ATLAS20_TRACK_PROFILE=ls104-g175-m090 ops/run_derivatives_daily.sh ARGS=--allow-late-execution
-
-     # 一行回滚执行至 LS45-G125（2x isolated / 1.25x gross / 0.85 margin cap）：
-     ATLAS20_TRACK_PROFILE=ls45-g125 ops/run_derivatives_prepare.sh && ATLAS20_TRACK_PROFILE=ls45-g125 ops/run_derivatives_daily.sh ARGS=--allow-late-execution
-     ```
+2. **回滚范围**
+   - `ops/run_derivatives_prepare.sh` 和 `ops/run_derivatives_daily.sh` 只接受 L106 或 LS104。LS45 保留独立历史入口，不支持直接套用这两个定时脚本。
    - 回滚注意事项：若 `L106` 运行期间产生了新的交易所成交，回滚前须将这些 `L106` 成交订单补充登记入目标回滚轨道的 `prior_track_order_registry.json`（或先完成对账），且回滚至低杠杆/低上限轨道（如 `ls45-g125` 2x / 1.25x）时必须确认账户持仓已满足目标轨道的风险与杠杆约束，不得只切配置留下超限仓位。
 
 ---
@@ -60,17 +53,16 @@ wrapper 只在环境没有显式设置 `ATLAS20_TRACK_PROFILE` 时读取该文�
 |---|---|---|---|
 | 准备阶段 | 08:18 | CMC/交易所面板 → Bitget 输入 → Top50 → 冻结信号 → 全部必要审计 → 发布绑定 receipt；**不下单** | `~/Library/Logs/atlas20-derivatives-prepare.log` |
 | 执行阶段 | 09:05 | 验证 receipt 后进入原执行器，刷新报价、复核数据/账户/幂等并下单 | `~/Library/Logs/atlas20-derivatives-execute.log` |
-| 只读巡检 | 19:00 | 独立核对账户、止损、保证金、执行状态与数据；不下单 | `~/Library/Logs/atlas20-live-monitor.log` |
+| 只读巡检 | 19:00 | 核对目标、账户、挂单、保证金、执行状态、账本与数据，不下单 | `~/Library/Logs/atlas20-live-monitor.log` |
 
-准备阶段设在 08:18（00:18 UTC，对齐 CMC T90 ≈ 00:20 UTC 终态窗口）为数据发布和计算留出充足余量（正常准备耗时 <2 分钟，最坏重试仍在 08:40 前完成），不是把成交时间提前。只有全部准备步骤成功，
-`scripts/live_execution_preparation.py` 才原子发布 `prepared.json`。它绑定 track/spec、
-数据日、执行日、targets/manifest/data/warmup/market_fill 指纹；任一文件变化、执行日不符或 receipt 无效，
-09:05 执行都会失败关闭。不会重新生成另一份信号替代准备失败的结果。
+08:18 准备上一完整 UTC 日的数据。全部步骤成功后，`scripts/live_execution_preparation.py` 原子发布 `prepared.json`。回执绑定轨道、规格、数据日、执行日、审计结果、目标与清单摘要、主数据指纹、预热 mark 及执行期和预热期 market 清单与指纹。
+
+09:05 执行前重读文件、复算指纹并核对当日 READY 快照与冻结 Top20。回执过期、时间越界、文件缺失或内容不一致均中止执行。执行器不会现场另生成一套信号。
 
 ```text
 08:18  ops/run_derivatives_prepare.sh
          -> hold data/derivatives_execution.lock across full pipeline
-         -> make prepare-live-l106  (rollback profile dispatches prepare-live-ls104 / ls45)
+         -> make prepare-live-l106  (scheduled rollback supports prepare-live-ls104)
          -> refresh -> Bitget -> Top50 -> frozen L106 signal
          -> data/symbol/contract/signal audits (panel lag <= 0d)
          -> make publish-live-preparation-l106  (writes prepared.json + capital_handoff.json; no order executor)
@@ -79,8 +71,8 @@ wrapper 只在环境没有显式设置 `ATLAS20_TRACK_PROFILE` 时读取该文�
          -> wait for data/derivatives_execution.lock if prepare overran
          -> make execute-live-plan-l106
          -> --require-prepared --prepared-receipt reports/l106_live_g125_live/prepared.json
+         -> data / account / quote / idempotency / margin / open-order gates
          -> Smart Maker-First (post_only -> ±15 bps IOC collar -> market) + updates capital_handoff.json
-         -> existing data/account/quote/idempotency/margin/stop gates
 
 19:00  ops/run_live_monitor.sh
          -> scripts/monitor_live_track.py --notify
@@ -90,12 +82,9 @@ wrapper 只在环境没有显式设置 `ATLAS20_TRACK_PROFILE` 时读取该文�
 
 ### 1.2 执行时钟
 
-- 回测、target ledger 和实盘统一使用 **T+1 01:05 UTC = 北京 09:05**；
-- 回测成交价使用 Bitget 01:00 UTC 的 1H market open；
-- 日线信号只依赖已完成的日线数据，不等待 01:00 的 mark bar；
-- 执行器仍拒绝未来执行时间，但不再因“晚于 09:05 若干小时”拒绝当前计划；
-  人工补跑也必须通过同一份数据、指纹、实时报价、幂等和账户安全校验；
-- 01:00 的 fill bar 由执行器现场校验，而不是让一个独立信号任务等待它。
+- 目标账本、回测和实盘统一使用 **T+1 01:05 UTC = 北京 09:05**。信号只使用截至上一完整 UTC 日的已知数据。
+- 历史成交使用 T+1 01:00 UTC 的 Bitget 1H market open。盘前最新一笔尚无该小时数据时，保留目标并延后确认该笔模拟成交。缺失的历史成交柱须查明，禁止借用前日 23:00 或当日 00:00 的价格。
+- 实盘按新鲜盘口、标记价和成交回执执行。未来执行时点会被拒绝。延迟恢复须按 §7.2 核对当日回执、数据、报价、账户及幂等状态。
 
 ### 1.3 信号与数据边界
 
@@ -118,11 +107,9 @@ wrapper 只在环境没有显式设置 `ATLAS20_TRACK_PROFILE` 时读取该文�
   下一步的开始边界，不再生成、等待或检查 `derivatives_data_ready.json`；
 - Top50 生成后不再紧跟一次重复的 `top50-readiness-check`；target 的
   executable-universe 承诺、输入指纹与回测等价审计仍必须一致；
-- 执行器下单前重新读取真实数据、报价和账户，并重新计算输入指纹，防止构建完成后
-  文件被替换。它验证逐仓、杠杆、保证金缓冲、20% mark-price 止损、订单幂等、
-  实际成交数量/费用及止损归一化；
-- 任何 kill switch、真实数据不完整、manifest 不一致、报价不新鲜、账户异常或止损
-  未确认都会停止新风险。纯粹“现在太晚”不再被当作数据或账户不安全。
+- L106 合约审计覆盖开多、满足下单限制时的减仓及清仓，单手仓位也检查清仓。空仓或仅持多仓的日常执行与审计只需普通订单成交历史，仍预检未结普通单和条件单。
+- 开仓、加仓前核对逐仓模式、杠杆、保证金、盘口和标记价时间、订单身份及回读数量。未解释的数量缺口、未确认终态或历史不完整均阻止新增风险。
+
 ### 1.4 失败处理
 
 数据、信号或执行任一节点失败时：
@@ -161,18 +148,14 @@ engine_end = signal_end_date + 1 day + 1 hour 5 minutes + 1 second
            = signal_end_date + T+1 01:05:01 UTC
 ```
 
-若仍以 `signal_end_date + 1 day 00:00` 结束，目标账本虽然存在，最后一批 OPEN/CLOSE
-却不会进入回测成交、持仓、量化和止损统计；`audit-signal-l106`（及 `audit-signal-ls104`）会因此硬失败。
+该右开区间为最后一批订单留出成交时间。最新成交柱尚不可用时，按 §1.2 的临时回放规则处理。
 
-目标事件第一次应用时，计划器按当时真实权益 × 目标权重下单，并把每个腿的
-`target_quantities` 冻结到 `active_event`。此后：
+首次应用目标事件时，用当时权益和目标权重计算各腿数量，并在 `active_event.target_quantities` 冻结。
 
-- 没有新目标行时，保留同方向持仓的价格漂移，不按旧权重每天重新贴回目标；
-- 只关闭方向错误、计划外风险，并维护逐仓保证金和止损；
-- 上次 OPEN/INCREASE 失败、事件仍为 `partial` 时，重试按冻结币数量补齐，不按今日权益重算；
-- 某条腿已经被交易所策略止损平掉时，本事件剩余期间该 symbol 的目标强制为 0，
-  不重新开仓；只有新的目标事件才解除；
-- 止损校验、实际数量审计、账户对账和 journal 每天都按 `daily_execution_hint` 运行。
+- 无新事件时保留同向持仓的价格漂移，退出计划外风险并维护逐仓保证金。现金目标要求实际清仓。
+- `partial` 经人工确认补跑时按已冻结的币数量补差。若执行历史与活动事件对同一目标给出不同数量，先核账。
+- 只允许计划内的硬性风险缩量写入 `risk_overlay.target_quantities`。无法交易的余量、目标漏买或回读不符保留待处理状态。
+- 每天按 `daily_execution_hint` 核对数量、账户和 journal。
 
 因此事件信号可以显示旧信号日，但定时任务不会因为“今天没有新交易事件”而失效。
 
@@ -192,36 +175,24 @@ engine_end = signal_end_date + 1 day + 1 hour 5 minutes + 1 second
 
 1. **准备入口** `ops/run_derivatives_prepare.sh`：按固定 profile 完成数据、Top50、
    信号与必要审计并发布 receipt；**执行入口** `ops/run_derivatives_daily.sh` 只调用执行器。
-2. **巡检入口** `ops/run_live_monitor.sh`：只读核对账户、目标、止损、journal、审计和新鲜度；
-   异常才告警，不能下单或重建目标。
+2. `ops/run_live_monitor.sh` 只读核对账户、目标、挂单、journal、审计和新鲜度，异常才告警。
 
 执行器自身保留的安全门禁：
 
-- 持有 `data/derivatives_execution.lock` 的进程级 `flock`（L106/LS104/LS45 共用）；另一个实例直接退出；
+- 定时准备、手工 `make prepare-live-l106` 与 `make derivatives-live-l106` 的准备阶段全程共用 `data/derivatives_execution.lock`。执行器也须取得同一把锁。等待超时后退出，禁止并发下单。
 - mark 新鲜度硬阈值 30h；日线信号只要求上一完整日线收盘，不要求 00:00 hourly mark bar；
 - 目标账本评估日必须等于数据最新可判定日；
 - `manifest.targets_sha256` 必须与 `oos_targets.csv` 字节哈希一致，防止“新账本 + 旧 manifest”
   或进程中断留下的半写账本被当成完整目标；
-- 实时 ticker 不得超过 120s、价格必须可用；
-- account equity 不低于 20 USDT；
-- kill switch 文件存在时拒绝一切操作；
-- 每个 run day + `targets_sha256` 只允许一个 `ok`；`partial` 不会在当天自动补跑，留给
-  19:00 巡检告警和负责人决定；
-- `active_event` 保存事件日、最终应用时间、冻结方向/价格/币数量、应用状态和已止损腿；
-  若硬 gross/margin cap 触发了风险缩减，额外保存 `risk_overlay.target_quantities` 作为**有效**
-  数量锚点，原始事件目标仍保留在 `target_quantities`，不会静默改写 alpha 目标；
-- `stop_reconciliation_through` 保存已经完整扫描过的止损历史高水位；`last_run_mode` 区分
-  `execution` / `protect_only` / `reconcile_only`，防止把补账运行误读成 alpha 执行；
-- 已止损腿在旧事件中永久保持目标 0，新目标事件才会重新授权同 symbol 开仓；
-- 同一 run day 的 clientOid 稳定；请求超时或缺少 `orderId` 时按 clientOid 回查，避免重启
-  把“已接受但响应丢失”的订单再下一遍；
-- 同日手工重跑会按 `orderId/clientOid` 合并已有成交，不会用当前轮的空 `trades` 覆盖已落账成交；
-- 若订单已在交易所成交、但进程在写 journal 前崩溃，下一次运行会从当日 `order-history`
-  找回当前 prefix 的成交并补入 journal；
-- journal/state/latest/audit/monitor/capital-flow 写入均为同目录临时文件 + `fsync` + `os.replace`；
-- 成交、journal、latest.json、通知全部成功后才写 `ok`；
-- journal 或 Telegram 写失败时不会把 run 标记为完成，下一次运行可以继续；
-- 未捕获的顶层异常会写 `latest.json(status=error)` 并尝试发 Telegram 告警，不写 `ok`。
+- 新增风险前核验实时盘口与标记价、账户权益下限 20 USDT、逐仓模式及杠杆。每次买入及后续子单均核对初始仓位与已成交增量。
+- 计划和每笔买入复核用最新成交价与卖一的较高者估算成本。逐仓保证金须覆盖按价格步长向上取整的买入 IOC 上限相对标记价产生的浮亏。权益扣减取含 20 bps 成本预留的估算与 IOC 最差成交价加 6 bps 手续费的估算中较高者。市价成交仍可能超出估算。
+- 被动买价对应的金额不足交易所最低额时，尝试符合限额的 IOC。减仓按买一复核。若某个币种在提交前确定不满足本地下单条件，暂停增仓，继续处理其他币种的清仓。成交结果不确定时仍须停止并对账。
+- 同一执行日、轨道和目标摘要已有 `ok` 时默认跳过。`partial` 不触发定时重试。`active_event` 保存事件身份、冻结数量及应用状态。
+- `stop_reconciliation_through` 是沿用的字段名，记录成交历史核对进度。L106 日常核对手工成交和过往执行回执。`last_run_mode` 区分 `execution`、`protect_only`、`reconcile_only`。
+- 同一尝试复用确定性 `clientOid`，响应丢失时按此回查。响应和回查中的客户单号、合约、方向及委托数量须与提交内容一致。身份冲突时禁止用该订单号撤单或换号重试。仅在确认被动单因会立即成交被拒绝，或前一笔订单已终结后，才可换号继续。补报累计量只计增量。同一成交 `orderId`（含子单）不得跨日重复入账。
+- 账本已确认的多仓数量减少，须有对应卖出成交。如果仓位回读低于可解释的最低数量，暂停买入，仍可减仓和清仓。先核对交易所成交、手工操作、资金费与持仓快照。
+- 发布前校验状态和合并后的账本。按 `latest.json`、`journal.csv`、执行状态文件的顺序逐个原子写入，最后发送通知。三份文件可能因中断而分属不同轮次，须核对运行时间和执行身份。
+- Telegram 失败不会撤销已提交的 `ok`。先查交易所和执行状态，禁止仅因未收到通知就重下订单。
 
 kill switch：
 
@@ -238,19 +209,20 @@ rm data/ls45_g125_execution.KILL      # LS45 rollback only
 
 kill switch 路径必须与当前激活 profile 一致，不能误以为 LS104 或 LS45 的开关会阻断 L106。
 
-注意：kill switch 阻止完整执行链和 `--protect-only` 的风险维护，不会自动平仓；已有仓位仍由交易所
-止损及人工操作管理。只有 `--reconcile-only` 可在 kill switch 存在时运行，因为它只补记已经发生的
-交易所止损与 journal，不计划、不调用下单函数。
+开关会阻止正常执行和 `--protect-only`，不会自动平仓。L106 不挂策略止损，已有多仓须由负责人管理。`--reconcile-only` 在开关存在时仍可补录已发生成交并更新账本及状态，不调用下单函数。
 
 ### 3.1 Smart Maker-First 被动优先执行与外部套利闲置资金交接（Schema `1.0`）
 
 1. **Bitget UTA v3 Smart Maker-First（`post_only -> ±15 bps IOC collar -> market`）**：
    - `scripts/execute_live_plan.py` 默认 `--execution-mode auto`（`--ioc-collar-bps 15`）：在 `PR2026-12-L106-*` 轨道自动解析为 **`maker_first`**（利用 Bitget UTA v3 `/api/v3/*` 实测 `2.0 bps` Maker vs `6.0 bps` Taker 费率），在回滚轨道（`LS104` / `LS45`）解析为 `ioc_collar`；`EMERGENCY_CLOSE`、附带 `stop_loss` 的空头单或盘口价差 `> 50 bps` 时立即旁路 `post_only`；
    - **追单与扫单边界**：被动 `post_only` 贴靠盘口挂单（最多追单 `30s`、每 `6s` 复核 BBO、最多改价 `4` 次，BBO 未变时保留原单 FIFO 队列优先级，中间价逆向漂移 `> 25 bps` 提前中止；撤单后必须 `5s` 内确认终态，未终态立即 `halt_all_orders = True` 失败关闭）→ 剩余未成交量经 **`±15 bps` `IOC` 限价保护领口**扫单 → 仍有残余再由 `market` 兜底（部分成交后 `< $5` 尾单仅在 `_minimum_trade_would_improve` 为真时补扫，且 `REDUCE` 扫单量严格不超过实时剩余持仓量）；
-   - **多子单守恒对账**：部分 Maker + IOC/market 组合填写为单条逻辑父成交并附带 `child_order_ids`、`child_client_oids` 与 `child_fills`；`known_order_identities()` 与 `audit_live_track.py` 逐笔校验父子数量、加权均价、手续费总和守恒及 UTA v3 零成交撤单空 `feeDetail` 安全解析。
+   - **单笔数量上限**。L106 盘前演练和实盘执行共用合约的单笔数量上限，取当次返回的 `maxMarketOrderQty`、`maxOrderQty`、`maxLimitOrderQty` 中的最小值。按数量步长均分，只有最后一笔清仓可以尝试低于最小下单额。合约给出无效上限、拆单无法满足最小额或一次需要超过 256 笔时，停止该计划并报告原因。每个子单都有独立编号。确认上一笔终态后，重新核对剩余数量与报价，买入复核资金和风险，分笔卖出复核当前多仓。市价未完全成交时保留实际回执，等待对账。
+   - **多子单守恒对账**。部分 Maker 成交和 IOC、市价成交合并为一条逻辑父成交并附带 `child_order_ids`、`child_client_oids` 与 `child_fills`。`known_order_identities()` 与 `audit_live_track.py` 逐笔核对父子数量、加权均价、手续费总和，兼容 UTA v3 零成交撤单的空 `feeDetail`。
 2. **闲置资金外部套利交接与统一看板零内存快照（`capital_handoff.json`、`dashboard_snapshot.json` & `GET /api/live/handoff`）**：
    - `08:18` 准备完成、`09:05` 执行完成及 `19:00` 巡检后均通过 `scripts/export_dashboard_snapshot.py`（及执行器内置写出）原子刷新 `reports/l106_live_g125_live/capital_handoff.json`（Schema `1.0`）与 `reports/l106_live_g125_live/dashboard_snapshot.json`（`LiveDashboardPayload` 全量快照，供同机 `:8787` 统一多策略总控台以 `0 MB` 额外常驻内存直接挂载，亦可由可选 `ops/run_dashboard_server.sh` / `make serve-dashboard` 在 `127.0.0.1:8788` 通过免鉴权 `GET /api/live/handoff` 与 `GET /api/live/dashboard` 提供 HTTP 读取），输出四态状态机：`IDLE_CASH_READY`（空仓且远离唤醒均线，可全额调配闲置现金）、`WARMUP_DRAIN`（`BTC` 距唤醒均线 `>= -4.0%`，停止新开套利并顺价差减仓）、`PRE_OPEN_RECLAIM_WARNING`（**`00:18 UTC` 提前 47 分钟预警 `01:05 UTC` 即将回收的 `incremental_reclaim_fraction` 保证金**）与 `ACTIVE_TREND`（趋势持仓期仅开放剩余闲置比例）；
-   - 执行器**不内置**任何跨账户划转或 Simple Earn 自动申赎（以严格保持 UTA `usdtEquity` 对账恒等式完好；闲置抵押品仅可通过外部交接或网页端 UI `UTA Auto-Earn` 计息）。
+   - 盘前只抵扣前一日可核实的同轨道、同合约、同方向持仓已锁定的保证金。执行后以当日 `latest.json`、执行状态末条成功记录和冻结有效目标逐腿核对。报告的 `run_at_utc`、末条执行记录的启动时间和成交核对截止时间必须一致。巡检后再核对当日审计身份与实际持仓。证据不足时不释放资金。
+   - 信号和看板均使用 CMC 原始日价。L106 的 BTC 回看期内缺价会阻止生成交易目标，即使 BTC 当日未进入可执行 Top20。看板的均线、波动率和离散度保持冻结窗口，历史不足时按策略预热规则展示，禁止缩短窗口。
+   - 执行器不做跨账户划转或 Simple Earn 自动申赎。
 
 ---
 
@@ -378,10 +350,11 @@ mark price 触发。回测、计划器、成交后归一化与 `audit-live` 必�
 2. 成交后交易所按 4x 初始占用约 25% 名义；
 3. 执行器与回测统一按**三项式 `uPnL` 感知逐仓保证金目标**重算并调用 `set-margin(add/remove)`：
    `target_margin = max(0.515 * Q * P_mark, 0.515 * Q * P_mark - uPnL, I_short * 0.515 * Q * P_entry)`
-   （在纯多头 `L106` 中 `I_short = 0`，退化为前两项取大），确保多头或空头浮亏（`uPnL < 0`）按 `1:1` 补足逐仓缓冲，绝不会因市值缩水反被抽走保证金侵蚀 50% 缓冲（也不会在回滚空头腿上把强平价推入 `1.20 * P_entry` 止损线之内）；
+   L106 多仓取前两项的较大值。浮亏按 `1:1` 计入补足目标。资金不足时先在各腿间分配可用额度以满足 45% 下限，再补足 51.5% 目标。无法补足须报告 `partial` 和具体缺口。
    杠杆切换可能改变 `positionBalance`，所以不能只使用下单前的静态 delta；
 4. `set-margin` 对瞬时网络抖动前先重读 `current_positions()` 判定余额是否已达标（避免非幂等重复扣补），交易所拒绝 `set-margin` 时同时记录 margin note 和失败；本次 run 必须是 `partial`，后续窗口重试
    会重新读取账户并再次尝试，不能写成 `ok` 后被当日幂等跳过。若持仓模式本身不是 isolated，则按上面的硬失败处理。
+5. L106 按费用后权益复核 1.25 倍总敞口和 90% 组合逐仓占用上限，计入实际 `positionBalance` 和标记价变化。保证金计算避免重复扣除浮亏。
 
 ---
 
@@ -404,7 +377,7 @@ mark price 触发。回测、计划器、成交后归一化与 `audit-live` 必�
 | `reports/l106_live_g125_live/venue_symbol_audit.json` | `L106` 映射合约 `4x` 杠杆、报价与规格审计输出 |
 | `reports/l106_live_g125_live/prior_track_order_registry.json` | `L106` 切换前已成交的 `LS45 + LS104` 历史生产订单精确 `orderId` 清单；只豁免历史反向对账，不继承旧轨道 PnL/funding |
 | `reports/l106_live_g125_live/acknowledged_restatements.json` | `L106` 已确认重述登记表（初始为空 `{"restatements": []}`） |
-| `data/l106_g125_execution_state.json` | `L106` 幂等 key/status、`active_event`、风险 overlay、止损高水位（首次 `09:05` 实盘前不存在） |
+| `data/l106_g125_execution_state.json` | `L106` 幂等 key/status、`active_event`、风险缩量、成交对账进度和执行历史 |
 | `data/l106_g125_telegram_state.json` | `L106` Telegram 播报幂等状态 |
 | `data/l106_g125_execution.KILL` | `L106` kill switch（存在即停止新执行） |
 | `data/derivatives_execution.lock` | `L106 / LS104 / LS45` 共用的进程级执行锁，防止多实例或多 profile 并发下单 |
@@ -431,7 +404,7 @@ mark price 触发。回测、计划器、成交后归一化与 `audit-live` 必�
 make audit-live-l106
 make audit-data-chain                   # CMC 缓存 → canonical panel → PIT universe 全链审计
 make audit-data-l106                    # L106 数据、market 成交柱、funding 与市值缺口审计
-make audit-symbols-l106                 # 全部映射合约：4x 杠杆、方向、翻转、止损和报价
+make audit-symbols-l106                 # 全部映射合约的 4x 杠杆、报价、开多、可行减仓和清仓
 make audit-contract-specs-l106          # L106 目标涉及合约的规格快照一致性审计
 make audit-signal-l106                  # L106 冻结账本与回测引擎逐事件等价审计
 make audit-accounting-l106              # L106 独立回测会计与 1.25x 逐仓保证金重放审计
@@ -446,10 +419,12 @@ make status-systemd                     # Linux 服务器核验 systemd 定时�
 ops/run_live_monitor.sh                 # 只读巡检（按 config/track.env 自动解析当前 L106 profile），异常才发 Telegram
 ```
 
-若需只做减仓/保证金保护维护（`--protect-only`，禁止开仓/加仓）或只从交易所历史补记 journal（`--reconcile-only`，不计划、不下单），必须显式绑定当前 `L106` 的路径、spec 与 `1.25x / 4x / 0.90` 参数（回滚至 `LS104` 时才使用保留的 `make protect-live-ls104` / `make reconcile-live-ls104`）：
+#### L106 维护与补账
+
+`--protect-only` 会真实执行减仓、清仓或保证金调整，禁止开仓及加仓。`--reconcile-only` 只补账，不下单。下列命令显式列出当前路径与限制，便于核对。
 
 ```bash
-# L106 只读保护性维护（--protect-only）与只补账（--reconcile-only）：
+# 第一条命令允许真实降险交易，第二条仅补账。
 .venv/bin/python scripts/execute_live_plan.py --live --notify --require-isolated --protect-only \
   --spec PR2026-12-L106-PURELONG-SMOOTH-G125-M090 \
   --targets-file reports/l106_live_g125/oos_targets.csv \
@@ -470,21 +445,22 @@ ops/run_live_monitor.sh                 # 只读巡检（按 config/track.env �
   --lock-file data/derivatives_execution.lock
 ```
 
-裸跑无参数 `scripts/execute_live_plan.py` 会使用脚本内保留的 `LS45` 回滚默认值，不是当前 `L106` live track。
+直接运行 `scripts/execute_live_plan.py` 默认仅预演，可能读取真实账户。脚本和通用 Make 入口按 `config/track.env` 选择当前轨道，显式环境变量 `ATLAS20_TRACK_PROFILE` 优先。实盘参数与选定轨道冲突时会拒绝执行。
 
 ### 7.2 手动执行
 
 ```bash
 ops/run_derivatives_prepare.sh                              # 08:18 准备链：按 config/track.env 调 prepare-live-l106 写 prepared.json，不下单
-ops/run_derivatives_daily.sh                                # 09:05 执行链：校验当日 L106 prepared.json 回执后真实调仓（首轮自动带 --bootstrap-track 平除旧空头）
+ops/run_derivatives_daily.sh                                # 09:05 核验当日 prepared.json 后真实调仓
 ops/run_derivatives_daily.sh ARGS=--allow-late-execution    # 09:05 之后显式人工补跑（接受晚于 09:05 生成的当日 receipt）
 make derivatives-live-l106                                  # 串行执行 prepare-live-l106 + execute-live-plan-l106（默认向执行步传 --allow-late-execution）
 make execution-plan-live-l106                               # 只读真实账户的计划预览；不下单
 ```
 
 自动流程不安装 09:05 之后的额外重试计时器。负责人确认需要人工补跑时，若单独运行 `ops/run_derivatives_daily.sh` 且 `prepared.json`
-是在 09:05 之后重新生成的，必须显式传入 `ARGS=--allow-late-execution`（一体式手工入口 `make derivatives-live-l106` 已默认内置该补跑参数）。`--force` 也不是
-“强制重复交易”，不会绕过数据审计、manifest、isolated、风险、对账或幂等门禁。
+是在 09:05 之后重新生成的，必须显式传入 `ARGS=--allow-late-execution`。`make derivatives-live-l106` 已为执行阶段加该参数。通用 `make derivatives-live` 不自动授权迟到回执。
+
+`--force` 仅跳过已完成运行的提前返回。L106 正常实盘始终要求当日回执，`--allow-stale-signal` 仅供离线检查。
 
 进程在状态落盘前崩溃时，下一次手工运行复用确定性 `clientOid`，以便从订单历史恢复已成交订单；
 若前一次失败已经写入 state，则下一次 attempt 使用新的确定性前缀，避免交易所把新补单误判为旧
@@ -492,13 +468,7 @@ make execution-plan-live-l106                               # 只读真实账户
 数据新鲜度提示会被本轮提示替换，不会重复记账。来自公网的瞬时连接、TLS 或 429/5xx 会做有限
 次指数退避；响应成功但内容无效仍然 fail closed。
 
-权益跌到 20 USDT 以下或非正数时，执行器不再整体拒绝运行：它会抑制所有新开/加仓和保证金追加，
-但仍允许 reduce/close、止损核对、记账和告警。这样不会因为“余额太小”把现有风险锁在仓位里。
-任何已存在的异常策略单（例如无持仓的 TP/SL、long 上的策略单、short 上非 mark/market stop）
-都会在真实下单前阻断新风险；策略单接口不可用时，开仓同样 fail closed，减仓/平仓仍继续。
-同一轮中任何下单失败、未终态或成交数量/价格回读异常，都会阻断后续所有 OPEN/INCREASE；已经
-发出的 reduce/close 仍可继续执行，下一窗口按真实账户重新规划。若空头止损无法确认而触发紧急平仓，
-执行器会先撤销该 symbol 的活动策略单，再市价买回整条空头腿，避免留下孤立止损单。
+权益低于 20 USDT 时阻止新开、加仓及保证金追加，仍可减仓、清仓、记账和告警。存在异常未结条件单或不能核实挂单时，暂停新增风险。若成交未终态、数量或价格回读异常，先核对真实挂单与成交，再决定是否补跑。
 保护性维护路径同样允许持有腿使用交易所 `markPrice` 作为平仓/减仓定价兜底；公开 ticker 缺失
 或过期不会阻断风险降低，但新开/加仓仍必须使用新鲜报价。
 
@@ -517,8 +487,7 @@ make audit-live-l106
 
 ## 8. `audit-live` 的硬校验
 
-`scripts/audit_live_track.py` 只读。2026-11-15 真实账户输出为 **40 项硬检查 + 1 项非硬告警**；
-下面按检查族归纳：
+`scripts/audit_live_track.py` 只读。下列清单兼顾历史回滚配置，其中 19–23 仅适用于持有空头的旧轨道。L106 的日常仓位只有多仓或现金，仍检查未结订单和条件单。
 
 实盘执行器还会把执行起点、报价最大年龄、权益下限、最小调仓额和 mark 最大陈旧度钉在 profile
 默认值上；`--live` 下禁止 `--prices-file` / `--instruments-file` 离线覆盖。`--protect-only` 还必须
@@ -567,7 +536,7 @@ make audit-live-l106
 
 另有 1 项非硬告警记录最近交易事件距今天数；事件驱动账本长期没有新事件是正常的。若 journal 为空，会先报“台账存在”硬失败并跳过依赖 journal 的检查。
 
-少一头空头止损、方向搞反、把净仓当成 gross、把 old L125 账本混入 LS45，或出现未成交普通单/重复对冲腿，都会让 `audit-live` 失败。
+方向错误、净额抵消异常、跨轨状态、未成交普通单和重复持仓都会导致审计失败。
 
 ---
 
@@ -712,7 +681,7 @@ make audit-live-l106
   是 non-material observation（所有值均支持 4x）；
 - `audit-funding-semantics-ls104` 4 个真实 position cycle 通过；
 - 当时的 `com.atlas20.derivatives-refresh` 与 `com.atlas20.derivatives-execute` 两个
-  LaunchAgent 均以 exit 0 收尾；前者已由后续统一执行拓扑取代；2026-12-10 起进一步拆分为 08:05 准备与 09:05 执行。
+  LaunchAgent 均以 exit 0 收尾。2026-12-10 当时采用 08:05 准备，现行准备时间已改为 08:18。
 
 ### 12.1 2026-11-17 可执行 Top50 真实构建与审计
 
@@ -755,7 +724,7 @@ make audit-live-l106
 - `audit_market_cap_gaps.py`：PASS，32 行 all `provider_zero_supply`，0 unexplained。
 - 历史上 `reports/ls45_live_g175_live/prepared.json` 曾属于旧 prepare/finalize 链；
   **2026-12-10 新双阶段拓扑已重新启用内容寻址 `version=1` 的 `prepared.json`**，作为
-  08:05 准备链成功发布、09:05 执行器 `--require-prepared` 强制核验的绑定回执（`derivatives_data_ready.json` 已永久退役）；
+  08:18 准备链成功发布、09:05 执行器 `--require-prepared` 强制核验的绑定回执（`derivatives_data_ready.json` 已退役）。
 - `audit-accounting-ls104`：44 PASS / 0 FAIL；55 日权益与 1322 小时 gross 独立重放一致；
 - 最终代码门禁：Python 2705 passed / 1 skipped，前端 249 passed；lint、typecheck、build
   和新模块 strict mypy 均通过。
@@ -768,7 +737,7 @@ make audit-live-l106
 
 部署闭环已验证：运行时代码已推送 `origin/main`；旧的
 `com.atlas20.top50-readiness` 09:45 兜底 job 已卸载并删除，不再进入生产拓扑。
-2026-12-10 起正式由 `com.atlas20.derivatives-prepare`（08:05）完成数据、Top50、信号、
+2026-12-10 起由 `com.atlas20.derivatives-prepare`（当时 08:05，现行 08:18）完成数据、Top50、信号、
 必要审计并签发 `prepared.json`，由 `com.atlas20.derivatives-execute`（09:05）核验回执并执行。
 
 2026-11-19 的 09:15 执行报告复盘：调度仍是 09:05，09:15 只是回退链完成时间。旧缓存规则

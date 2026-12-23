@@ -723,3 +723,59 @@ def test_modify_strategy_order_stop_loss_is_serialized_without_float_noise() -> 
     body = json.loads(session.calls[0]["data"])
     assert body["stopLoss"] == "53007.8"
     assert body["qty"] == "0.0015"
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf")])
+@pytest.mark.parametrize("method", ["qty", "price", "stop", "modify", "margin", "leverage"])
+def test_nonfinite_order_fields_never_reach_the_exchange(method: str, value: float) -> None:
+    session = _FakeSession([])
+    client = _client(session)
+    with pytest.raises(ValueError):
+        if method == "modify":
+            client.modify_strategy_order(order_id="1", stop_loss=value)
+        elif method == "margin":
+            client.set_margin("BTCUSDT", value)
+        elif method == "leverage":
+            client.set_leverage("BTCUSDT", value)
+        else:
+            client.place_order(
+                symbol="BTCUSDT", side="buy", qty=value if method == "qty" else 1,
+                order_type="limit", price=value if method == "price" else 100,
+                stop_loss=value if method == "stop" else None,
+            )
+    assert not session.calls
+
+
+def test_wire_precision_cannot_turn_positive_numbers_into_zero() -> None:
+    session = _FakeSession([_FakeResponse({"code": "00000", "data": {}})])
+    client = _client(session)
+    client.place_order(symbol="BTCUSDT", qty=1e-13, side="buy")
+    assert json.loads(session.calls[0]["data"])["qty"] == "0.0000000000001"
+    with pytest.raises(ValueError, match="amount"):
+        client.set_margin("BTCUSDT", 1e-12)
+
+
+def test_current_positions_follows_all_pages_to_find_legacy_shorts() -> None:
+    session = _FakeSession([
+        _FakeResponse({"code": "00000", "data": {"list": [{"symbol": "A"}], "cursor": "two"}}),
+        _FakeResponse({"code": "00000", "data": {"list": [{"symbol": "B", "posSide": "short"}]}}),
+    ])
+    assert [row["symbol"] for row in _client(session).current_positions()] == ["A", "B"]
+    assert "cursor=two" in session.calls[1]["url"]
+
+
+@pytest.mark.parametrize("mode, side", [("unknown", "long"), ("hedge_mode", "invalid")])
+def test_close_rejects_an_ambiguous_direction(mode: str, side: str) -> None:
+    session = _FakeSession([])
+    with pytest.raises(ValueError):
+        _client(session).close_position(symbol="BTCUSDT", qty=1, hold_mode=mode, pos_side=side)
+    assert not session.calls
+
+
+def test_order_history_cannot_overwrite_conflicting_fills_from_overlapping_windows() -> None:
+    session = _FakeSession([
+        _FakeResponse({'code': '00000', 'data': {'list': [{'orderId': 'same', 'cumExecQty': qty}]}})
+        for qty in ('8', '0')
+    ])
+    with pytest.raises(ValueError, match='conflicting'):
+        _client(session).order_history_all(start_time_ms=1, end_time_ms=31 * 86_400_000)

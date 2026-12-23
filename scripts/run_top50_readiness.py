@@ -37,6 +37,7 @@ from atlas20.data.fast_panel_cache import (  # noqa: E402
 from atlas20.derivatives.live_chain import (  # noqa: E402
     last_completed_utc_day,
 )
+from atlas20.derivatives.mapping import cached_contracts  # noqa: E402
 from atlas20.derivatives.top50_readiness import (  # noqa: E402
     TOP20_SIZE,
     TOP50_SIZE,
@@ -514,23 +515,24 @@ def run_readiness_cycle(
         if rank_fn is rank_current_candidates
         else rank_fn
     )
-    ranked = effective_rank_fn(
-        config_path=session.config_path,
-        panel_path=session.panel_path,
-        metadata_path=session.metadata_path,
-        as_of=latest_signal_day,
-        limit=session.universe_limit,
-    )
-    mapping = pd.read_csv(session.symbol_map_path)
-    min_executable_size = (
-        TOP20_SIZE if len(ranked) < session.universe_limit else TOP50_SIZE
-    )
-    selection = select_executable_top50(
-        ranked,
-        mapping,
-        as_of=latest_signal_day,
-        min_size=min_executable_size,
-    )
+
+    def select_current() -> Top50Selection:
+        ranked = effective_rank_fn(
+            config_path=session.config_path,
+            panel_path=session.panel_path,
+            metadata_path=session.metadata_path,
+            as_of=latest_signal_day,
+            limit=session.universe_limit,
+        )
+        return select_executable_top50(
+            ranked,
+            pd.read_csv(session.symbol_map_path),
+            contracts=cached_contracts(session.raw_dir / "contracts.json"),
+            as_of=latest_signal_day,
+            min_size=TOP20_SIZE if len(ranked) < session.universe_limit else TOP50_SIZE,
+        )
+
+    selection = select_current()
     previous = load_state(session.state_path)
     initialized = bool(previous.get("initialized"))
     last_as_of = str(previous.get("last_as_of") or "")
@@ -592,6 +594,8 @@ def run_readiness_cycle(
                 reassessed_at = _as_utc(now_fn())
                 if reassessed_at < moment:
                     raise ValueError("readiness clock moved backwards after backfill")
+                # The downloader can refresh contract availability and the symbol map.
+                selection = select_current()
                 payload, blocked = assess_fn(
                     **_assessment_kwargs(
                         session,

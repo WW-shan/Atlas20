@@ -1,41 +1,19 @@
-"""Preflight gates for the daily live derivatives chain.
+"""Shared profile, clock and evidence checks for the live derivatives chain.
 
-``ops/run_derivatives_daily.sh`` runs the panel refresh, the Bitget mark
-refresh, the frozen target book and the real order placement in one launchd
-job, because the executor refuses to trade when the book was not evaluated
-through the newest completed day.  That guard is correct, but on its own it
-turns two ordinary events into a silently skipped rebalance:
-
-* a shutdown or reboot in the middle of the panel refresh leaves
-  ``data/processed/panel_daily.csv`` a day behind while the Bitget marks keep
-  moving (this happened on 2026-10-16: the machine went down at 10:34, the
-  panel stayed on 10-14, and the legacy 11:05 trade job failed closed);
-* the machine can simply be off at the scheduled fire time, so the day is
-  never attempted at all.
-
-This module holds the two decisions the wrapper needs, as pure functions so
-they can be tested without launchd, a network, or an account:
-
-1. :func:`panel_lags_last_completed_day` - is the panel the strategy reads
-   still missing the last completed UTC day?  If so the wrapper refreshes it
-   once before spending money.
-2. :func:`within_run_window` plus :func:`run_day_already_done` - should the
-   chain run at all right now?  This lets the job be loaded at boot
-   (``RunAtLoad``) without either trading twice or trading outside the
-   bounded catch-up window after the model's T+1 fill point.
-
-Nothing here weakens the executor's own guards: they remain the final
-backstop and still fail closed.
+The prepare job publishes the frozen inputs. A separate daily job verifies
+them before the scheduled execution. The read-only monitor checks results
+independently. Each profile owns its event state, ledger and receipts.
 """
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta, timezone
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 from typing import Any, cast
 
@@ -204,11 +182,36 @@ class LiveTrackProfile:
     manifest_top_level: dict[str, Any]
     venue_leverage: float
     max_margin_utilization: float
+    signal_dir: Path
+    state_prefix: str
+
+    @property
+    def name(self) -> str:
+        return next(key for key, profile in LIVE_TRACK_PROFILES.items() if profile.spec == self.spec)
+
+    @property
+    def long_only(self) -> bool:
+        return self.frozen_config.get("short_scale") == 0.0
+
+    @property
+    def live_dir(self) -> Path:
+        return self.signal_dir.with_name(self.signal_dir.name + "_live")
+
+    def canonical_receipts(self, state: Path, journal: Path) -> bool:
+        return (
+            state.resolve() == self.state_path("execution_state.json").resolve()
+            and journal.resolve() == (self.live_dir / "journal.csv").resolve()
+        )
+
+    def state_path(self, suffix: str) -> Path:
+        return Path("data") / f"{self.state_prefix}_{suffix}"
 
 
 LIVE_TRACK_PROFILES: dict[str, LiveTrackProfile] = {
     "ls45-g125": LiveTrackProfile(
         spec=LS45_G125_SPEC,
+        state_prefix="ls45_g125",
+        signal_dir=Path("reports/ls45_live_g125"),
         frozen_config=LS45_G125_FROZEN_CONFIG,
         manifest_top_level=LS45_G125_MANIFEST_TOP_LEVEL,
         venue_leverage=2.0,
@@ -216,6 +219,8 @@ LIVE_TRACK_PROFILES: dict[str, LiveTrackProfile] = {
     ),
     "ls104-g175-m090": LiveTrackProfile(
         spec=LS104_G175_M090_SPEC,
+        state_prefix="ls45_g175",
+        signal_dir=Path("reports/ls45_live_g175"),
         frozen_config=LS104_G175_M090_FROZEN_CONFIG,
         manifest_top_level=LS104_G175_M090_MANIFEST_TOP_LEVEL,
         venue_leverage=4.0,
@@ -223,6 +228,8 @@ LIVE_TRACK_PROFILES: dict[str, LiveTrackProfile] = {
     ),
     "l106-purelong-g125-m090": LiveTrackProfile(
         spec=L106_PURELONG_G125_M090_SPEC,
+        state_prefix="l106_g125",
+        signal_dir=Path("reports/l106_live_g125"),
         frozen_config=L106_PURELONG_G125_M090_FROZEN_CONFIG,
         manifest_top_level=L106_PURELONG_G125_M090_MANIFEST_TOP_LEVEL,
         venue_leverage=4.0,
@@ -244,6 +251,131 @@ def live_track_profile(name_or_spec: str) -> LiveTrackProfile:
     raise ValueError(f"unknown live track: {name_or_spec!r}")
 
 
+def configured_live_profile(path: Path | None = None) -> LiveTrackProfile:
+    """Use the same explicit override or repository pin as the daily wrappers."""
+
+    name = os.environ.get("ATLAS20_TRACK_PROFILE")
+    if name is None:
+        config = path or Path(__file__).resolve().parents[3] / "config" / "track.env"
+        try:
+            entries = config.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeError) as exc:
+            raise ValueError(f"cannot read live track configuration {config}") from exc
+        names = [
+            value.strip().strip('"').strip("'")
+            for key, sep, value in (entry.partition("=") for entry in entries)
+            if sep and key.strip() == "ATLAS20_TRACK_PROFILE"
+        ]
+        if len(names) != 1:
+            raise ValueError(f"expected exactly one ATLAS20_TRACK_PROFILE in {config}")
+        name = names[0]
+    profile = LIVE_TRACK_PROFILES.get(name.strip())
+    if profile is None:
+        raise ValueError(f"invalid ATLAS20_TRACK_PROFILE {name!r}")
+    return profile
+
+
+def frozen_event_quantities(raw: object) -> dict[str, float]:
+    """Normalize an explicit quantity map. Only an empty object represents cash."""
+
+    if not isinstance(raw, Mapping):
+        raise ValueError("target_quantities must be an object")
+    parsed: dict[str, float] = {}
+    for symbol, value in raw.items():
+        if not isinstance(symbol, str) or not symbol.strip() or symbol.upper() in parsed:
+            raise ValueError(f"target_quantities has a missing or duplicate symbol {symbol!r}")
+        if symbol != symbol.strip() or isinstance(value, bool):
+            raise ValueError(f"invalid target_quantities entry for {symbol!r}")
+        try:
+            quantity = float(value)
+        except (ValueError, TypeError, OverflowError) as exc:
+            raise ValueError(f"invalid target_quantities for {symbol}") from exc
+        if not math.isfinite(quantity) or quantity < 0:
+            raise ValueError(f"invalid target_quantities for {symbol}")
+        parsed[symbol.upper()] = quantity
+    return parsed
+
+
+def utc_timestamp(value: object) -> datetime | None:
+    """The executor records absolute instants with a UTC offset."""
+
+    try:
+        stamp = datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return stamp.astimezone(timezone.utc) if stamp.tzinfo else None
+    except (ValueError, OverflowError):
+        return None
+
+
+def committed_report_issues(
+    payload: Mapping[str, object], state: Mapping[str, object], expected_spec: str,
+) -> list[str]:
+    """Bind a report to its start and commit under the execution lock."""
+
+    runs = state.get("runs")
+    if not isinstance(runs, list) or not runs or not isinstance(runs[-1], Mapping):
+        return ["report has no committed run"]
+    last = runs[-1]
+    key = str(state.get("last_key") or "")
+    parts = key.split("|")
+    if (
+        len(parts) not in (3, 4) or not all(parts) or parts[0] != expected_spec
+        or parts[1] != payload.get("signal_date") or last.get("key") != key
+        or last.get("mode") != payload.get("mode") or last.get("status") != payload.get("status")
+    ):
+        return ["report identity differs from the last committed run"]
+    started = utc_timestamp(payload.get("run_at_utc"))
+    committed = utc_timestamp(state.get("last_run_at"))
+    if (
+        started is None or committed is None or started > committed
+        or committed != utc_timestamp(last.get("ran_at"))
+        or ("run_at_utc" in last and started != utc_timestamp(last["run_at_utc"]))
+    ):
+        return ["report run_at_utc or state commit time is invalid"]
+    if len(runs) > 1:
+        prior = runs[-2]
+        previous = utc_timestamp(prior.get("ran_at")) if isinstance(prior, Mapping) else None
+        if previous is None or previous >= started:
+            return ["report run_at_utc does not follow the preceding run"]
+    # Failed history reads leave the previous checkpoint intact on partial runs.
+    if payload.get("status") == "ok" and started != utc_timestamp(state.get("stop_reconciliation_through")):
+        return ["report run_at_utc differs from the reconciled snapshot"]
+    return []
+
+
+def active_event_run_issue(event: Mapping[str, object], runs: Sequence[object]) -> str | None:
+    """Compare recorded anchors for this exact event, before any risk overlay.
+
+    Some legacy runs recorded neither map, others only the quantities. Check
+    each recorded field against the original event, never the preceding run.
+    """
+
+    # The ledger reader imports this module's clock and profile definitions.
+    from atlas20.derivatives.live_targets import float_mapping_close
+
+    identity = [event.get("track_spec"), event.get("signal_date"), event.get("targets_sha256")]
+    try:
+        original = None
+        if "target_quantities" in event or event.get("track_spec") == L106_PURELONG_G125_M090_SPEC:
+            original = frozen_event_quantities(event.get("target_quantities"))
+        for index, row in enumerate(runs):
+            if not isinstance(row, Mapping) or row.get("status") not in ("ok", "partial"):
+                continue
+            parts = str(row.get("key") or "").split("|")
+            if len(parts) != 4 or parts[:3] != identity:
+                continue
+            if "target_quantities" in row:
+                recorded = frozen_event_quantities(row["target_quantities"])
+                if original is None or not float_mapping_close(original, recorded):
+                    return f"active_event target_quantities differ from runs[{index}]"
+            if "target_weights" in row:
+                weights = event.get("target_weights")
+                if not isinstance(weights, Mapping) or not float_mapping_close(weights, row["target_weights"]):
+                    return f"active_event target_weights differ from runs[{index}]"
+    except ValueError as exc:
+        return f"execution state {exc}"
+    return None
+
+
 def execution_state_track_issue(
     state: Mapping[str, object],
     expected_spec: str,
@@ -259,14 +391,14 @@ def execution_state_track_issue(
     def key_issue(raw_key: object, label: str) -> str | None:
         if not isinstance(raw_key, str) or not raw_key.strip():
             return f"{label} has no track key"
-        parts = raw_key.strip().split("|")
+        parts = raw_key.split("|")
         stored_track = parts[0]
         if stored_track != expected:
             return (
                 f"{label} belongs to another track: "
                 f"stored={stored_track!r}, expected={expected!r}"
             )
-        if len(parts) not in (3, 4) or any(not part.strip() for part in parts):
+        if len(parts) not in (3, 4) or any(not part or part != part.strip() for part in parts):
             return f"{label} is malformed: {raw_key!r}"
         for date_part in (parts[1], parts[-1]):
             try:
@@ -300,11 +432,22 @@ def execution_state_track_issue(
         event_track = active_event.get("track_spec")
         if not isinstance(event_track, str) or not event_track.strip():
             return "execution state active_event has no track identity"
-        if event_track.strip() != expected:
+        if event_track != expected:
             return (
                 "execution state active_event belongs to another track: "
                 f"stored={event_track!r}, expected={expected!r}"
             )
+        if expected == L106_PURELONG_G125_M090_SPEC:
+            # A partial application can still buy. Bind its original quantities to
+            # the recorded event, independently of any later risk-cap reductions.
+            parts = last_key.split("|")
+            if active_event.get("signal_date") != parts[1] or (
+                len(parts) == 4 and active_event.get("targets_sha256") != parts[2]
+            ):
+                return "execution state active_event identity differs from last_key"
+            if runs and runs[-1].get("key") != last_key:
+                return "execution state last_key differs from the last run"
+        return active_event_run_issue(active_event, runs)
     return None
 
 
@@ -439,7 +582,7 @@ def manifest_staleness_hours(manifest: dict[str, Any], now: datetime) -> float:
             )
             # A small negative value is clock skew; a materially future mark is
             # corrupt data and must not be accepted as zero age.
-            if age_seconds < -60.0:
+            if not math.isfinite(age_seconds) or age_seconds < -60.0:
                 return float("inf")
             return float(max(0.0, age_seconds / 3600.0))
         except (TypeError, ValueError, OverflowError):

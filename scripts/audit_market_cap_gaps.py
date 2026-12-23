@@ -17,6 +17,7 @@ from pathlib import Path
 import sys
 from typing import Any, Mapping
 
+import numpy as np
 import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -26,19 +27,16 @@ for path in (PROJECT_ROOT, SRC_DIR):
         sys.path.insert(0, str(path))
 
 from atlas20.config import load_config  # noqa: E402
+from atlas20.data.cmc_evidence import RawCap, audit_cache_path, load_cmc_evidence  # noqa: E402
+from atlas20.data.raw_windows import EPOCH_ORDINAL, window_index  # noqa: E402
 from atlas20.data.fast_panel_cache import read_panel_cached  # noqa: E402
 from atlas20.logging_utils import atomic_write_text, ensure_dir  # noqa: E402
-
-
-def _normalise_date(value: object) -> pd.Timestamp | None:
-    stamp = pd.to_datetime(value, utc=True, errors="coerce")
-    return None if pd.isna(stamp) else pd.Timestamp(stamp).normalize()
 
 
 def _parse_panel_dates(series: pd.Series) -> pd.Series:
     parsed = pd.to_datetime(series, utc=True, format="ISO8601", errors="coerce")
     if parsed.isna().sum() > series.isna().sum():
-        parsed = pd.to_datetime(series, utc=True, errors="coerce")
+        parsed = pd.to_datetime(series, utc=True, format="mixed", errors="coerce")
     return parsed.dt.normalize()
 
 
@@ -50,78 +48,12 @@ def _number(value: Any) -> float:
     return parsed if isfinite(parsed) else float("nan")
 
 
-def _raw_rows_by_date(
-    history_dir: Path,
-    cmc_id: int,
-    wanted_dates: set[pd.Timestamp],
-) -> dict[pd.Timestamp, tuple[dict[str, Any], Path]]:
-    """Return the newest cached CMC row for each date of one coin id."""
-
-    by_date: dict[pd.Timestamp, tuple[dict[str, Any], Path]] = {}
-    if not wanted_dates:
-        return by_date
-    requested_start = min(wanted_dates)
-    requested_end = max(wanted_dates)
-    wanted_iso: dict[str, pd.Timestamp] = {
-        pd.Timestamp(ts).date().isoformat(): pd.Timestamp(ts)
-        for ts in wanted_dates
-    }
-    for path in sorted(Path(history_dir).glob(f"{int(cmc_id)}_*.json")):
-        try:
-            _, start_text, end_text = path.stem.split("_", 2)
-            file_start = pd.Timestamp(int(start_text), unit="s", tz="UTC")
-            file_end = pd.Timestamp(int(end_text), unit="s", tz="UTC")
-        except (ValueError, TypeError):
-            file_start = file_end = None
-        if (
-            file_start is not None
-            and file_end is not None
-            and (
-                file_end <= requested_start
-                or file_start > requested_end + pd.Timedelta(days=1)
-            )
-        ):
-            continue
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        if not isinstance(payload, list):
-            continue
-        for raw in payload:
-            if not isinstance(raw, dict):
-                continue
-            raw_time = raw.get("timeOpen") or raw.get("timeClose")
-            stamp: pd.Timestamp | None
-            if (
-                isinstance(raw_time, str)
-                and len(raw_time) >= 10
-                and raw_time[4] == "-"
-                and raw_time[7] == "-"
-                and (
-                    len(raw_time) == 10
-                    or raw_time.endswith(("Z", "z", "+00:00", "-00:00"))
-                )
-            ):
-                stamp = wanted_iso.get(raw_time[:10])
-                if stamp is None:
-                    continue
-            else:
-                stamp = _normalise_date(raw_time)
-                if stamp not in wanted_dates:
-                    continue
-            quote = raw.get("quote")
-            if not isinstance(quote, dict):
-                continue
-            by_date[stamp] = (quote, path)
-    return by_date
-
-
 def build_market_cap_gap_evidence(
     panel: pd.DataFrame,
     *,
     history_dir: Path,
     cmc_ids: Mapping[str, int],
+    cache_path: Path | None = None,
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Return one evidence row per panel row with no usable market cap."""
 
@@ -132,21 +64,24 @@ def build_market_cap_gap_evidence(
 
     dates = _parse_panel_dates(panel["date"])
     caps = pd.to_numeric(panel["market_cap"], errors="coerce")
+    caps = caps.where(np.isfinite(caps)).astype(float)
     invalid_mask = ~caps.gt(0.0)
 
     invalid = panel.loc[invalid_mask, ["date", "coin_id", "symbol", "market_cap"]].copy()
     invalid["_date"] = dates.loc[invalid_mask]
     invalid["_cap"] = caps.loc[invalid_mask]
 
-    cache: dict[int, dict[pd.Timestamp, tuple[dict[str, Any], Path]]] = {}
+    index = window_index(history_dir)
+    cache: dict[int, dict[pd.Timestamp, RawCap]] = {}
     wanted_by_id: dict[int, set[pd.Timestamp]] = {}
-    for record in invalid.to_dict("records"):
+    records = invalid.to_dict("records")
+    for record in records:
         cmc_id = cmc_ids.get(str(record.get("symbol") or "").strip().upper())
         date_val = record.get("_date")
         if cmc_id is not None and not pd.isna(date_val):
             wanted_by_id.setdefault(int(cmc_id), set()).add(pd.Timestamp(date_val))
     rows: list[dict[str, Any]] = []
-    for record in invalid.to_dict("records"):
+    for record in records:
         symbol = str(record.get("symbol") or "").strip().upper()
         cmc_id = cmc_ids.get(symbol)
         date_val = record.get("_date")
@@ -172,26 +107,27 @@ def build_market_cap_gap_evidence(
             rows.append(row)
             continue
         if int(cmc_id) not in cache:
-            cache[int(cmc_id)] = _raw_rows_by_date(
-                history_dir,
-                int(cmc_id),
-                wanted_by_id[int(cmc_id)],
-            )
+            # Use actual UTC observations, even if a provider returned rows
+            # outside the request range encoded in the filename.
+            caps_by_day = load_cmc_evidence(index.paths(str(int(cmc_id))), cache_path=cache_path).caps
+            cache[int(cmc_id)] = {
+                day: quote for day in wanted_by_id[int(cmc_id)]
+                if (quote := caps_by_day.get(day.toordinal() - EPOCH_ORDINAL)) is not None
+            }
         raw = cache[int(cmc_id)].get(pd.Timestamp(date_val))
         if raw is None:
             row["status"] = "missing_raw_cmc_row"
             rows.append(row)
             continue
-        quote, path = raw
-        market_cap = _number(quote.get("marketCap"))
-        supply = _number(quote.get("circulatingSupply"))
-        close = _number(quote.get("close"))
+        market_cap = _number(raw.cap)
+        supply = _number(raw.supply)
+        close = _number(raw.close)
         row.update(
             {
                 "raw_market_cap": None if pd.isna(market_cap) else market_cap,
                 "raw_circulating_supply": None if pd.isna(supply) else supply,
                 "raw_close": None if pd.isna(close) else close,
-                "raw_file": path.name,
+                "raw_file": raw.source,
             }
         )
         if market_cap > 0.0 and supply > 0.0:
@@ -315,6 +251,7 @@ def main(argv: list[str] | None = None) -> int:
         panel,
         history_dir=history_dir,
         cmc_ids=cmc_ids,
+        cache_path=audit_cache_path(),
     )
     ensure_dir(args.csv_out.parent)
     ensure_dir(args.json_out.parent)

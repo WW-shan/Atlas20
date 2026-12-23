@@ -460,3 +460,45 @@ def test_empty_mark_carry_ledger_is_valid_when_no_carry_was_used(tmp_path: Path)
 
     assert result["passed"] is True
     assert not result["hard_failures"]
+
+
+@pytest.mark.parametrize("hour", [0, 1, 15])
+def test_execution_clock_caps_only_passive_hours_at_drift_ceiling(hour: int) -> None:
+    from scripts.audit_derivatives_accounting import _gross_checks
+
+    hours = pd.date_range("2026-01-01", periods=48, freq="h", tz="UTC")
+    gross = pd.Series(1.25, index=hours)
+    manifest = {"gross_guard_schedule": "execution_hour_only", "execution_hour_utc": hour}
+    off = hours[hour + 1]
+    gross.loc[off] = 1.25964
+    assert all(c.passed for c in _gross_checks(gross, manifest, 1.25))
+    for default in ({}, {"gross_guard_schedule": "hourly"}):
+        assert any(c.hard and not c.passed for c in _gross_checks(gross, default, 1.25))
+    gross.loc[off] = 1.5
+    assert all(c.passed for c in _gross_checks(gross, manifest, 1.25))
+    gross.loc[off] = 1.500001
+    assert any(c.hard and not c.passed for c in _gross_checks(gross, manifest, 1.25))
+    gross.loc[off] = 1.25
+    gross.iloc[hour + 24] = 1.250001
+    assert any(c.hard and not c.passed and "execution-hour" in c.name
+               for c in _gross_checks(gross, manifest, 1.25))
+    gross.iloc[hour + 24] = 1.25
+    for bad in (gross.drop(hours[hour + 24]), gross.drop(off), gross.reset_index(drop=True), gross.iloc[0:0]):
+        assert any(c.hard and not c.passed for c in _gross_checks(bad, manifest, 1.25))
+
+
+@pytest.mark.parametrize("hour", [-1, 24, True, 1.5, "oops"])
+def test_invalid_gross_guard_clock_cannot_bypass_audit(hour: Any) -> None:
+    from scripts.audit_derivatives_accounting import _gross_checks
+
+    gross = pd.Series(1.2, index=pd.date_range("2026-01-01", periods=24, freq="h", tz="UTC"))
+    manifest = {"gross_guard_schedule": "execution_hour_only", "execution_hour_utc": hour}
+    assert any(c.hard and not c.passed for c in _gross_checks(gross, manifest, 1.25))
+
+
+def test_execution_only_rejects_unobserved_risk_increases_and_corrupt_manifest(tmp_path: Path) -> None:
+    output, raw, mapping = _write_fixture(tmp_path)
+    for doc in ("not-json", "[]", '{"gross_guard_schedule":"never"}',
+                '{"gross_guard_schedule":"execution_hour_only"}'):
+        (output / "manifest.json").write_text(doc)
+        assert any("gross" in name for name in _failed_names(_audit(output, raw, mapping)))

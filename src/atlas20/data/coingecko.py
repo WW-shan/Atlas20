@@ -27,6 +27,25 @@ MARKET_CHART_COLUMNS = ["date", "cg_price", "cg_market_cap", "cg_volume_usd"]
 _MARKET_CHART_SERIES = ("prices", "market_caps", "total_volumes")
 
 
+def _chart_values(rows: Any, *, midnight_only: bool) -> dict[int, Any]:
+    """Normalize keys before combining series. Last observation at an instant wins."""
+    values: dict[int, Any] = {}
+    if not isinstance(rows, list):
+        return values
+    for row in rows:
+        if not isinstance(row, (list, tuple)) or len(row) < 2:
+            continue
+        try:
+            ts = int(row[0])
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if isinstance(row[0], float) and ts != row[0]:
+            continue
+        if not midnight_only or ts % _DAY_MS == 0:
+            values[ts] = row[1]
+    return values
+
+
 def merge_market_chart_payloads(
     existing: dict[str, Any] | None,
     fresh: dict[str, Any],
@@ -46,28 +65,8 @@ def merge_market_chart_payloads(
     merged: dict[str, Any] = dict(fresh)
     existing_dict = existing if isinstance(existing, dict) else {}
     for key in _MARKET_CHART_SERIES:
-        by_ts: dict[int, Any] = {}
-        raw_existing = existing_dict.get(key)
-        if isinstance(raw_existing, list):
-            for row in raw_existing:
-                if not isinstance(row, (list, tuple)) or len(row) < 2:
-                    continue
-                try:
-                    ts = int(row[0])
-                except (TypeError, ValueError):
-                    continue
-                if ts % _DAY_MS == 0:
-                    by_ts[ts] = row[1]
-        raw_fresh = fresh.get(key)
-        if isinstance(raw_fresh, list):
-            for row in raw_fresh:
-                if not isinstance(row, (list, tuple)) or len(row) < 2:
-                    continue
-                try:
-                    ts = int(row[0])
-                except (TypeError, ValueError):
-                    continue
-                by_ts[ts] = row[1]
+        by_ts = _chart_values(existing_dict.get(key), midnight_only=True)
+        by_ts.update(_chart_values(fresh.get(key), midnight_only=False))
         if by_ts or key in fresh:
             merged[key] = [[ts, value] for ts, value in sorted(by_ts.items())]
     return merged
@@ -86,26 +85,20 @@ def daily_closes_from_market_chart(payload: dict[str, Any] | None) -> pd.DataFra
     intraday "now" point, which is a partial day and never a close, so only
     exact-midnight points are kept.
     """
-    payload = payload or {}
-    prices = pd.DataFrame(payload.get("prices") or [], columns=["timestamp_ms", "cg_price"])
-    if prices.empty:
+    if not isinstance(payload, dict):
         return pd.DataFrame(columns=MARKET_CHART_COLUMNS)
-    market_caps = pd.DataFrame(payload.get("market_caps") or [], columns=["timestamp_ms", "cg_market_cap"])
-    volumes = pd.DataFrame(payload.get("total_volumes") or [], columns=["timestamp_ms", "cg_volume_usd"])
-    frame = prices.merge(market_caps, on="timestamp_ms", how="left").merge(volumes, on="timestamp_ms", how="left")
-    frame["timestamp_ms"] = pd.to_numeric(frame["timestamp_ms"], errors="coerce")
-    frame = frame.dropna(subset=["timestamp_ms"])
-    frame = frame[frame["timestamp_ms"].astype("int64") % _DAY_MS == 0]
-    if frame.empty:
+    prices = _chart_values(payload.get("prices"), midnight_only=True)
+    if not prices:
         return pd.DataFrame(columns=MARKET_CHART_COLUMNS)
-    frame["date"] = pd.to_datetime(frame["timestamp_ms"].astype("int64") - _DAY_MS, unit="ms").dt.normalize()
-    for column in ("cg_price", "cg_market_cap", "cg_volume_usd"):
-        frame[column] = pd.to_numeric(frame[column], errors="coerce")
-    return (
-        frame.sort_values("timestamp_ms", kind="mergesort")
-        .drop_duplicates("date", keep="last")[MARKET_CHART_COLUMNS]
-        .reset_index(drop=True)
-    )
+    # Joining raw lists with repeated timestamps can create a Cartesian product.
+    stamps = sorted(prices)
+    frame = pd.DataFrame({"date": pd.to_datetime([ts - _DAY_MS for ts in stamps], unit="ms", errors="coerce")})
+    for key, column in zip(_MARKET_CHART_SERIES, MARKET_CHART_COLUMNS[1:], strict=True):
+        values = prices if key == "prices" else _chart_values(payload.get(key), midnight_only=True)
+        frame[column] = pd.to_numeric([values.get(ts) for ts in stamps], errors="coerce")
+    # An unusable final tick must not satisfy the fresh-cache coverage check.
+    usable = frame["date"].notna() & frame["cg_price"].between(0, float("inf"), inclusive="neither")
+    return frame.loc[usable].reset_index(drop=True)
 
 
 class CoinGeckoClient:
@@ -269,7 +262,7 @@ class CoinGeckoClient:
         temporary CoinGecko 429 can turn 135 cheap cache reads into an
         hour-long retry storm before the execution clock.
         """
-        return self._request_json(
+        payload = self._request_json(
             endpoint=f"coins/{coin_id}",
             params={
                 "localization": "false",
@@ -282,6 +275,9 @@ class CoinGeckoClient:
             cache_path=self._cache_path("coin_metadata", f"{coin_id}.json"),
             force=False,
         )
+        if not isinstance(payload, dict):
+            raise ValueError(f"Invalid CoinGecko metadata for {coin_id}")
+        return payload
 
     def fetch_daily_market_chart(
         self,

@@ -1,11 +1,10 @@
-"""Real-port tests for worker Prometheus multiprocess aggregation."""
+"""Offline scrape tests for worker Prometheus multiprocess aggregation."""
 
 from __future__ import annotations
 
 import os
 import re
 import shutil
-import socket
 import subprocess
 import sys
 import textwrap
@@ -19,12 +18,6 @@ from atlas20.api.schemas import BacktestConfig
 from atlas20.api.settings import Settings
 
 
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-
-
 def _child_env() -> dict[str, str]:
     env = os.environ.copy()
     src_path = str(Path(__file__).resolve().parents[1] / "src")
@@ -36,7 +29,6 @@ def _child_env() -> dict[str, str]:
 def test_worker_metrics_scrape_aggregates_subprocess_counter(tmp_path: Path) -> None:
     multiproc_dir = tmp_path / "prom"
     multiproc_dir.mkdir()
-    port = _free_port()
     env = _child_env()
     env["PROMETHEUS_MULTIPROC_DIR"] = str(multiproc_dir)
 
@@ -46,15 +38,16 @@ def test_worker_metrics_scrape_aggregates_subprocess_counter(tmp_path: Path) -> 
         import re
         import subprocess
         import sys
-        import time
-        import urllib.request
+        from unittest.mock import patch
 
-        from prometheus_client import multiprocess
+        from prometheus_client import generate_latest, multiprocess
 
         from atlas20.api.worker.main import start_metrics_server
 
-        port = int(os.environ["ATLAS20_TEST_METRICS_PORT"])
-        start_metrics_server(port)
+        with patch("atlas20.api.worker.main.start_http_server") as listen:
+            start_metrics_server(9842)
+            assert listen.call_args.args == (9842,)
+            registry = listen.call_args.kwargs["registry"]
 
         child = subprocess.run(
             [
@@ -73,23 +66,15 @@ def test_worker_metrics_scrape_aggregates_subprocess_counter(tmp_path: Path) -> 
         )
         del child
 
-        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-        body = ""
-        for _ in range(20):
-            with opener.open(f"http://127.0.0.1:{port}/metrics", timeout=2) as response:
-                body = response.read().decode("utf-8")
-            match = re.search(r'atlas20_backtests_total\\{status="completed"\\}\\s+([0-9.]+)', body)
-            if match and float(match.group(1)) > 0:
-                break
-            time.sleep(0.05)
-        else:
+        body = generate_latest(registry).decode("utf-8")
+        match = re.search(r'atlas20_backtests_total\\{status="completed"\\}\\s+([0-9.]+)', body)
+        if not match or float(match.group(1)) <= 0:
             print(body)
             raise AssertionError("completed backtest counter was not aggregated from subprocess")
 
         multiprocess.mark_process_dead(os.getpid())
         """
     )
-    env["ATLAS20_TEST_METRICS_PORT"] = str(port)
 
     try:
         completed = subprocess.run(

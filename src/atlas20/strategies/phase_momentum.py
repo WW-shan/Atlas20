@@ -9,14 +9,16 @@ champion while keeping the portfolio inside the point-in-time Top20.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import math
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from atlas20.signals.risk import btc_above_moving_average, realized_volatility
-from atlas20.universe.builder import MarketDataBundle
+from atlas20.config import ResearchConfig, load_config
+from atlas20.signals.risk import MIN_REALIZED_VOLATILITY, btc_above_moving_average, realized_volatility
+from atlas20.universe.builder import CARRY_LIMIT_DAYS, MarketDataBundle, build_rebalance_universe
 
 
 @dataclass(frozen=True)
@@ -276,6 +278,13 @@ def build_signal_panel(
     return pd.DataFrame(masked, index=all_dates, columns=seen_coins).sort_index()
 
 
+def _volatility_exposure(vol: float, target: float) -> float:
+    """An unmeasurable or flat window cannot justify a position."""
+    if not math.isfinite(vol) or vol <= MIN_REALIZED_VOLATILITY:
+        return 0.0
+    return min(1.0, float(target) / vol)
+
+
 def _desired_exposure(
     volatility: pd.DataFrame,
     signal_date: pd.Timestamp,
@@ -287,15 +296,7 @@ def _desired_exposure(
         return 0.0
     if asset not in volatility.columns or signal_date not in volatility.index:
         return 0.0
-    daily_vol = float(volatility.at[signal_date, asset])
-    if not np.isfinite(daily_vol):
-        # A position whose risk cannot be measured is not sized: fail closed.
-        return 0.0
-    if daily_vol <= 0.0:
-        return 1.0
-    # realized_volatility returns annualized volatility.  A target below the
-    # realized level reduces exposure; a target above it never creates leverage.
-    return min(1.0, float(target_volatility) / daily_vol)
+    return _volatility_exposure(float(volatility.at[signal_date, asset]), target_volatility)
 
 
 def top20_breadth(
@@ -337,6 +338,31 @@ def top20_breadth(
             if fin.size > 0:
                 out[di] = float(np.mean(fin))
     return pd.Series(out, index=index, dtype=float).sort_index()
+
+
+def dispersion_universe(
+    market: MarketDataBundle,
+    universe: pd.DataFrame,
+    prior_dates: pd.DatetimeIndex,
+    config: ResearchConfig | None,
+) -> pd.DataFrame:
+    """Restore truncated research history without replacing supplied READY snapshots."""
+    if universe.empty:
+        return universe
+    missing = prior_dates.difference(universe["rebalance_date"])
+    if missing.empty:
+        return universe
+    if config is None:
+        config = load_config(Path(__file__).resolve().parents[3] / "config/base.yaml")
+    try:
+        history = build_rebalance_universe(market, list(missing), config)
+    except ValueError as exc:
+        # A panel may start too recently for any asset to meet the history floor.
+        if str(exc) != "No rebalance universes could be built":
+            raise
+        return universe
+    history = history.loc[history["universe_rank"] <= 20]
+    return pd.concat([history, universe], ignore_index=True)
 
 
 def top20_dispersion(
@@ -620,17 +646,14 @@ def _build_multi_asset_sleeve_targets(
                 exposure = 0.0
             else:
                 dv = float(vol_np[i, vol_col_pos[asset]])
-                if not math.isfinite(dv):
-                    exposure = 0.0
-                elif dv <= 0.0:
-                    exposure = 1.0
-                else:
-                    exposure = min(1.0, float(spec.target_volatility) / dv)
+                exposure = _volatility_exposure(dv, spec.target_volatility)
             desired[asset] = exposure * scale / count
 
         total_w = float(sum(desired.values()))
         event = set(desired) != set(previous) or any(
-            abs(desired[asset] - previous[asset]) > spec.weight_tolerance for asset in desired
+            (desired[asset] == 0.0 and previous[asset] > 0.0)
+            or abs(desired[asset] - previous[asset]) > spec.weight_tolerance
+            for asset in desired
         )
         if event:
             assets_list[i] = "__multi__" if desired else "__cash__"
@@ -906,12 +929,7 @@ def build_sleeve_targets(
             desired_weight = 0.0
         else:
             dv = float(vol_np[i, vol_col_pos[selected]])
-            if not math.isfinite(dv):
-                desired_weight = 0.0
-            elif dv <= 0.0:
-                desired_weight = 1.0
-            else:
-                desired_weight = min(1.0, float(spec.target_volatility) / dv)
+            desired_weight = _volatility_exposure(dv, spec.target_volatility)
 
         if gate_exp_arr is not None:
             desired_weight *= float(gate_exp_arr[i])
@@ -922,7 +940,11 @@ def build_sleeve_targets(
             factor = float(exp_arr[i])
             desired_weight *= factor if math.isfinite(factor) else 1.0
 
-        event = selected != previous_asset or abs(desired_weight - previous_weight) > spec.weight_tolerance
+        event = (
+            selected != previous_asset
+            or (desired_weight == 0.0 and previous_weight > 0.0)
+            or abs(desired_weight - previous_weight) > spec.weight_tolerance
+        )
         if event:
             assets_list[i] = selected if selected is not None else "__cash__"
             weights_arr[i] = desired_weight
@@ -1418,6 +1440,7 @@ def btc_positive_vol_ramp(
     if "bitcoin" not in price.columns:
         return pd.Series(0.0, index=index, dtype=float)
     btc = pd.to_numeric(price["bitcoin"], errors="coerce")
+    btc = btc.where(np.isfinite(btc) & (btc > 0.0))
     vw = max(5, int(vol_window))
     d_vol = btc.pct_change(fill_method=None).rolling(vw, min_periods=vw).std()
     parts_r: list[np.ndarray] = []
@@ -1425,13 +1448,15 @@ def btc_positive_vol_ramp(
         wi = max(2, int(w))
         ma = btc.rolling(wi, min_periods=wi).mean()
         defined = btc.notna() & ma.notna() & d_vol.notna() & (ma > 0.0) & (d_vol > 0.0)
-        warmed = defined.astype(int).cummax().astype(bool)
+        # A zero volatility estimate or a gap cannot extend the initial
+        # open convention indefinitely. A missing BTC day is always closed.
+        warmup_open = (np.arange(len(btc)) < wi - 1) & btc.notna()
         rel_dist = btc / ma.where(ma > 0.0) - 1.0
         for kv in vol_multipliers:
             denom = max(float(kv), 1e-6) * d_vol.where(d_vol > 0.0)
             raw_r = (rel_dist / denom).clip(0.0, 1.0)
             clean_r = (
-                raw_r.where(defined, (~warmed).astype(float))
+                raw_r.where(defined, warmup_open.astype(float))
                 .reindex(index)
                 .fillna(0.0)
             )
@@ -1440,12 +1465,26 @@ def btc_positive_vol_ramp(
     return pd.Series(arr, index=index, dtype=float)
 
 
+def l106_signal_market(market: MarketDataBundle) -> MarketDataBundle:
+    """Keep alt lookbacks raw. Only BTC admits the panel's bounded historical carry."""
+    raw = market.raw_price
+    prices = raw.where(raw.gt(0.0) & np.isfinite(raw))
+    if "bitcoin" in prices and "bitcoin" in market.price:
+        expected = prices["bitcoin"].asfreq("D").ffill(limit=CARRY_LIMIT_DAYS)
+        supplied = market.price["bitcoin"].reindex(prices.index)
+        carry = raw["bitcoin"].isna() & supplied.eq(expected.reindex(prices.index))
+        prices.loc[carry, "bitcoin"] = supplied.loc[carry]
+    return replace(market, price=prices)
+
+
 def build_l106_purelong_targets(
     market: MarketDataBundle,
     universe: pd.DataFrame,
     index: pd.DatetimeIndex,
     *,
     spec: L106PureLongSpec | None = None,
+    config: ResearchConfig | None = None,
+    enforce_fresh_decision_btc: bool = True,
 ) -> PhaseMomentumBuildResult:
     """Build unscaled 1.0x L106 pure-long sparse portfolio target events.
 
@@ -1471,6 +1510,22 @@ def build_l106_purelong_targets(
             selection_history=pd.DataFrame(),
             sleeve_targets=(),
         )
+
+    market = l106_signal_market(market)
+    # BTC drives G4p and the relative hurdles even when it is outside the
+    # executable Top20. An incomplete input cannot authorize a cash exit.
+    if market.price.empty or "bitcoin" not in market.price:
+        raise ValueError("L106 requires original BTC prices")
+    if enforce_fresh_decision_btc:
+        latest = market.raw_price["bitcoin"].reindex(index[-1:]).iloc[0]
+        if pd.isna(latest) or not math.isfinite(latest) or latest <= 0:
+            raise ValueError(f"L106 missing or invalid original BTC price on {index[-1].date()}")
+    lookback = max(max(resolved.btc_ramp_windows) - 1, resolved.btc_ramp_vol_window)
+    begin = max(market.price.index.min(), index.min() - pd.Timedelta(days=lookback))
+    required = pd.date_range(begin, index.max(), freq="D").union(index)
+    missing = market.price["bitcoin"].reindex(required).isna()
+    if missing.any():
+        raise ValueError(f"L106 missing or invalid original BTC price on {missing[missing].index[0].date()}")
 
     start_norm = pd.Timestamp(index[0]).normalize()
     day_nums = (index - start_norm).days.to_numpy()
@@ -1502,8 +1557,9 @@ def build_l106_purelong_targets(
             top20_breadth(market, universe, index, ma_window=bw).to_numpy(dtype=np.float64)
             for bw in b_wins
         ]
+        breadth = np.vstack(b_parts)
         with np.errstate(invalid="ignore"):
-            br_mean_arr = np.nanmean(np.vstack(b_parts), axis=0)
+            br_mean_arr = np.nansum(breadth, axis=0) / np.isfinite(breadth).sum(axis=0)
         r_lo = float(resolved.breadth_ramp_low)
         r_hi = max(r_lo + 1e-6, float(resolved.breadth_ramp_high))
         br_ramp = np.where(
@@ -1526,14 +1582,20 @@ def build_l106_purelong_targets(
         disp_arr = np.ones(n_dates, dtype=np.float64)
     else:
         lb = max(20, int(resolved.dispersion_lookback))
+        # Price shifts use the full panel. Roll the percentile over earlier
+        # point-in-time snapshots as well, then slice to the requested dates.
+        history = lb + max(resolved.dispersion_windows)
+        prior = market.price.index[market.price.index < index[0]][-history:]
+        disp_index = prior.append(index)
+        disp_universe = dispersion_universe(market, universe, prior, config)
         parts_d: list[pd.Series] = []
         for w in resolved.dispersion_windows:
-            d_ser = top20_dispersion(market, universe, index, window=max(2, int(w)))
+            d_ser = top20_dispersion(market, disp_universe, disp_index, window=max(2, int(w)))
             for p in resolved.dispersion_percentiles:
                 pc = min(0.99, max(0.05, float(p)))
                 parts_d.append(dispersion_exposure(d_ser, percentile=pc, lookback=lb))
         disp_ser = sum(parts_d[1:], parts_d[0].copy()) / float(len(parts_d))
-        disp_arr = disp_ser.to_numpy(dtype=np.float64)
+        disp_arr = disp_ser.reindex(index).to_numpy(dtype=np.float64)
 
     # 4. Continuous fast-horizon trend agreement & signal rankings
     fast_scale_np: np.ndarray | None = None
@@ -1554,6 +1616,15 @@ def build_l106_purelong_targets(
                 0.0,
             )
 
+    # Section 00.172 ranks the daily universe plus BTC, but breadth and
+    # dispersion above use only the actual point-in-time members.
+    scoring_universe = universe
+    if btc_j >= 0 and not universe.empty:
+        snapshots = universe[["rebalance_date"]].drop_duplicates()
+        scoring_universe = pd.concat(
+            [universe[["rebalance_date", "coin_id"]], snapshots.assign(coin_id="bitcoin")],
+            ignore_index=True,
+        )
     rankings_by_sig: list[tuple[list[list[int]], np.ndarray]] = []
     for sig_spec in resolved.signal_specs:
         ww_map: dict[int, float] = {}
@@ -1564,7 +1635,7 @@ def build_l106_purelong_targets(
             name=sig_spec.name,
             window_weights=tuple(sorted(ww_map.items())),
         )
-        panel = build_signal_panel(market, universe, canon_sig, include_btc=True).reindex(index)
+        panel = build_signal_panel(market, scoring_universe, canon_sig, include_btc=True).reindex(index)
         p_cols = [str(c) for c in panel.columns if str(c) in vol_col_map]
         full_mat = np.full((n_dates, len(vol_cols)), np.nan, dtype=np.float64)
         if p_cols:
@@ -1599,12 +1670,9 @@ def build_l106_purelong_targets(
         else max(1, int(resolved.max_hold_rank_cap))
     )
 
-    with np.errstate(divide="ignore", invalid="ignore"):
-        vol_exp_mat = np.where(
-            ~np.isfinite(vol_np),
-            0.0,
-            np.where(vol_np <= 0.0, 1.0, np.minimum(1.0, t_vol / vol_np)),
-        )
+    vol_exp_mat = np.zeros_like(vol_np)
+    np.divide(t_vol, vol_np, out=vol_exp_mat, where=np.isfinite(vol_np) & (vol_np > MIN_REALIZED_VOLATILITY))
+    np.minimum(vol_exp_mat, 1.0, out=vol_exp_mat)
     disp_safe = np.where(np.isfinite(disp_arr), disp_arr, 1.0)
 
     n_sigs = float(len(rankings_by_sig))
@@ -1618,7 +1686,6 @@ def build_l106_purelong_targets(
         for hurdle_val in hurdles:
             elig_by_i: list[list[int]] = []
             epos_by_i: list[dict[int, int]] = []
-            btc_fb_ok = np.zeros(n_dates, dtype=bool)
 
             for i in range(n_dates):
                 brk = ranked_js[i]
@@ -1629,16 +1696,16 @@ def build_l106_purelong_targets(
                 sc_row = score_mat[i]
                 sc_btc = float(sc_row[btc_j]) if btc_j >= 0 else float("nan")
                 btc_fin = math.isfinite(sc_btc)
-                if btc_fin and sc_btc > 0.0:
-                    btc_fb_ok[i] = True
                 el: list[int] = []
                 epos: dict[int, int] = {}
                 for cj in brk:
                     sc = float(sc_row[cj])
                     if resolved.require_positive_score and sc <= 0.0:
                         continue
-                    if hurdle_val is not None and cj != btc_j and btc_fin:
-                        if sc < sc_btc + hurdle_val:
+                    # A positive BTC score already competes in this ranking.
+                    # No separate fallback can run when the eligible set is empty.
+                    if hurdle_val is not None and cj != btc_j:
+                        if not btc_fin or sc < sc_btc + hurdle_val:
                             continue
                     epos[cj] = len(el) + 1
                     el.append(cj)
@@ -1702,23 +1769,6 @@ def build_l106_purelong_targets(
                                 if w_val > 1e-15:
                                     des_j = held_j
                                     des_w = w_val
-                            elif (
-                                risk_on
-                                and brk
-                                and hurdle_val is not None
-                                and btc_j >= 0
-                                and bool(btc_fb_ok[i])
-                                and tot_scale > 1e-15
-                            ):
-                                f_sc_b = (
-                                    float(fast_scale_np[i, btc_j])
-                                    if fast_scale_np is not None
-                                    else 1.0
-                                )
-                                w_b = float(vol_exp_mat[i, btc_j]) * tot_scale * f_sc_b
-                                if w_b > 1e-15:
-                                    des_j = btc_j
-                                    des_w = w_b
 
                             is_ev = (des_j != prev_j) or (abs(des_w - prev_w) > w_tol)
                             if i == 0 and des_j == -1 and prev_j == -1:

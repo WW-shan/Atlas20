@@ -4,7 +4,7 @@
 # Data, Top50, signal generation and full audits are deliberately absent here.
 # They run in ops/run_derivatives_prepare.sh earlier the same morning. The
 # executor requires that successful receipt, then rechecks current inputs,
-# fresh quotes, account state, idempotency, isolated margin and stop protection.
+# fresh quotes, account state, frozen quantities, exposure and isolated margin.
 # The 19:00 monitor remains a separate read-only job.
 
 set -eu
@@ -40,7 +40,7 @@ if [ ! -f "$NOTIFY_SCRIPT" ] && [ -f "$REPO_FALLBACK/scripts/notify_live_failure
   NOTIFY_SCRIPT="$REPO_FALLBACK/scripts/notify_live_failure.py"
 fi
 
-PYTHON_BIN="$PROJECT_ROOT/.venv/bin/python"
+PYTHON_BIN="${ATLAS20_PYTHON:-$PROJECT_ROOT/.venv/bin/python}"
 if [ ! -x "$PYTHON_BIN" ]; then
   if [ -x "$REPO_FALLBACK/.venv/bin/python" ]; then
     PYTHON_BIN="$REPO_FALLBACK/.venv/bin/python"
@@ -117,6 +117,7 @@ elif [ -n "${PYTEST_CURRENT_TEST:-}" ]; then
 else
   LOCK_FILE="$PROJECT_ROOT/data/derivatives_execution.lock"
 fi
+export ATLAS20_EXECUTION_LOCK_FILE="$LOCK_FILE"
 LOCK_WAIT_SECONDS="${ATLAS20_DAILY_LOCK_WAIT_SECONDS:-900}"
 mkdir -p "$(dirname "$LOCK_FILE")"
 set +e

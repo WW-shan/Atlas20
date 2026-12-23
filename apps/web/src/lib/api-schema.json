@@ -2414,6 +2414,11 @@
             "title": "Locked Margin Usdt",
             "type": "number"
           },
+          "margin_cap_bound": {
+            "default": false,
+            "title": "Margin Cap Bound",
+            "type": "boolean"
+          },
           "next_execute_utc": {
             "default": "01:05:00Z",
             "title": "Next Execute Utc",
@@ -2427,6 +2432,17 @@
           "prepared_manifest_ok": {
             "title": "Prepared Manifest Ok",
             "type": "boolean"
+          },
+          "raw_required_margin_fraction": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Required Margin Fraction"
           },
           "regime_state": {
             "enum": [

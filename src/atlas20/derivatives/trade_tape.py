@@ -69,6 +69,8 @@ def _timestamp(value: object) -> pd.Timestamp:
 
 
 def _positive(value: object, *, field: str) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise TradeTapeError(f"{field} must be numeric")
     try:
         number = float(value)
     except (TypeError, ValueError):

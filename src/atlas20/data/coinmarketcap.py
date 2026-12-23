@@ -14,24 +14,31 @@ from __future__ import annotations
 import json
 import time
 from datetime import date, datetime, timezone
+from functools import lru_cache
+from math import isfinite, nan
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 import requests
 
 from atlas20.config import CoinMarketCapConfig
-from atlas20.data.cache_merge import FetchOrderMerge, describe_conflicts, fetch_ordered, merge_by_fetch_order
+from atlas20.data.cache_merge import FetchOrderMerge, describe_conflicts, merge_by_fetch_order
+from atlas20.data.raw_windows import (
+    EPOCH_ORDINAL, CacheDir, Observation, WindowMerge, WindowRows, daily_frame, merge_windows, window_index,
+)
 from atlas20.logging_utils import get_logger
 
 COLUMNS = ["date", "close", "volume_usd", "market_cap", "circulating_supply"]
 VALUE_COLUMNS = [column for column in COLUMNS if column != "date"]
+CMC_HISTORY_COLUMNS = ["date", "price", "volume_usd", "market_cap", "circulating_supply"]
 
 
 def _empty() -> pd.DataFrame:
     return pd.DataFrame(columns=COLUMNS)
 
 
-def _read_rows(path: Path) -> list[dict] | None:
+def _read_rows(path: Path) -> list[dict[str, Any]] | None:
     """Quote rows of one cached window, or None when the file holds none.
 
     An empty answer, a truncated write and a non-list payload all mean the
@@ -49,36 +56,55 @@ def _read_rows(path: Path) -> list[dict] | None:
     return rows or None
 
 
-def _frame_from_rows(rows: list[dict]) -> pd.DataFrame:
-    """Normalize one fetch's quote rows, dropping rows without a usable close.
+@lru_cache(maxsize=8192)
+def cmc_utc_day(opening: str) -> int | None:
+    # Every successive window repeats the same ISO strings. Keep only this
+    # bounded calendar conversion, never a quote or a source file.
+    try:
+        stamp = datetime.fromisoformat(opening)
+        if stamp.tzinfo is not None:
+            stamp = stamp.astimezone(timezone.utc)
+        return stamp.toordinal() - EPOCH_ORDINAL
+    except (ValueError, OverflowError):
+        return None
 
-    Row order is preserved (no sort here): the fetch-order merge resolves any
-    repeated date, and it must see the rows exactly as the provider sent them.
+
+def cmc_number(value: Any) -> float:
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        return float(pd.to_numeric(value, errors="coerce"))
+    return nan
+
+
+def cmc_rows(payload: list[Any]) -> WindowRows:
+    """Keep valid closes through cap outages, including revisions to null.
+
+    Unlike venues, repeated dates within a CMC file also count in the audit.
     """
-    records = []
-    for row in rows:
+    rows: list[Observation] = []
+    for row in payload:
         if not isinstance(row, dict):
             continue
-        quote = row.get("quote") or {}
-        opened = row.get("timeOpen")
-        if not opened:
+        quote, opened = row.get("quote"), row.get("timeOpen")
+        if not isinstance(quote, dict) or not isinstance(opened, str):
             continue
-        records.append(
-            {
-                "date": pd.Timestamp(opened).normalize(),
-                "close": quote.get("close"),
-                "volume_usd": quote.get("volume"),
-                "market_cap": quote.get("marketCap"),
-                "circulating_supply": quote.get("circulatingSupply"),
-            }
-        )
-    if not records:
-        return _empty()
-    frame = pd.DataFrame(records)[COLUMNS]
-    frame = frame.dropna(subset=["close", "market_cap"])
-    frame = frame[frame["close"] > 0]
-    frame["date"] = pd.to_datetime(frame["date"])
-    return frame.reset_index(drop=True)
+        day = cmc_utc_day(opened)
+        close = cmc_number(quote.get("close"))
+        if day is None or not isfinite(close) or close <= 0:
+            continue
+        cap = cmc_number(quote.get("marketCap"))
+        if cap <= 0 or not isfinite(cap):
+            cap = nan
+        rows.append((day, (close, cmc_number(quote.get("volume")), cap, cmc_number(quote.get("circulatingSupply")))))
+    return WindowRows(rows)
+
+
+def _frame_from_rows(rows: list[dict[str, Any]]) -> pd.DataFrame:
+    frame = daily_frame(cmc_rows(rows).rows, COLUMNS)
+    if not frame.empty:
+        frame["date"] = frame["date"].dt.tz_localize("UTC")
+    return frame
 
 
 def _to_epoch(value: str | date | datetime) -> int:
@@ -87,7 +113,9 @@ def _to_epoch(value: str | date | datetime) -> int:
     elif isinstance(value, date):
         dt = datetime(value.year, value.month, value.day, tzinfo=timezone.utc)
     else:
-        dt = datetime.fromisoformat(str(value)).replace(tzinfo=timezone.utc)
+        dt = datetime.fromisoformat(str(value))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
     return int(dt.timestamp())
 
 
@@ -101,13 +129,14 @@ _EMPTY_PAGE_REWIND_SECONDS = 400 * 86_400
 class CoinMarketCapClient:
     """Cache-aware client for daily historical market-cap data."""
 
-    def __init__(self, config: CoinMarketCapConfig, raw_dir: Path) -> None:
+    def __init__(self, config: CoinMarketCapConfig, raw_dir: Path, *, cache_dir: CacheDir = None) -> None:
         self.config = config
         self.base_url = config.base_url.rstrip("/")
         # The listing endpoint lives under v3 while historical lives under v3.1.
         self.listing_base_url = self.base_url.replace("/v3.1", "/v3")
         self.raw_dir = raw_dir / "coinmarketcap"
-        self.raw_dir.mkdir(parents=True, exist_ok=True)
+        self._index = window_index(self.raw_dir / "history")
+        self._cache_dir = cache_dir
         self.logger = get_logger(self.__class__.__name__)
         self.session = requests.Session()
         # Conflicting duplicate dates found by the latest merge of each coin's
@@ -165,8 +194,8 @@ class CoinMarketCapClient:
             response = self.session.get(
                 f"{self.listing_base_url}/cryptocurrency/listing",
                 params={
-                    "start": start,
-                    "limit": 200,
+                    "start": str(start),
+                    "limit": "200",
                     "sortBy": "market_cap",
                     "sortType": "desc",
                     "convert": "USD",
@@ -190,10 +219,11 @@ class CoinMarketCapClient:
             time.sleep(self.config.request_interval_seconds)
 
         if mapping:
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(json.dumps(mapping, indent=2, sort_keys=True), encoding="utf-8")
         return mapping
 
-    def _fetch_page(self, coin_id: int, start: int, end: int) -> list[dict]:
+    def _fetch_page(self, coin_id: int, start: int, end: int) -> list[dict[str, Any]]:
         response: requests.Response | None = None
         last_error: Exception | None = None
         for attempt in range(max(1, int(self.config.max_retries))):
@@ -235,7 +265,9 @@ class CoinMarketCapClient:
         payload = response.json()
         if not isinstance(payload, dict):
             raise ValueError(f"CoinMarketCap returned an unexpected payload for id={coin_id}: {str(payload)[:200]}")
-        status = payload.get("status") if isinstance(payload.get("status"), dict) else {}
+        status = payload.get("status")
+        if not isinstance(status, dict):
+            status = {}
         # The status block is authoritative even when a ``data`` key is present:
         # an error answered as ``{"data": {"quotes": []}, "status": {"error_code":
         # "500"}}`` used to read as "no rows", which the rewind logic then took
@@ -252,7 +284,7 @@ class CoinMarketCapClient:
             raise ValueError(f"CoinMarketCap returned no data for id={coin_id}: {message or str(payload)[:200]}")
         return list(data.get("quotes") or [])
 
-    def _fetch_range(self, coin_id: int, start: int, end: int) -> list[dict]:
+    def _fetch_range(self, coin_id: int, start: int, end: int) -> list[dict[str, Any]]:
         """Walk backwards from ``end`` until ``start`` is covered.
 
         The endpoint returns the most recent ``page_size`` rows ending at
@@ -268,7 +300,7 @@ class CoinMarketCapClient:
         the panel, so an empty page rewinds the cursor and retries before the
         coin is written off.
         """
-        rows: list[dict] = []
+        rows: list[dict[str, Any]] = []
         cursor_end = end
         guard = 0
         max_requests = 200
@@ -305,73 +337,44 @@ class CoinMarketCapClient:
             time.sleep(self.config.request_interval_seconds)
         return rows
 
-    def _cached_windows(self, coin_id: int) -> list[tuple[int, int]]:
-        """Return the (start, end) epoch pairs this coin holds real rows for.
+    def _load(self, coin_id: int) -> WindowMerge:
+        return merge_windows(
+            self._index, str(coin_id), COLUMNS, cmc_rows, cache_dir=self._cache_dir,
+        )
 
-        The window comes from the filename, but a file only counts when it
-        holds rows: a filename alone once certified an empty backfill as
-        coverage, after which the coin was never backfilled again. Parsing is
-        cheap here (the whole 145 MB CMC cache parses in under a second).
-        """
-        directory = self.raw_dir / "history"
-        if not directory.exists():
-            return []
-        windows: list[tuple[int, int]] = []
-        for path in directory.glob(f"{coin_id}_*.json"):
-            parts = path.stem.split("_")
-            if len(parts) != 3:
-                continue
+    @staticmethod
+    def _backfilled(covered: list[str], start_ts: int) -> bool:
+        # Only files with an actual usable row may establish coverage.
+        for name in covered:
             try:
-                window = (int(parts[1]), int(parts[2]))
+                _, start, end = Path(name).stem.split("_")
+                int(end)
+                if int(start) <= start_ts:
+                    return True
             except ValueError:
                 continue
-            if _read_rows(path) is None:
-                continue
-            windows.append(window)
-        return windows
+        return False
 
-    def _merge(self, coin_id: int, frames: list[pd.DataFrame]) -> pd.DataFrame:
-        """Merge per-fetch frames (oldest fetch first); the newest fetch wins.
-
-        A duplicated date whose copies disagree is a provider revision or a
-        provisional print cached before the day was final. The newest copy is
-        kept either way, but the disagreement is logged and counted instead of
-        being resolved in silence.
-        """
-        result: FetchOrderMerge = merge_by_fetch_order(frames, value_columns=VALUE_COLUMNS, columns=COLUMNS)
+    def _report(self, coin_id: int, result: FetchOrderMerge) -> pd.DataFrame:
         self.duplicate_conflicts[int(coin_id)] = result.conflicting_dates
         if result.conflicting_dates:
             self.logger.warning("CoinMarketCap id=%s: %s", coin_id, describe_conflicts(result))
-        return result.frame if not result.frame.empty else _empty()
+        return result.frame
 
-    def _merged_cache(self, coin_id: int) -> pd.DataFrame:
-        """Every cached window for this coin, merged so the newest fetch wins.
-
-        Files are visited in fetch order (see ``fetch_ordered``), not filename
-        order: a forced full re-download is the newest fetch, yet its name -
-        the earliest start epoch - sorts before every tail window.
-        """
-        directory = self.raw_dir / "history"
-        if not directory.exists():
-            return _empty()
-        frames: list[pd.DataFrame] = []
-        for path in fetch_ordered(directory.glob(f"{coin_id}_*.json")):
-            rows = _read_rows(path)
-            if rows is None:
-                continue
-            frame = _frame_from_rows(rows)
-            if not frame.empty:
-                frames.append(frame)
-        return self._merge(coin_id, frames)
+    def _merged_cache(self, coin_id: int, loaded: WindowMerge | None = None) -> pd.DataFrame:
+        result = (loaded or self._load(coin_id)).result
+        frame = self._report(coin_id, result)
+        if not frame.empty:
+            frame["date"] = frame["date"].dt.tz_localize("UTC")
+        return frame
 
     def cached_history(self, coin_id: int) -> pd.DataFrame:
         """Return the merged on-disk history without making a network request."""
         return self._merged_cache(coin_id)
 
     def has_backfill(self, coin_id: int, *, start: str | date | datetime) -> bool:
-        """True when a cached window *with rows* reaches back to the start."""
-        start_ts = _to_epoch(start)
-        return any(window_start <= start_ts for window_start, _ in self._cached_windows(coin_id))
+        """True when a cached window with usable rows reaches back to the start."""
+        return self._backfilled(self._load(coin_id).covered, _to_epoch(start))
 
     def ensure_history(
         self,
@@ -390,18 +393,12 @@ class CoinMarketCapClient:
         """
         start_ts = _to_epoch(start)
         end_ts = _to_epoch(end)
-        windows = self._cached_windows(coin_id)
-
-        if force or not windows:
+        loaded = None if force else self._load(coin_id)
+        if loaded is None or not self._backfilled(loaded.covered, start_ts):
             self.fetch_history(coin_id, start=start, end=end, force=force)
             return self._merged_cache(coin_id)
 
-        if not any(window_start <= start_ts for window_start, _ in windows):
-            # Never backfilled to the required depth (a new entrant).
-            self.fetch_history(coin_id, start=start, end=end, force=False)
-            return self._merged_cache(coin_id)
-
-        merged = self._merged_cache(coin_id)
+        merged = self._merged_cache(coin_id, loaded)
         if self._lags_last_completed_day(merged, end_ts):
             # Only the tail is missing; pull a short window instead of
             # re-downloading the coin's whole history. ``force`` is required:
@@ -432,12 +429,20 @@ class CoinMarketCapClient:
         """
         if merged.empty:
             return True
-        last_completed_day = (pd.Timestamp(end_ts, unit="s") - pd.Timedelta(days=1)).normalize()
-        last_data_date = pd.Timestamp(merged["date"].max())
-        if last_data_date.tzinfo is not None:
-            last_data_date = last_data_date.tz_convert("UTC").tz_localize(None)
-        return bool(last_data_date.normalize() < last_completed_day)
-
+        last_completed_day = pd.Timestamp(end_ts, unit="s", tz="UTC").normalize() - pd.Timedelta(days=1)
+        days = pd.to_datetime(merged["date"], utc=True).dt.normalize()
+        completed = days == last_completed_day
+        if not completed.any():
+            return True
+        if "market_cap" not in merged:
+            return False
+        # A provisional D-1 price can arrive before its cap. Avoid retrying
+        # long-standing supply outages with no positive print on D-8..D-2.
+        caps = merged["market_cap"]
+        if pd.notna(caps.loc[completed].iloc[-1]) and caps.loc[completed].iloc[-1] > 0:
+            return False
+        recent = days.between(last_completed_day - pd.Timedelta(days=7), last_completed_day, inclusive="left")
+        return bool((caps.loc[recent] > 0).any())
 
     def fetch_history(
         self,
@@ -455,7 +460,7 @@ class CoinMarketCapClient:
         # An empty or unreadable cached window is a miss, not a hit: serving it
         # would hand back "no history" for a window that was never answered.
         cached = _read_rows(cache_path) if cache_path.exists() and not force else None
-        if cached is not None:
+        if cached is not None and cmc_rows(cached).rows:
             payload = cached
         else:
             payload = self._fetch_range(coin_id, start_ts, end_ts)
@@ -464,7 +469,7 @@ class CoinMarketCapClient:
             # assumes ascending order.
             payload = sorted(payload, key=lambda row: row.get("timeOpen", ""))
             if payload:
-                cache_path.write_text(json.dumps(payload), encoding="utf-8")
+                self._index.write(cache_path, json.dumps(payload))
             else:
                 # Never persist an empty answer. Under the full-range name it
                 # would count as a finished backfill and a new entrant would
@@ -481,4 +486,6 @@ class CoinMarketCapClient:
             return _empty()
         # One fetch, but pages can overlap at their boundaries: resolve any
         # repeated date with the same stable, reported merge as the cache.
-        return self._merge(coin_id, [_frame_from_rows(payload)])
+        return self._report(coin_id, merge_by_fetch_order(
+            [_frame_from_rows(payload)], value_columns=VALUE_COLUMNS, columns=COLUMNS
+        ))

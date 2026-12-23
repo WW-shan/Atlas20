@@ -56,7 +56,7 @@ def initial_margin_ratio(
     side = _validate_side(side)
     if not 0.0 <= maintenance_margin_rate < 1.0:
         raise ValueError("maintenance_margin_rate must be in [0, 1)")
-    if fee_buffer < 0.0:
+    if not math.isfinite(fee_buffer) or fee_buffer < 0.0:
         raise ValueError("fee_buffer must be non-negative")
     if not 0.0 < long_buffer < 1.0:
         raise ValueError("long_buffer must be in (0, 1)")

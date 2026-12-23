@@ -58,7 +58,7 @@ def get_json_with_retries(
         detail = str(getattr(response, "text", ""))[:200]
         error = requests.HTTPError(
             f"Bitget {url} HTTP {status or 'unknown'}: {detail}",
-            response=response,  # type: ignore[arg-type]
+            response=response,
         )
         last_error = error
         if status in _RETRY_STATUS_CODES and attempt + 1 < max_retries:

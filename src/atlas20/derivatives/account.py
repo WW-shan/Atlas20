@@ -32,6 +32,7 @@ import os
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
+from decimal import Decimal
 import math
 from typing import Any
 from urllib.parse import urlencode
@@ -99,13 +100,12 @@ def _format_leverage(value: int | float) -> str:
     leverage error`` for it, so whole numbers must lose the decimal point.
     """
 
-    try:
-        numeric = float(value)
-    except (TypeError, ValueError):
-        return str(value)
-    if numeric.is_integer():
-        return str(int(numeric))
-    return f"{numeric:g}"
+    numeric = _strict_uta_float(value, "leverage")
+    if numeric <= 0.0:
+        raise ValueError("leverage must be positive")
+    return _format_order_number(numeric)
+
+
 _SUCCESS_CODES = {"0", "00000"}
 _DEFAULT_TIMEOUT_SECONDS = 30.0
 _RETRY_STATUS_CODES = {429, 500, 502, 503, 504}
@@ -123,11 +123,11 @@ def _format_order_number(value: float) -> str:
     value grid-aligned on the wire.
     """
 
-    text = repr(float(value))
+    text = repr(_strict_uta_float(value, "order number"))
     if "e" in text or "E" in text:
         # Keep very small magnitudes in fixed notation; the venue rejects
         # scientific notation for qty/price/stopLoss.
-        text = f"{float(value):.12f}"
+        text = format(Decimal(text), "f")
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return text or "0"
@@ -143,6 +143,29 @@ def _strict_uta_float(value: Any, field: str) -> float:
     if not math.isfinite(number):
         raise ValueError(f"{field} is not finite: {value!r}")
     return number
+
+
+def native_order_fees(payload: Mapping[str, Any]) -> dict[str, float]:
+    """Preserve non-USDT evidence without crediting it to a USDT ledger.
+
+    Prefer the component list over the optional, duplicated top-level total.
+    The strict parser still validates valuation and raises on unsupported coins.
+    """
+    details = payload.get("feeDetail")
+    components = details if isinstance(details, list) else []
+    totals: dict[str, float] = {}
+    for row in [*components, payload]:
+        if not isinstance(row, Mapping):
+            continue
+        coin = str(row.get("feeCoin") or "").strip().upper()
+        if not coin or coin == "USDT" or (row is payload and coin in totals):
+            continue
+        try:
+            value = _strict_uta_float(row.get("fee"), "native fee")
+        except ValueError:
+            continue
+        totals[coin] = totals.get(coin, 0.0) + value
+    return totals
 
 
 def parse_uta_order_fee(payload: Mapping[str, Any]) -> tuple[float, str]:
@@ -441,31 +464,13 @@ class BitgetPrivateClient:
     ) -> list[dict[str, Any]]:
         """Open positions for the category, optionally filtered to one symbol."""
 
-        data = self._request(
-            "GET",
-            "/api/v3/position/current-position",
-            params={"category": category, "symbol": symbol, "posSide": pos_side},
-        )
-        if isinstance(data, dict):
-            if "list" not in data:
-                raise BitgetAPIError("Bitget current-position payload has no list")
-            rows = data.get("list")
-            if rows is None:
-                rows = []
-        elif isinstance(data, list):
-            rows = data
-        else:
-            raise BitgetAPIError("Bitget current-position payload is not a list or object")
-        if not isinstance(rows, list):
-            raise BitgetAPIError("Bitget current-position list is not an array")
-        positions: list[dict[str, Any]] = []
-        for index, row in enumerate(rows):
-            if not isinstance(row, dict):
-                raise BitgetAPIError(
-                    f"Bitget current-position row {index} is not an object"
-                )
-            positions.append(dict(row))
-        return positions
+        try:
+            return self._cursor_all(
+                "/api/v3/position/current-position",
+                params={"category": category, "symbol": symbol, "posSide": pos_side},
+            )
+        except BitgetAPIError as exc:
+            raise BitgetAPIError(f"Bitget current-position: {exc}") from exc
 
     def position_history(
         self,
@@ -564,13 +569,16 @@ class BitgetPrivateClient:
 
         if operation not in {"add", "remove"}:
             raise ValueError("operation must be 'add' or 'remove'")
-        if amount <= 0.0:
-            raise ValueError("amount must be positive")
+        if not math.isfinite(amount) or amount <= 0.0:
+            raise ValueError("amount must be positive and finite")
+        amount_text = f"{amount:.8f}".rstrip("0").rstrip(".")
+        if amount_text == "0":
+            raise ValueError("amount is below the venue precision")
         body: dict[str, Any] = {
             "category": category,
             "symbol": symbol,
             "operation": operation,
-            "amount": f"{amount:.8f}".rstrip("0").rstrip("."),
+            "amount": amount_text,
         }
         if pos_side is not None:
             body["posSide"] = pos_side
@@ -961,6 +969,10 @@ class BitgetPrivateClient:
         for row in rows:
             order_id = str(row.get("orderId") or "")
             if order_id:
+                # Adjacent inclusive windows can repeat an order. Do not
+                # let page order decide which of two different fills wins.
+                if order_id in by_id and by_id[order_id] != row:
+                    raise ValueError(f"conflicting order history for orderId {order_id}")
                 by_id[order_id] = row
             else:
                 unidentified.append(row)
@@ -987,8 +999,13 @@ class BitgetPrivateClient:
         """
 
         mode = self.hold_mode() if hold_mode is None else str(hold_mode)
+        if mode.lower() not in {"hedge_mode", "one_way_mode"}:
+            raise ValueError("invalid hold mode for close")
+        pos_side = str(pos_side).lower()
+        if pos_side not in {"long", "short"}:
+            raise ValueError("invalid position side for close")
         hedging = mode.lower() == "hedge_mode"
-        side = "buy" if str(pos_side).lower() == "short" else "sell"
+        side = "buy" if pos_side == "short" else "sell"
         return self.place_order(
             symbol=symbol,
             qty=qty,

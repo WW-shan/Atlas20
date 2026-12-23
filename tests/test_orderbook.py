@@ -88,3 +88,32 @@ def test_fetch_order_books_parses_sorted_levels_and_server_age() -> None:
     assert book.observed_at == pd.Timestamp("2027-01-15T08:00:00Z")
     assert book.received_at == pd.Timestamp("2027-01-15T08:00:00.500Z")
     assert book.age_seconds == pytest.approx(0.5)
+
+
+@pytest.mark.parametrize("value", [float("inf"), float("nan")])
+def test_nonfinite_notional_is_not_visible_order_flow(value: float) -> None:
+    with pytest.raises(ValueError):
+        walk_order_book(_book(), "buy", value)
+
+
+def test_old_orderbook_cannot_pass_with_a_small_server_age() -> None:
+    from atlas20.derivatives.orderbook import OrderBookError, require_fresh_order_books
+
+    book = _book()
+    with pytest.raises(OrderBookError, match="stale"):
+        require_fresh_order_books({book.symbol: book}, [book.symbol],
+                                  now=book.received_at + pd.Timedelta(minutes=15))
+    with pytest.raises(OrderBookError, match="max_age_seconds"):
+        require_fresh_order_books({book.symbol: book}, [book.symbol],
+                                  max_age_seconds=float("nan"), now=book.received_at)
+
+
+def test_duplicate_depth_is_rejected_instead_of_counted_twice() -> None:
+    from atlas20.derivatives.orderbook import OrderBookError, fetch_order_books
+
+    payload = _orderbook_payload()
+    data = payload["data"]
+    assert isinstance(data, dict)
+    data["a"].append(["100.1", "1.0"])
+    with pytest.raises(OrderBookError, match="duplicate"):
+        fetch_order_books(_Session({"BTCUSDT": payload}), {"BTCUSDT"})

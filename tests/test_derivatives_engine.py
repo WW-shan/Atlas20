@@ -1479,6 +1479,7 @@ def test_hard_gross_guard_reduces_on_the_next_bar_after_a_mark_drift() -> None:
             execution_hour=0,
             max_gross_exposure=0.90,
             hard_gross_exposure=1.00,
+            gross_guard_schedule="hourly",
         ),
     )
 
@@ -1694,3 +1695,277 @@ def test_historical_four_hour_regime_passes_after_contract_switches_to_one_hour(
     )
 
     assert result.equity_curve.iloc[-1] == pytest.approx(1_000.0)
+
+
+@pytest.mark.parametrize("new_target", [None, 1.10])
+def test_daily_margin_limit_covers_underwater_survivors_and_rounds_down_the_book(
+    new_target: float | None,
+) -> None:
+    candles = _candles({"BTC": 100.0}, periods=26)
+    index = candles["BTC"].index
+    candles["BTC"].loc[index[24]:] = 70.0
+    targets = {index[0]: pd.Series({"BTC": 1.0})}
+    if new_target is not None:
+        targets[index[24]] = pd.Series({"BTC": new_target})
+    result = run_derivative_backtest(
+        candles,
+        targets,
+        config=DerivativeBacktestConfig(
+            initial_capital=1_000.0,
+            taker_fee_bps=0.0,
+            slippage_bps=0.0,
+            execution_hour=0,
+            execution_lag_days=0,
+            long_buffer=0.50,
+            normalize_isolated_margin="daily",
+            max_margin_utilization=0.90,
+            contract_specs={"BTC": ContractSpec("BTCUSDT", quantity_multiplier=0.1)},
+        ),
+    )
+    # Per unit, 0.515*70 + 30 = 66.05 USDT. Only 9.5 fit into 0.9*700.
+    assert result.trades["action"].tolist() == ["open", "reduce"]
+    assert result.trades.iloc[-1]["quantity"] == pytest.approx(0.5)
+    assert result.margin_events.iloc[-1]["margin_after"] == pytest.approx(9.5 * 66.05)
+    assert result.gross_exposure.iloc[-1] == pytest.approx(0.95)
+
+
+def test_rebalance_reserves_upnl_adjusted_margin_before_opening_a_second_leg() -> None:
+    candles = _candles({"BTC": 100.0, "ETH": 100.0}, periods=26)
+    index = candles["BTC"].index
+    candles["BTC"].loc[index[24]:] = 75.0
+    result = run_derivative_backtest(
+        candles,
+        {index[0]: pd.Series({"BTC": 1.0}), index[24]: pd.Series({"BTC": 1.0, "ETH": 0.25})},
+        config=DerivativeBacktestConfig(
+            initial_capital=1_000.0,
+            taker_fee_bps=0.0,
+            slippage_bps=0.0,
+            execution_hour=0,
+            execution_lag_days=0,
+            long_buffer=0.50,
+            normalize_isolated_margin="daily",
+            max_margin_utilization=0.90,
+        ),
+    )
+    assert result.trades.iloc[-1]["asset"] == "ETH"
+    assert result.trades.iloc[-1]["margin"] == pytest.approx(0.90 * 750 - 636.25)
+
+
+@pytest.mark.parametrize("new_target", [False, True])
+def test_margin_guard_accounts_for_paid_fees_and_exit_basis(new_target: bool) -> None:
+    candles = _candles({"BTC": 100.0}, periods=26)
+    index = candles["BTC"].index
+    market = {"BTC": candles["BTC"].copy()}
+    candles["BTC"].loc[index[24]:] = 70.0
+    market["BTC"].loc[index[24]:] = 69.8
+    targets = {index[0]: pd.Series({"BTC": 1.0})}
+    if new_target:
+        targets[index[24]] = pd.Series({"BTC": 1.10})
+    result = run_derivative_backtest(
+        candles, targets, market_candles=market,
+        config=DerivativeBacktestConfig(
+            initial_capital=1_000, taker_fee_bps=6, slippage_bps=0,
+            execution_hour=0, execution_lag_days=0, long_buffer=0.50,
+            normalize_isolated_margin="daily", max_margin_utilization=0.90,
+        ),
+    )
+    sold = result.trades.iloc[-1]["quantity"]
+    equity = 1_000 - 0.60 - 300 - sold * (0.20 + 69.8 * 0.0006)
+    assert result.equity_curve.iloc[-1] == pytest.approx(equity)
+    assert result.margin_events.iloc[-1]["margin_after"] == pytest.approx(0.90 * equity)
+
+
+def test_open_margin_limit_accounts_for_new_mark_loss_and_trading_costs() -> None:
+    candles = _candles({"BTC": 4.0}, periods=2)
+    result = run_derivative_backtest(
+        candles, {candles["BTC"].index[0]: pd.Series({"BTC": 1.25})},
+        market_candles=_candles({"BTC": 5.0}, periods=2),
+        config=DerivativeBacktestConfig(
+            initial_capital=100, taker_fee_bps=6, slippage_bps=0,
+            execution_hour=0, execution_lag_days=0, long_buffer=0.50,
+            normalize_isolated_margin="daily", max_margin_utilization=0.90,
+        ),
+    )
+    qty = result.trades.iloc[0]["quantity"]
+    equity = 100 - qty * (1 + 5 * 0.0006)
+    assert result.equity_curve.iloc[-1] == pytest.approx(equity)
+    assert result.margin_events.iloc[-1]["margin_after"] == pytest.approx(0.90 * equity)
+
+
+def test_funding_settles_before_minimum_quantity_risk_reduction() -> None:
+    candles = _candles({"BTC": 100.0}, periods=3)
+    index = candles["BTC"].index
+    candles["BTC"].loc[index[1]:] = 101.0
+    result = run_derivative_backtest(
+        candles,
+        {index[0]: pd.Series({"BTC": -1.0})},
+        funding_rates=pd.DataFrame({"BTC": [-0.001]}, index=index[2:]),
+        config=DerivativeBacktestConfig(
+            initial_capital=1_000.0,
+            taker_fee_bps=0.0,
+            slippage_bps=0.0,
+            execution_hour=0,
+            execution_lag_days=0,
+            max_gross_exposure=1.0,
+            hard_gross_exposure=1.0,
+            gross_guard_schedule="hourly",
+            contract_specs={"BTC": ContractSpec("BTCUSDT", quantity_multiplier=0.1, min_order_qty=0.5)},
+        ),
+    )
+    assert result.funding.iloc[0]["notional"] == pytest.approx(1_010.0)
+    assert result.trades.iloc[-1]["action"] == "reduce"
+    assert result.trades.iloc[-1]["quantity"] == pytest.approx(0.5)
+    assert result.gross_exposure.iloc[-1] < 1.0
+
+
+def test_explicitly_empty_market_input_cannot_silently_use_mark_prices() -> None:
+    with pytest.raises(ValueError, match="missing market candle for fill"):
+        run_derivative_backtest(
+            _candles({"BTC": 100.0}),
+            {pd.Timestamp("2026-01-01"): pd.Series({"BTC": 1.0})},
+            market_candles={},
+        )
+
+
+@pytest.mark.parametrize("source", ["marks", "funding", "infinite_funding"])
+def test_engine_rejects_duplicate_or_corrupt_input(source: str) -> None:
+    candles = _candles({"BTC": 100.0})
+    index = candles["BTC"].index
+    funding = pd.DataFrame({"BTC": [0.001]}, index=index[-1:])
+    if source == "marks":
+        candles["BTC"] = pd.concat([candles["BTC"], candles["BTC"].iloc[-1:]])
+    elif source == "funding":
+        funding = pd.concat([funding, funding])
+    else:
+        funding.iloc[0, 0] = float("inf")
+    with pytest.raises(ValueError, match="duplicate|non-finite"):
+        run_derivative_backtest(
+            candles,
+            {pd.Timestamp("2026-01-01"): pd.Series({"BTC": 1.0})},
+            funding_rates=funding,
+        )
+
+
+def test_live_parity_gross_includes_the_execution_cost_before_the_next_bar() -> None:
+    candles = _candles({"BTC": 1.0, "ETH": 1.0}, periods=26)
+    index = candles["BTC"].index
+    market = _candles({"BTC": 1.0, "ETH": 1.0}, periods=26)
+    market["BTC"].loc[index[24]:] = .97
+    result = run_derivative_backtest(
+        candles, {index[0]: pd.Series({"BTC": 1.25}), index[24]: pd.Series({"ETH": 1.25})},
+        market_candles=market,
+        config=DerivativeBacktestConfig(
+            initial_capital=100, taker_fee_bps=20, slippage_bps=0,
+            execution_hour=0, execution_lag_days=0, long_buffer=.50,
+            normalize_isolated_margin="daily", max_margin_utilization=.90,
+            max_gross_exposure=1.25, hard_gross_exposure=1.25,
+        ),
+    )
+    assert result.gross_exposure.max() <= 1.25 + 1e-9
+    assert result.gross_exposure.iloc[0] == pytest.approx(1.25)
+    assert result.gross_exposure.iloc[24] == pytest.approx(1.25)
+    assert result.trades["action"].tolist() == ["open", "close", "open"]
+
+
+@pytest.mark.parametrize("action", ["hold", "close", "increase"])
+@pytest.mark.parametrize("side, gap", [(1, 40.0), (-1, 170.0)])
+def test_open_breach_precedes_rescue_and_blocks_reentry(action, side, gap):
+    bars = _candles({"BTC": 100.}, periods=27)
+    idx = bars["BTC"].index
+    bars["BTC"].loc[idx[25]:] = gap
+    targets = {idx[0]: pd.Series({"BTC": side * .5})}
+    if action != "hold":
+        targets[idx[24]] = pd.Series({"BTC": side * .75}) if action == "increase" else pd.Series(dtype=float)
+    result = run_derivative_backtest(bars, targets, config=DerivativeBacktestConfig(
+        execution_hour=1, execution_lag_days=0, initial_capital=1000, long_buffer=.5,
+        taker_fee_bps=0, slippage_bps=0, normalize_isolated_margin="daily"))
+    assert result.trades.loc[result.trades.timestamp == idx[25], "reason"].tolist() == ["liquidation"]
+    assert len(result.liquidations) == 1
+    assert result.equity_curve.iloc[-1] == pytest.approx(742.5)
+    assert result.gross_exposure.iloc[-1] == 0
+
+
+@pytest.mark.parametrize("future", [[], [8], [8, 16]])
+def test_missing_due_at_final_included_hour_independent_of_future(future):
+    bars = _candles({"BTC": 100.})
+    idx = bars["BTC"].index
+    with pytest.raises(ValueError, match="funding.*04:00"):
+        run_derivative_backtest(bars, {idx[0]: pd.Series({"BTC": .5})},
+            funding_rates=pd.DataFrame({"BTC": 0.0}, index=idx[[0, *future]]),
+            funding_intervals_hours={"BTC": 4}, end_time=idx[5],
+            config=DerivativeBacktestConfig(execution_hour=1, execution_lag_days=0))
+
+
+def test_missing_settlement_on_scheduled_exit_cannot_hide():
+    bars = _candles({"BTC": 100.})
+    idx = bars["BTC"].index
+    with pytest.raises(ValueError, match="funding.*00:00"):
+        run_derivative_backtest(bars, {idx[0]: pd.Series({"BTC": .5}), idx[24]: pd.Series(dtype=float)},
+            funding_rates=pd.DataFrame({"BTC": 0.0}, index=idx[[0, 8, 16]]),
+            funding_intervals_hours={"BTC": 8},
+            config=DerivativeBacktestConfig(execution_hour=0, execution_lag_days=0))
+
+
+def test_daily_guard_uses_execution_hour_even_on_no_signal_day():
+    bars = _candles({"BTC": 100.})
+    idx = bars["BTC"].index
+    bars["BTC"].loc[idx[4]:] = 130.
+    r = run_derivative_backtest(bars, {idx[0]: pd.Series({"BTC": -.9})},
+        config=DerivativeBacktestConfig(execution_hour=1, execution_minute=5, execution_price_snap="floor",
+                                        execution_lag_days=0, max_gross_exposure=.9, hard_gross_exposure=1.0))
+    assert r.trades.loc[r.trades.reason == "gross_guard", "timestamp"].tolist() == [idx[25]]
+    with pytest.raises(ValueError, match="gross_guard_schedule"):
+        DerivativeBacktestConfig(gross_guard_schedule="never")
+
+
+def test_later_settlement_cannot_hide_a_missing_due_hour_without_a_mark():
+    bars = _candles({'BTC': 100.0}, periods=10)
+    idx = bars['BTC'].index
+    bars['BTC'] = bars['BTC'].drop(index=idx[4:8])
+    with pytest.raises(ValueError, match='funding.*04:00'):
+        run_derivative_backtest(bars, {idx[0]: pd.Series({'BTC': .5})},
+            funding_rates=pd.DataFrame({'BTC': 0.0}, index=idx[[0, 8]]),
+            funding_intervals_hours={'BTC': 4}, end_time=idx[9],
+            config=DerivativeBacktestConfig(execution_hour=1, execution_lag_days=0))
+
+
+def test_open_after_an_unheld_funding_gap_accepts_a_fresh_settlement():
+    bars = _candles({'BTC': 100.0}, periods=10)
+    idx = bars['BTC'].index
+    result = run_derivative_backtest(bars, {idx[0]: pd.Series({'BTC': .5})},
+        funding_rates=pd.DataFrame({'BTC': 0.0}, index=idx[[0, 8]]),
+        funding_intervals_hours={'BTC': 4}, end_time=idx[9],
+        config=DerivativeBacktestConfig(execution_hour=8, execution_lag_days=0))
+    assert result.trades.timestamp.tolist() == [idx[8]] and result.funding.empty
+
+
+def test_daily_guard_protects_execution_open_gap_without_daily_margin_normalization():
+    bars = _candles({'BTC': 100.0}, periods=27)
+    idx = bars['BTC'].index
+    bars['BTC'].loc[idx[25]:] = 115.
+    result = run_derivative_backtest(bars, {idx[0]: pd.Series({'BTC': -.9})},
+        config=DerivativeBacktestConfig(execution_hour=1, execution_lag_days=0,
+            max_gross_exposure=.9, hard_gross_exposure=1., normalize_isolated_margin='none'))
+    assert result.trades.loc[result.trades.reason == 'gross_guard', 'timestamp'].tolist() == [idx[25]]
+
+
+@pytest.mark.parametrize("field", [
+    "initial_capital", "taker_fee_bps", "slippage_bps", "liquidation_slippage_bps",
+])
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_derivatives_reject_nonfinite_costs_and_capital(field: str, value: float) -> None:
+    with pytest.raises(ValueError, match=field):
+        DerivativeBacktestConfig(**{field: value})
+
+
+def test_opening_fees_respect_marked_hard_cap_without_margin_normalization() -> None:
+    candles = _candles({"BTC": 1.0}, periods=2)
+    result = run_derivative_backtest(
+        candles, {candles["BTC"].index[0]: pd.Series({"BTC": 1.25})},
+        config=DerivativeBacktestConfig(
+            initial_capital=100, taker_fee_bps=20, slippage_bps=0,
+            execution_hour=0, execution_lag_days=0, long_buffer=0.50,
+            normalize_isolated_margin="none", max_gross_exposure=1.25, hard_gross_exposure=1.25,
+        ),
+    )
+    assert result.gross_exposure.iloc[0] == pytest.approx(1.25)

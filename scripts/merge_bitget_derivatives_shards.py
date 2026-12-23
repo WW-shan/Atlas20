@@ -32,7 +32,12 @@ def _merge_state(shards: list[Path]) -> dict[str, dict[str, object]]:
         path = shard / "state.json"
         if not path.exists():
             continue
-        for series_key, windows in _load_json(path).items():
+        state = _load_json(path)
+        if not isinstance(state, dict):
+            raise ValueError(f"{path} must contain a state object")
+        for series_key, windows in state.items():
+            if not isinstance(windows, dict):
+                raise ValueError(f"{path} has invalid windows for {series_key}")
             target = merged.setdefault(str(series_key), {})
             for window_key, status in windows.items():
                 previous = target.get(window_key)
@@ -99,6 +104,8 @@ def _window_coverage(
     times = pd.DatetimeIndex(times).sort_values()
     if times.has_duplicates:
         raise ValueError("candle file contains duplicate open_time values")
+    if (times != times.floor("h")).any():
+        raise ValueError("candle file contains a non-hourly open_time")
 
     windows_by_start: dict[pd.Timestamp, object] = {}
     for raw_start, state in windows.items():
@@ -143,7 +150,7 @@ def _window_coverage(
         # A contract can list part-way through a downloader window.  Hours
         # before its first actual candle are not missing venue data.  Once the
         # first candle exists, however, a hole through the window is real.
-        coverage_start = max(start, pd.Timestamp(observed.min()))
+        coverage_start = max(start, pd.Timestamp(times[0]))
         expected = pd.date_range(coverage_start, end, freq="h", inclusive="left")
         missing = expected.difference(observed)
         if len(missing) == 0 and len(observed) == len(expected):

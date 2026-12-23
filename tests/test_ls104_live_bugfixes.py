@@ -965,7 +965,14 @@ def test_h4_and_l5_partial_short_fill_path_b_order_and_defensive_close_cancel() 
     assert protected_short_stops(j_frame) == {"BTCUSDT": pytest.approx(52800.0)}
 
     # Path B ordering: cancel_strategy_order happens AFTER emergency close place_order:
-    pathb_client = _ConfigurableLiveClient(
+    class _FilledEmergencyClient(_ConfigurableLiveClient):
+        def place_order(self, **kwargs: Any) -> dict[str, Any]:
+            assert kwargs["side"] == "buy" and float(kwargs["qty"]) == pytest.approx(0.0015)
+            response = super().place_order(**kwargs)
+            self.positions.clear()
+            return response
+
+    pathb_client = _FilledEmergencyClient(
         positions=[
             {
                 "symbol": "BTCUSDT",
@@ -1010,7 +1017,11 @@ def test_h4_and_l5_partial_short_fill_path_b_order_and_defensive_close_cancel() 
         sleep=lambda _: None,
     )
     names = [n for n, _ in pathb_client.calls]
-    assert names.index("place_order") < names.index("cancel_strategy_order")
+    placed = names.index("place_order")
+    cancelled = names.index("cancel_strategy_order")
+    assert "current_positions" in names[placed + 1 : cancelled]
+    assert "unfilled_strategy_orders" in names[cancelled + 1 :]
+    assert not pathb_client.positions and not pathb_client.strategy_orders
 
 
 def test_h5_short_stop_never_strips_new_event_or_positive_long_target() -> None:

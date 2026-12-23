@@ -140,3 +140,38 @@ def test_string_dates_from_the_persisted_csv_are_accepted() -> None:
     panel["date"] = panel["date"].dt.strftime("%Y-%m-%d")
 
     assert assess_last_day(panel).date == _WEDNESDAY
+
+
+def test_duplicate_coin_day_cannot_pass_last_day_completeness() -> None:
+    panel = _panel(_WEDNESDAY)
+    result = assess_last_day(pd.concat([panel, panel.tail(1)], ignore_index=True))
+    assert not result.complete
+    assert "duplicate" in result.describe()
+
+
+@pytest.mark.parametrize("column", ["volume_usd", "market_cap"])
+def test_infinite_values_cannot_pass_last_day_completeness(column: str) -> None:
+    panel = _panel(_WEDNESDAY)
+    panel.loc[panel["date"] == _WEDNESDAY, column] = np.inf
+    assert not assess_last_day(panel).complete
+
+
+def test_last_day_completeness_uses_utc_for_offset_timestamps() -> None:
+    panel = _panel(_WEDNESDAY)
+    panel["date"] = panel["date"].dt.strftime("%Y-%m-%d")
+    panel.loc[panel["date"] == "2026-09-23", "date"] = "2026-09-24T00:30:00+08:00"
+    result = assess_last_day(panel)
+    assert result.complete, result.describe()
+    assert result.date == _WEDNESDAY
+
+
+@pytest.mark.parametrize("kwargs", [{"min_assets": 0}, {"trailing_days": 0}, {"trailing_days": -1}])
+def test_completeness_rejects_empty_sample_parameters(kwargs):
+    with pytest.raises(ValueError):
+        assess_last_day(pd.DataFrame(), **kwargs)
+
+
+def test_volume_ratio_overflow_is_incomplete():
+    frame = _panel(_WEDNESDAY)
+    frame["volume_usd"] = np.where(pd.to_datetime(frame.date) == _WEDNESDAY, 1e300, 1e-100)
+    assert not assess_last_day(frame).complete

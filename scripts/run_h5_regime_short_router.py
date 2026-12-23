@@ -1041,6 +1041,7 @@ def build_regime_short_schedules(
     available: set[str],
     mark_candles: dict[str, pd.DataFrame],
     start_date: str,
+    funding_peer_from: Mapping[str, pd.Timestamp] | None = None,
     non_bear_mode: str = "h5_exit",
     bear_funding_threshold: float | None = None,
     funding_positive_only: bool = False,
@@ -1122,11 +1123,17 @@ def build_regime_short_schedules(
         def exit_entry_allowed(asset: str, date: pd.Timestamp) -> bool:
             if not _short_mark_available(mark_candles, asset, date):
                 return False
+            # Preserve the original peer population even when a later mark
+            # download would change a different contract's funding rank.
+            as_of = _as_utc(date)
+            peers = available if funding_peer_from is None else {
+                peer for peer in available if funding_peer_from[peer] <= as_of
+            }
             rank = prepared_exit_funding.rank_percentile(
                 prepared_exit_universe,
                 asset,
-                as_of=_as_utc(date),
-                eligible=available,
+                as_of=as_of,
+                eligible=peers,
                 lookback_days=exit_lookback_days,
                 min_assets=exit_min_assets,
             )
@@ -1796,6 +1803,7 @@ def build_short_targets_for_trial(
     available: set[str],
     mark_candles: dict[str, pd.DataFrame],
     start_date: str,
+    funding_peer_from: Mapping[str, pd.Timestamp] | None = None,
     short_funding: pd.DataFrame | None = None,
     profit_lock_audit: pd.DataFrame | None = None,
     short_universe: str = "top20",
@@ -1858,6 +1866,7 @@ def build_short_targets_for_trial(
         available=available,
         mark_candles=mark_candles,
         start_date=start_date,
+        funding_peer_from=funding_peer_from,
         non_bear_mode=non_bear_mode_for_trial(trial_id),
         bear_funding_threshold=resolved_bear_threshold,
         funding_positive_only=trial_id in CROSS_VENUE_FUNDING_TRIALS,

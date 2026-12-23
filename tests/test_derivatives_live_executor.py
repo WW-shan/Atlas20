@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -18,7 +19,9 @@ from atlas20.derivatives.execution import (
 )
 from atlas20.derivatives.live_executor import (
     ExecutionReport,
+    MakerExecutionConfig,
     OrderFill,
+    _check_planned_positions,
     _fee_from_detail,
     execute_plan,
     format_execution_report,
@@ -1555,8 +1558,7 @@ def test_executor_rejects_an_unknown_position_side() -> None:
 
 
 def test_short_order_reports_an_unconfirmed_stop_as_a_failure() -> None:
-    client = _FakeLiveClient(
-        reject_isolated_orders=False,
+    client = _ShortBook(
         echo_stop_loss=False,
     )
 
@@ -1574,8 +1576,7 @@ def test_short_order_reports_an_unconfirmed_stop_as_a_failure() -> None:
 
 
 def test_short_order_with_the_wrong_stop_trigger_is_emergency_closed() -> None:
-    client = _FakeLiveClient(
-        reject_isolated_orders=False,
+    client = _ShortBook(
         stop_trigger_by_override="last_price",
     )
 
@@ -1591,8 +1592,7 @@ def test_short_order_with_the_wrong_stop_trigger_is_emergency_closed() -> None:
 
 
 def test_short_order_with_the_wrong_stop_price_is_emergency_closed() -> None:
-    client = _FakeLiveClient(
-        reject_isolated_orders=False,
+    client = _ShortBook(
         stop_loss_override=6.5,
     )
 
@@ -1607,7 +1607,7 @@ def test_short_order_with_the_wrong_stop_price_is_emergency_closed() -> None:
 
 
 def test_emergency_close_cancels_an_unconfirmed_short_stop_order() -> None:
-    class _InvalidStopClient(_FakeLiveClient):
+    class _InvalidStopClient(_ShortBook):
         def place_order(self, **kwargs: Any) -> dict[str, Any]:
             result = super().place_order(**kwargs)
             if kwargs.get("side") == "sell" and kwargs.get("pos_side") == "short":
@@ -1626,7 +1626,7 @@ def test_emergency_close_cancels_an_unconfirmed_short_stop_order() -> None:
                 )
             return result
 
-    client = _InvalidStopClient(reject_isolated_orders=False, echo_stop_loss=False)
+    client = _InvalidStopClient(echo_stop_loss=False)
 
     report = _run(
         client,
@@ -1638,19 +1638,9 @@ def test_emergency_close_cancels_an_unconfirmed_short_stop_order() -> None:
 
 
 def test_unconfirmed_stop_on_a_short_increase_closes_the_whole_short_leg() -> None:
-    client = _FakeLiveClient(
-        reject_isolated_orders=False,
+    client = _ShortBook(
         echo_stop_loss=False,
-        positions=[
-            {
-                "symbol": "NEARUSDT",
-                "total": "20",
-                "posSide": "short",
-                "marginMode": "isolated",
-                "markPrice": "5",
-                "avgPrice": "5",
-            }
-        ],
+        qty=20,
     )
 
     report = _run(
@@ -1952,6 +1942,23 @@ def test_a_live_order_that_times_out_is_cancelled_and_reported() -> None:
     assert [row["order_id"] for row in client.cancelled] == ["1001"]
     assert report.fills[0].status == "cancelled"
     assert len(report.failures) == 1
+
+
+def test_regular_order_cannot_lose_a_partial_fill_on_cancel() -> None:
+    class _RegressingClient(_FakeLiveClient):
+        def cancel_order(self, **kwargs: Any) -> dict[str, Any]:
+            response = super().cancel_order(**kwargs)
+            self.order_infos[kwargs["order_id"]].update(cumExecQty="0", feeDetail=[])
+            return response
+
+    client = _RegressingClient(
+        reject_isolated_orders=False,
+        order_infos={"1001": {"orderStatus": "partially_filled", "cumExecQty": "4"}},
+    )
+    report = _run(client, _plan(), fill_timeout_seconds=0)
+    assert len(client.cancelled) == 1
+    assert report.fills == []
+    assert any("cumExecQty decreased" in failure["error"] for failure in report.failures)
 
 
 def test_a_filled_order_without_a_fill_quantity_is_not_treated_as_zero() -> None:
@@ -3441,3 +3448,893 @@ def test_margin_removals_run_before_margin_top_ups() -> None:
     assert [
         (call["symbol"], call["operation"]) for call in client.margin_calls[:2]
     ] == [("SOLUSDT", "remove"), ("NEARUSDT", "add")]
+
+
+def _near_leg(*, qty: int = 20, margin: float = 51.5) -> dict[str, Any]:
+    return {
+        "symbol": "NEARUSDT", "total": str(qty), "posSide": "long",
+        "marginMode": "isolated", "avgPrice": "5", "markPrice": "5",
+        "positionBalance": str(margin), "leverage": "4",
+    }
+
+
+@pytest.mark.parametrize("mode", ["hedge_mode", "one_way_mode"])
+@pytest.mark.parametrize("fake_reduction", [False, True])
+def test_pure_long_rejects_short_entry_even_if_mislabeled_as_reduce_only(
+    mode: str, fake_reduction: bool,
+) -> None:
+    client = _FakeLiveClient(hold_mode=mode, reject_isolated_orders=False)
+    plan = _signed_plan(target_weight=-0.4)
+    if fake_reduction:
+        plan = replace(plan, orders=[replace(plan.orders[0], reduce_only=True, action="REDUCE")])
+    report = _run(client, plan, long_only=True)
+    assert report.failures and not client.placed
+    assert not client.leverage_calls
+
+
+def test_pure_long_never_submits_an_unexpected_attached_stop() -> None:
+    client = _FakeLiveClient(reject_isolated_orders=False)
+    plan = _plan()
+    order = replace(plan.orders[0], stop_loss=4.5)
+    report = _run(client, replace(plan, orders=[order]), long_only=True)
+    assert report.failures and not client.placed and not client.leverage_calls
+
+
+@pytest.mark.parametrize("from_history, delta", [(False, -1), (True, 1)])
+def test_large_long_receipt_cannot_lose_or_gain_one_lot(from_history: bool, delta: int) -> None:
+    plan = _plan(price=0.00000030)
+    qty = int(plan.orders[0].size)
+    assert qty == 200_000_000
+    row = {
+        "orderId": "1001", "orderStatus": "filled", "qty": str(qty), "cumExecQty": str(qty + delta),
+        "avgPrice": "0.00000030", "cumExecValue": str((qty + delta) * 0.0000003),
+        "symbol": "NEARUSDT", "side": "buy", "posSide": "long", "fee": "0.03", "feeCoin": "USDT",
+    }
+    if from_history:
+        client = _FakeLiveClient(order_history_rows=[dict(row, clientOid="a20daily1")])
+        plan = replace(plan, orders=[], margin_intents=[])
+    else:
+        client = _FakeLiveClient(reject_isolated_orders=False, order_infos={"1001": row})
+    report = _run(client, plan, long_only=True, client_oid_prefix="a20daily")
+    assert any("quantity" in failure["error"] for failure in report.failures)
+
+
+@pytest.mark.parametrize("reported", [None, True, "nan", "0"])
+def test_missing_long_history_size_is_not_inferred_from_the_fill(reported: object) -> None:
+    row = {
+        "orderId": "1001", "clientOid": "a20daily1", "orderStatus": "filled", "qty": reported,
+        "cumExecQty": "12", "avgPrice": "5", "cumExecValue": "60", "symbol": "NEARUSDT",
+        "side": "buy", "posSide": "long", "fee": "0.03", "feeCoin": "USDT",
+    }
+    client = _FakeLiveClient(order_history_rows=[row])
+    plan = replace(_plan(), orders=[], margin_intents=[])
+    report = _run(client, plan, long_only=True, client_oid_prefix="a20daily")
+    assert any("quantity" in failure["error"] for failure in report.failures)
+    assert not report.fills
+
+
+def test_executor_rejects_unrecognized_hold_mode_before_leverage_setup() -> None:
+    client = _FakeLiveClient(hold_mode="unknown", reject_isolated_orders=False)
+    with pytest.raises(ValueError, match="hold.mode"):
+        _run(client, _plan())
+    assert not client.placed and not client.leverage_calls
+
+
+@pytest.mark.parametrize("invalid_after", [
+    {"orderStatus": "cancelled"},
+    {"orderStatus": "cancelled", "cumExecQty": "-1"},
+    {"orderStatus": "filled", "cumExecQty": "0"},
+    {"orderStatus": "cancelled", "cumExecQty": "0", "orderId": "different"},
+])
+def test_zero_fill_preflight_needs_an_explicit_matching_terminal_cancel(
+    invalid_after: dict[str, str],
+) -> None:
+    class _StaleCancelClient(_FakeLiveClient):
+        def order_info(self, **kwargs: Any) -> dict[str, Any]:
+            if kwargs.get("order_id") == "stale":
+                return invalid_after
+            return super().order_info(**kwargs)
+
+    client = _StaleCancelClient(
+        reject_isolated_orders=False,
+        unfilled=[{"orderId": "stale", "clientOid": "a20older", "symbol": "SOLUSDT",
+                   "orderStatus": "live", "cumExecQty": "0"}],
+    )
+    report = _run(client, _plan(), require_isolated=True)
+    assert report.failures and not client.placed
+    assert not client.leverage_calls
+
+
+def test_ambiguous_partial_order_cannot_be_cleared_by_a_stale_zero_readback() -> None:
+    client = _FakeLiveClient(
+        reject_isolated_orders=False,
+        unfilled=[{"orderId": "stale", "clientOid": "a20older", "symbol": "SOLUSDT",
+                   "orderStatus": "partially_filled", "cumExecQty": "3"}],
+        order_infos={"stale": {"orderStatus": "cancelled", "cumExecQty": "0"}},
+    )
+    report = _run(client, _plan())
+    assert report.failures and not client.placed
+
+
+def test_equity_floor_survives_post_fill_margin_reconciliation() -> None:
+    client = _FakeLiveClient(
+        reject_isolated_orders=False,
+        assets={"usdtEquity": "19", "assets": [{"coin": "USDT", "available": "10", "balance": "19"}]},
+        positions=[_near_leg(qty=2, margin=2.5)],
+    )
+    report = _run(client, _plan(), equity_floor=20)
+    assert report.failures and not client.placed and not client.margin_calls
+
+
+def test_failed_preopen_margin_release_blocks_the_open_it_would_fund() -> None:
+    held = PositionState("near", "NEARUSDT", "long", 10, 5, 5, 50)
+    plan = build_execution_plan(
+        AccountState(100, 0, {"near": held}), {"near": 0.5, "sol": 0.4},
+        {"near": _spec(), "sol": _spec("SOLUSDT")}, {"near": 5, "sol": 5}, leverage=4,
+    )
+    assert [order.symbol for order in plan.orders] == ["SOLUSDT"]
+    client = _FakeLiveClient(
+        reject_isolated_orders=False, margin_error="margin rejected",
+        positions=[_near_leg(qty=10, margin=50)],
+    )
+    report = _run(client, plan, leverage=4, require_isolated=True)
+    assert report.failures and not client.placed
+
+
+def test_stale_removal_intent_cannot_drain_a_newly_underwater_leg() -> None:
+    held = PositionState("near", "NEARUSDT", "long", 20, 5, 5, 60)
+    plan = _plan(position=held, weight=1)
+    assert plan.margin_intents[0].operation == "remove"
+    client = _FakeLiveClient(
+        reject_isolated_orders=False,
+        positions=[{**_near_leg(margin=60), "markPrice": "4"}],
+    )
+    report = _run(client, plan)
+    assert not report.failures
+    assert [call["operation"] for call in client.margin_calls] == ["add"]
+    assert client.margin_calls[0]["amount"] == pytest.approx(1.2)
+
+
+def test_margin_timeout_with_stale_readback_never_replays_a_nonidempotent_delta() -> None:
+    client = _FakeLiveClient(
+        reject_isolated_orders=False, margin_error="request timed out",
+        positions=[_near_leg(margin=25)],
+    )
+    plan = _plan(position=PositionState("near", "NEARUSDT", "long", 20, 5, 5, 25), weight=1)
+    report = _run(client, plan)
+    assert any(item["action"] == "MARGIN" for item in report.failures)
+    assert len(client.margin_calls) == 1
+
+
+def test_margin_add_is_sized_to_partial_fill_instead_of_entire_order() -> None:
+    class _Partial(_FakeLiveClient):
+        def place_order(self, **kwargs: Any) -> dict[str, Any]:
+            result = super().place_order(**kwargs)
+            self.positions = [_near_leg(qty=4, margin=5)]
+            self.order_infos[str(result["orderId"])].update(
+                orderStatus="cancelled", cumExecQty="4", cumExecValue="20",
+            )
+            return result
+
+    plan = build_execution_plan(
+        AccountState(100, 100), {"near": 1}, {"near": _spec()}, {"near": 5}, leverage=4,
+    )
+    client = _Partial(reject_isolated_orders=False)
+    report = _run(client, plan, leverage=4, require_isolated=True)
+    assert report.failures
+    assert [call["amount"] for call in client.margin_calls] == pytest.approx([5.30])
+    assert float(report.positions_after[0]["positionBalance"]) == pytest.approx(10.3)
+
+
+@pytest.mark.parametrize("field", ["avgPrice", "markPrice", "positionBalance", "leverage"])
+def test_invalid_venue_margin_data_cannot_pass_isolated_verification(field: str) -> None:
+    class _BadReadback(_FakeLiveClient):
+        def current_positions(self, **kwargs: Any) -> list[dict[str, Any]]:
+            return [{**row, field: "NaN"} for row in super().current_positions(**kwargs)]
+
+    client = _BadReadback(reject_isolated_orders=False, positions=[_near_leg(margin=60)])
+    plan = _plan(position=PositionState("near", "NEARUSDT", "long", 20, 5, 5, 60), weight=1)
+    report = _run(client, plan, require_isolated=True, leverage=4)
+    assert report.failures
+    if field != "leverage":
+        assert not client.margin_calls
+
+
+def test_acknowledged_margin_change_without_updated_balance_is_reported() -> None:
+    class _IgnoredTopUp(_FakeLiveClient):
+        def set_margin(self, symbol: str, amount: float, **kwargs: Any) -> str:
+            self.margin_calls.append({"symbol": symbol, "amount": amount, **kwargs})
+            return "success"
+
+    client = _IgnoredTopUp(reject_isolated_orders=False, positions=[_near_leg(margin=50)])
+    plan = _plan(position=PositionState("near", "NEARUSDT", "long", 20, 5, 5, 50), weight=1)
+    report = _run(client, plan, require_isolated=True, leverage=4)
+    assert report.failures and len(client.margin_calls) == 1
+
+
+@pytest.mark.parametrize(("mark", "floor"), [(4.0, 56.0), (5.0, 45.0), (6.0, 34.0)])
+@pytest.mark.parametrize("shortfall", [0.0, 0.1])
+def test_minimum_margin_verification_accounts_for_long_losses_and_mark_value(
+    mark: float, floor: float, shortfall: float,
+) -> None:
+    row = {**_near_leg(margin=floor - shortfall), "markPrice": str(mark)}
+    client = _FakeLiveClient(reject_isolated_orders=False, positions=[row])
+    # An equity floor prevents a top-up during this run. The mandatory check
+    # must still verify the venue's actual collateral, at the 45% threshold.
+    plan = replace(_plan(), orders=[], margin_intents=[])
+    report = _run(client, plan, require_isolated=True, leverage=4, equity_floor=200)
+    assert not client.margin_calls
+    assert any("below 45%" in f["error"] for f in report.failures) == bool(shortfall)
+
+
+def test_active_kill_switch_blocks_even_venue_setup() -> None:
+    client = _FakeLiveClient(reject_isolated_orders=False, positions=[_near_leg()])
+    report = _run(client, _plan(), require_isolated=True, kill_switch=lambda: True)
+    assert not client.placed and not client.leverage_calls and not client.margin_calls
+    assert any("kill switch" in row["error"] for row in report.failures)
+    assert report.positions_after == client.positions and report.margin_mode == "isolated"
+    assert report.equity_before == report.equity_after == report.balance_after == 100.0
+    assert report.available_after == 25.0
+
+
+def test_kill_switch_between_regular_orders_preserves_the_first_fill_only() -> None:
+    client = _FakeLiveClient(reject_isolated_orders=False)
+    plan = _plan()
+    second = replace(plan.orders[0], symbol="SOLUSDT", asset="solana")
+    report = _run(client, replace(plan, orders=[*plan.orders, second]),
+                  kill_switch=lambda: bool(client.placed))
+    assert len(client.placed) == len(report.fills) == 1
+    assert report.fills[0].symbol == "NEARUSDT" and report.fills[0].filled_size == 12
+    assert any("kill switch" in row["error"] for row in report.failures)
+
+
+@pytest.mark.parametrize("bad", [
+    {"orderId": "other"}, {"clientOid": "unexpected"}, {"side": "sell"},
+    {"cumExecQty": "-1"}, {"symbol": "UNRELATED"}, {"posSide": "short"},
+])
+def test_regular_order_refuses_conflicting_fill_identity_or_negative_qty(bad: dict[str, str]) -> None:
+    client = _FakeLiveClient(reject_isolated_orders=False, order_infos={"1001": {
+        "orderStatus": "filled", "cumExecQty": "12", "avgPrice": "5",
+        "fee": "0.01", "feeCoin": "USDT", **bad,
+    }})
+    report = _run(client, _plan())
+    assert report.failures and not report.fills
+
+
+def test_acknowledged_but_unapplied_preopen_margin_release_blocks_the_open() -> None:
+    class _NoRelease(_FakeLiveClient):
+        def set_margin(self, *args: Any, **kwargs: Any) -> dict[str, Any]:
+            return {}
+
+    plan = build_execution_plan(
+        AccountState(100, 0, {"near": PositionState("near", "NEARUSDT", "long", 10, 5, 5, 50)}),
+        {"near": 0.5, "sol": 0.4}, {"near": _spec(), "sol": _spec("SOLUSDT")},
+        {"near": 5, "sol": 5}, leverage=4,
+    )
+    client = _NoRelease(reject_isolated_orders=False, positions=[_near_leg(qty=10, margin=50)])
+    report = _run(client, plan, leverage=4, require_isolated=True)
+    assert report.failures and not client.placed
+
+
+@pytest.mark.parametrize("posted, entry_b", [(45.858, 1.537), (60, 1.40), (43, 1.537)])
+def test_increase_releases_only_existing_surplus_then_funds_the_combined_leg(
+    posted: float, entry_b: float,
+) -> None:
+    class _Venue(_FakeLiveClient):
+        def place_order(self, **kwargs: Any) -> dict[str, Any]:
+            assert float(self.positions[0]["positionBalance"]) == pytest.approx(32.60)
+            result = super().place_order(**kwargs)
+            self.positions[0].update(total="90", avgPrice=str(102 / 90), positionBalance="45.1")
+            self.assets["usdtEquity"] = "99.9"
+            self.order_infos[str(result["orderId"])].update(
+                avgPrice="1", cumExecValue="50", feeDetail=[{"feeCoin": "USDT", "fee": "0.1"}],
+            )
+            return result
+
+    locked_b = 30 * (0.515 + entry_b - 1)
+    held = {
+        "near": PositionState("near", "NEARUSDT", "long", 40, 1.30, 1, posted),
+        "sol": PositionState("sol", "SOLUSDT", "long", 30, entry_b, 1, locked_b),
+    }
+    plan = build_execution_plan(
+        AccountState(100, 96.55 - posted, held), {"near": 0.9, "sol": 0.3},
+        {"near": _spec(), "sol": _spec("SOLUSDT")}, {"near": 1, "sol": 1},
+        leverage=4, max_gross_exposure=125, max_gross_multiple=1.25,
+        max_margin_utilization=0.90, taker_fee_rate=0.002, min_rebalance_usdt=5,
+    )
+    client = _Venue(reject_isolated_orders=False, positions=[
+        {**_near_leg(qty=40, margin=posted), "markPrice": "1", "avgPrice": "1.3"},
+        {**_near_leg(qty=30, margin=locked_b), "symbol": "SOLUSDT", "markPrice": "1",
+         "avgPrice": str(entry_b)},
+    ])
+    client.assets["assets"][0]["available"] = str(96.55 - posted)
+    report = _run(
+        client, plan, require_isolated=True, leverage=4, long_only=True,
+        planned_position_quantities={"NEARUSDT": 40, "SOLUSDT": 30},
+        max_gross_multiple=1.25, max_margin_utilization=0.90,
+    )
+    assert not report.failures
+    assert [call["qty"] for call in client.placed] == [50]
+    assert [call["operation"] for call in client.margin_calls] == ["remove", "add"]
+    assert float(report.positions_after[0]["positionBalance"]) == pytest.approx(58.35)
+    assert sum(float(p["positionBalance"]) for p in report.positions_after) <= 89.91 + 1e-9
+
+
+@pytest.mark.parametrize("fault", ["excess", "missing", "new_loss", "position_change"])
+def test_unverified_preopen_release_or_lost_buffer_blocks_the_buy(fault: str) -> None:
+    class _UnverifiedRelease(_FakeLiveClient):
+        def set_margin(self, symbol: str, amount: float, **kwargs: Any) -> Any:
+            result = super().set_margin(symbol, amount, **kwargs)
+            if kwargs["operation"] == "remove":
+                if fault == "excess":
+                    self.positions[0]["positionBalance"] = "25.745"
+                elif fault == "missing":
+                    self.positions.clear()
+                elif fault == "new_loss":
+                    self.positions[0]["markPrice"] = "4.9"
+                else:
+                    self.positions[0]["total"] = "9"
+            return result
+
+    plan = build_execution_plan(
+        AccountState(100, 50, {"near": PositionState("near", "NEARUSDT", "long", 10, 5, 5, 50)}),
+        {"near": 0.5, "sol": 0.4}, {"near": _spec(), "sol": _spec("SOLUSDT")},
+        {"near": 5, "sol": 5}, leverage=4, max_gross_multiple=1.25, max_margin_utilization=0.9,
+    )
+    client = _UnverifiedRelease(reject_isolated_orders=False, positions=[_near_leg(qty=10, margin=50)])
+    report = _run(
+        client, plan, leverage=4, require_isolated=True, long_only=True, max_gross_multiple=1.25,
+        max_margin_utilization=0.9, planned_position_quantities={"NEARUSDT": 10},
+    )
+    assert not client.placed
+    assert any(f["action"] == "MARGIN" for f in report.failures)
+
+
+def test_post_fee_margin_breach_is_partial_even_with_large_unrealized_loss() -> None:
+    row = {**_near_leg(margin=90), "avgPrice": "6.925", "unrealisedPnl": "-38.5"}
+    client = _FakeLiveClient(reject_isolated_orders=False, positions=[row])
+    client.assets["usdtEquity"] = "99.988"
+    report = _run(
+        client, replace(_plan(), orders=[], margin_intents=[]),
+        require_isolated=True, leverage=4, max_margin_utilization=0.90,
+    )
+    assert any(row["action"] == "VERIFY" and "margin utilization" in row["error"]
+               for row in report.failures)
+
+
+def test_margin_limit_allows_exits_and_blocks_further_buys_after_a_loss() -> None:
+    class _LossOnClose(_FakeLiveClient):
+        def place_order(self, **kwargs: Any) -> dict[str, Any]:
+            result = super().place_order(**kwargs)
+            if kwargs["symbol"] == "SOLUSDT":
+                self.positions = [{**_near_leg(margin=51.5), "markPrice": "3.5"}]
+                self.assets["usdtEquity"] = "69.94"
+            return result
+
+    plan = build_execution_plan(
+        AccountState(100, 38, {
+            "near": PositionState("near", "NEARUSDT", "long", 20, 5, 5, 51.5),
+            "sol": PositionState("sol", "SOLUSDT", "long", 4, 5, 5, 10.3),
+        }), {"near": 1, "btc": 0.20},
+        {"near": _spec(), "sol": _spec("SOLUSDT"), "btc": _spec("BTCUSDT")},
+        {"near": 5, "sol": 5, "btc": 5}, leverage=4, max_margin_utilization=0.90,
+    )
+    client = _LossOnClose(reject_isolated_orders=False, positions=[
+        _near_leg(), {**_near_leg(qty=4, margin=10.3), "symbol": "SOLUSDT"},
+    ])
+    report = _run(client, plan, require_isolated=True, leverage=4, max_margin_utilization=0.90)
+    assert [order["symbol"] for order in client.placed] == ["SOLUSDT"]
+    assert any("margin utilization" in failure["error"] for failure in report.failures)
+    posted = float(report.positions_after[0]["positionBalance"])
+    assert 0.45 * 20 * 3.5 + 30 <= posted <= 0.90 * 69.94 + 1e-9
+
+
+def test_margin_limit_never_blocks_an_all_cash_close() -> None:
+    class _Close(_FakeLiveClient):
+        def place_order(self, **kwargs: Any) -> dict[str, Any]:
+            result = super().place_order(**kwargs)
+            self.positions.clear()
+            return result
+
+    held = PositionState("near", "NEARUSDT", "long", 20, 6.925, 5, 95)
+    plan = _plan(position=held, weight=0)
+    client = _Close(reject_isolated_orders=False, positions=[
+        {**_near_leg(margin=95), "avgPrice": "6.925", "unrealisedPnl": "-38.5"},
+    ])
+    report = _run(client, plan, require_isolated=True, leverage=4, max_margin_utilization=0.90)
+    assert [order["side"] for order in client.placed] == ["sell"]
+    assert not report.positions_after and not report.failures
+
+
+def test_missing_first_fill_in_position_readback_blocks_the_next_open() -> None:
+    plan = build_execution_plan(
+        AccountState(100, 100), {"near": 0.6, "sol": 0.6},
+        {"near": _spec(), "sol": _spec("SOLUSDT")}, {"near": 5, "sol": 5},
+        leverage=4, max_margin_utilization=0.90,
+    )
+    client = _FakeLiveClient(reject_isolated_orders=False)
+    client.assets["assets"][0]["available"] = "100"
+    report = _run(client, plan, require_isolated=True, leverage=4, max_margin_utilization=0.90)
+    assert [order["symbol"] for order in client.placed] == ["NEARUSDT"]
+    assert len(report.fills) == 1 and report.fills[0].filled_size == 12
+    assert any("margin utilization" in row["error"] for row in report.failures)
+    assert not client.margin_calls
+
+
+def test_fills_recovered_from_before_the_snapshot_do_not_double_the_required_position() -> None:
+    client = _FakeLiveClient(
+        reject_isolated_orders=False, positions=[_near_leg(qty=10, margin=12.5)],
+        order_history_rows=[{
+            "orderId": "recovered-1", "clientOid": "a20daily1", "symbol": "NEARUSDT",
+            "side": "buy", "posSide": "long", "orderStatus": "filled", "cumExecQty": "10",
+            "avgPrice": "5", "cumExecValue": "50", "feeDetail": [{"fee": "0.03", "feeCoin": "USDT"}],
+        }],
+    )
+    plan = _plan(position=PositionState("near", "NEARUSDT", "long", 10, 5, 5, 12.5), weight=0.5)
+    report = _run(
+        client, plan, require_isolated=True, leverage=4, max_margin_utilization=0.90,
+        client_oid_prefix="a20daily",
+    )
+    assert not report.failures and not client.placed
+    assert [fill.order_id for fill in report.fills] == ["recovered-1"]
+    assert float(report.positions_after[0]["positionBalance"]) == pytest.approx(25.75)
+
+
+def test_margin_shortfall_prioritizes_the_minimum_buffer_on_all_held_legs() -> None:
+    client = _FakeLiveClient(reject_isolated_orders=False, positions=[
+        _near_leg(margin=25), {**_near_leg(margin=25), "symbol": "SOLUSDT"},
+    ])
+    client.assets["assets"][0]["available"] = "50"
+    report = _run(
+        client, replace(_plan(), orders=[], margin_intents=[]),
+        require_isolated=True, leverage=4, max_margin_utilization=0.90,
+    )
+    # 90 USDT suffices for both 45% buffers but not both 51.5% targets.
+    assert [float(row["positionBalance"]) for row in report.positions_after] == [45, 45]
+    assert any("margin utilization" in row["error"] for row in report.failures)
+    assert all("below 45%" not in row["error"] for row in report.failures)
+
+
+@pytest.mark.parametrize("available", [15.69, 0.0])
+def test_unrealized_profit_does_not_fund_topups_or_create_an_extra_sale(available: float) -> None:
+    held = PositionState("near", "NEARUSDT", "long", 124, 0.66, 1, 42.15)
+    plan = build_execution_plan(
+        AccountState(100, available, {"near": held}), {"near": 1.24}, {"near": _spec()},
+        {"near": 1}, leverage=4, max_gross_exposure=125, max_gross_multiple=1.25,
+        max_margin_utilization=0.90, taker_fee_rate=0.002,
+    )
+    assert not plan.orders
+    client = _FakeLiveClient(reject_isolated_orders=False, positions=[
+        {**_near_leg(qty=124, margin=42.15), "markPrice": "1", "avgPrice": "0.66"},
+    ])
+    client.assets["assets"][0]["available"] = str(available)
+    report = _run(
+        client, plan, leverage=4, require_isolated=True, long_only=True,
+        max_gross_multiple=1.25, max_margin_utilization=0.90,
+        planned_position_quantities={"NEARUSDT": 124},
+    )
+    assert not client.placed
+    assert sum(call["amount"] for call in client.margin_calls) == pytest.approx(available)
+    assert float(report.positions_after[0]["positionBalance"]) == pytest.approx(42.15 + available)
+    assert report.failures == []
+    assert any("optional" in note for note in report.margin_notes)
+
+
+
+@pytest.mark.parametrize("maker", [False, True])
+def test_available_balance_is_rechecked_before_opening_and_reserves_all_buffer_deficits(
+    maker: bool,
+) -> None:
+    held = PositionState("near", "NEARUSDT", "long", 20, 0.8, 1, 7)
+    plan = build_execution_plan(
+        AccountState(100, 89, {"near": held}), {"near": 0.2, "sol": 0.40},
+        {"near": _spec(), "sol": _spec("SOLUSDT")}, {"near": 1, "sol": 1},
+        leverage=4, max_gross_exposure=125, max_gross_multiple=1.25,
+        max_margin_utilization=0.90, taker_fee_rate=0.002,
+    )
+    assert [o.asset for o in plan.orders] == ["sol"]
+    client = _FakeLiveClient(reject_isolated_orders=False, positions=[
+        {**_near_leg(qty=20, margin=7), "markPrice": "1", "avgPrice": "0.8"},
+    ])
+    # Existing NEAR has enough effective margin. The new leg alone requires 20.68.
+    client.assets["assets"][0]["available"] = "20.67"
+    report = _run(
+        client, plan, leverage=4, require_isolated=True, long_only=True,
+        max_gross_multiple=1.25, max_margin_utilization=0.90,
+        planned_position_quantities={"NEARUSDT": 20},
+        maker_config=MakerExecutionConfig(mode="maker_first") if maker else None,
+    )
+    assert not client.placed
+    assert any("available USDT" in row["error"] for row in report.failures)
+    assert not client.margin_calls  # A blocked open leaves optional transfers suspended.
+
+
+def test_external_open_is_evidence_only_and_cannot_be_submitted() -> None:
+    client = _FakeLiveClient(reject_isolated_orders=False)
+    plan = _plan()
+    report = _run(client, replace(plan, orders=[replace(plan.orders[0], action="EXTERNAL_OPEN")]))
+    assert report.failures and not client.placed
+
+
+@pytest.mark.parametrize("maker", [False, True])
+@pytest.mark.parametrize("planned", [0, 4])
+def test_retry_cannot_buy_again_when_the_previous_fill_appears_after_planning(
+    maker: bool, planned: int,
+) -> None:
+    held = PositionState("near", "NEARUSDT", "long", planned, 5, 5, planned * 2.575)
+    plan = _plan(position=held if planned else None)
+    assert plan.orders[0].size == 12 - planned
+    client = _FakeLiveClient(reject_isolated_orders=False, positions=[_near_leg(qty=8, margin=20.6)])
+    report = _run(
+        client, plan, require_isolated=True, leverage=4, long_only=True,
+        planned_position_quantities={"NEARUSDT": planned} if planned else {},
+        maker_config=MakerExecutionConfig(mode="maker_first") if maker else None,
+    )
+    assert not client.placed
+    assert any("position changed" in row["error"] for row in report.failures)
+
+
+def test_position_mismatch_blocks_new_risk_but_allows_the_exit() -> None:
+    class _Exit(_FakeLiveClient):
+        def place_order(self, **kwargs: Any) -> dict[str, Any]:
+            placed = super().place_order(**kwargs)
+            self.positions = [row for row in self.positions if row["symbol"] != kwargs["symbol"]]
+            return placed
+
+    plan = build_execution_plan(
+        AccountState(100, 70, {"near": PositionState("near", "NEARUSDT", "long", 10, 5, 5, 25.75)}),
+        {"sol": 0.6}, {"near": _spec(), "sol": _spec("SOLUSDT")}, {"near": 5, "sol": 5}, leverage=4,
+    )
+    client = _Exit(reject_isolated_orders=False, positions=[
+        _near_leg(qty=10, margin=25.75), {**_near_leg(qty=8, margin=20.6), "symbol": "SOLUSDT"},
+    ])
+    report = _run(client, plan, require_isolated=True, leverage=4, long_only=True,
+                  planned_position_quantities={"NEARUSDT": 10})
+    assert [(order["symbol"], order["side"]) for order in client.placed] == [("NEARUSDT", "sell")]
+    assert any("position changed" in row["error"] for row in report.failures)
+
+
+@pytest.mark.parametrize("maker", [False, True])
+def test_confirmed_same_run_exits_and_buys_are_reflected_in_the_position_check(maker: bool) -> None:
+    class _Venue(_FakeLiveClient):
+        def place_order(self, **kwargs: Any) -> dict[str, Any]:
+            placed = super().place_order(**kwargs)
+            symbol, qty = kwargs["symbol"], kwargs["qty"]
+            if kwargs["side"] == "sell":
+                self.positions.clear()
+            else:
+                self.positions.append({**_near_leg(qty=qty, margin=qty * 1.25), "symbol": symbol})
+            return placed
+
+    plan = build_execution_plan(
+        AccountState(100, 70, {"near": PositionState("near", "NEARUSDT", "long", 10, 5, 5, 25.75)}),
+        {"sol": 0.6, "btc": 0.5}, {a: _spec(a.upper() + "USDT") for a in ("near", "sol", "btc")},
+        {"near": 5, "sol": 5, "btc": 5}, leverage=4,
+    )
+    client = _Venue(reject_isolated_orders=False, positions=[_near_leg(qty=10, margin=25.75)])
+    client.assets["assets"][0]["available"] = "70"
+    report = _run(
+        client, plan, require_isolated=True, leverage=4, long_only=True,
+        planned_position_quantities={"NEARUSDT": 10}, max_gross_multiple=1.25,
+        max_margin_utilization=0.90,
+        maker_config=MakerExecutionConfig(mode="maker_first") if maker else None,
+    )
+    assert [order["symbol"] for order in client.placed] == ["NEARUSDT", "SOLUSDT", "BTCUSDT"]
+    assert not report.failures
+
+
+@pytest.mark.parametrize("fee_rate", [0.0, 0.002])
+def test_gross_limit_reserves_the_planner_fee_but_allows_the_exact_boundary(fee_rate: float) -> None:
+    class _Open(_FakeLiveClient):
+        def place_order(self, **kwargs: Any) -> dict[str, Any]:
+            placed = super().place_order(**kwargs)
+            self.positions = [_near_leg(qty=25, margin=31.25)]
+            return placed
+
+    client = _Open(reject_isolated_orders=False)
+    client.assets["assets"][0]["available"] = "100"
+    plan = replace(_plan(weight=1.25), taker_fee_rate=fee_rate)
+    report = _run(client, plan, require_isolated=True, leverage=4, long_only=True,
+                  planned_position_quantities={}, max_gross_multiple=1.25)
+    if fee_rate:
+        assert not client.placed and any("gross" in row["error"] for row in report.failures)
+    else:
+        assert len(client.placed) == 1 and not report.failures
+
+
+def test_gross_rechecked_after_adverse_fill_and_before_the_next_buy() -> None:
+    class _AdverseFill(_FakeLiveClient):
+        def place_order(self, **kwargs: Any) -> dict[str, Any]:
+            placed = super().place_order(**kwargs)
+            self.positions = [_near_leg(qty=20, margin=25)]
+            self.assets["usdtEquity"] = "79.5"
+            return placed
+
+    plan = build_execution_plan(
+        AccountState(100, 100), {"near": 1.0, "sol": 0.20},
+        {"near": _spec(), "sol": _spec("SOLUSDT")}, {"near": 5, "sol": 5}, leverage=4,
+    )
+    client = _AdverseFill(reject_isolated_orders=False)
+    client.assets["assets"][0]["available"] = "100"
+    report = _run(client, plan, require_isolated=True, leverage=4, long_only=True,
+                  planned_position_quantities={}, max_gross_multiple=1.25)
+    assert [order["symbol"] for order in client.placed] == ["NEARUSDT"]
+    assert any(row["action"] == "OPEN" and "gross" in row["error"] for row in report.failures)
+    assert any(row["action"] == "VERIFY" and "gross" in row["error"] for row in report.failures)
+
+
+def test_projected_gross_uses_latest_mark_of_other_positions() -> None:
+    held = PositionState("near", "NEARUSDT", "long", 20, 5, 5, 51.5)
+    plan = build_execution_plan(
+        AccountState(100, 48, {"near": held}), {"near": 1, "sol": 0.20},
+        {"near": _spec(), "sol": _spec("SOLUSDT")}, {"near": 5, "sol": 5}, leverage=4,
+    )
+    client = _FakeLiveClient(reject_isolated_orders=False, positions=[{**_near_leg(), "markPrice": "5.5"}])
+    report = _run(client, plan, require_isolated=True, leverage=4, long_only=True,
+                  planned_position_quantities={"NEARUSDT": 20}, max_gross_multiple=1.25)
+    assert not client.placed and any("gross" in row["error"] for row in report.failures)
+
+
+def test_gross_limit_includes_adverse_fill_basis_without_a_quantity_change() -> None:
+    # 24 units at mark 5 fit against 100 USDT. Paying 5.2 per unit lowers
+    # execution equity to 95.2, so the same 120 gross would exceed 1.25x.
+    client = _FakeLiveClient(reject_isolated_orders=False)
+    plan = _plan(weight=1.248, price=5.20)
+    assert plan.orders[0].size == 24
+    report = _run(
+        client, plan, require_isolated=True, leverage=4, long_only=True,
+        max_gross_multiple=1.25, planned_position_quantities={},
+        quotes_by_symbol={"NEARUSDT": SimpleNamespace(mark_price=5.0, last_price=5.2)},
+    )
+    assert not client.placed and any("gross" in row["error"] for row in report.failures)
+
+
+@pytest.mark.parametrize("partial", [0, 4])
+def test_maker_reprice_reconciles_every_child_even_after_a_zero_fill(partial: int) -> None:
+    class _Venue(_FakeLiveClient):
+        def place_order(self, **kwargs: Any) -> dict[str, Any]:
+            placed = super().place_order(**kwargs)
+            self.order_infos[str(placed["orderId"])].update(
+                orderStatus="cancelled", cumExecQty=str(partial), cumExecValue=str(5 * partial),
+                feeDetail=[{"feeCoin": "USDT", "fee": str(partial * 0.001)}],
+            )
+            # Another fill came into view after the first child was posted.
+            self.positions = [_near_leg(qty=partial + 1, margin=(partial + 1) * 2.575)]
+            return placed
+
+    client = _Venue(reject_isolated_orders=False)
+    client.assets["assets"][0]["available"] = "100"
+    quote = SimpleNamespace(bid_price=5.0, ask_price=5.01, last_price=5.0, mark_price=5.0)
+    report = _run(
+        client, _plan(), require_isolated=True, leverage=4, long_only=True,
+        planned_position_quantities={}, max_gross_multiple=1.25, max_margin_utilization=0.90,
+        quotes_by_symbol={"NEARUSDT": quote},
+        contract_specs_by_symbol={"NEARUSDT": _spec(price_precision=2)},
+        maker_config=MakerExecutionConfig(mode="maker_first"), quote_fetcher=lambda _: quote,
+    )
+    assert len(client.placed) == 1
+    assert client.placed[0]["time_in_force"] == "post_only"
+    assert any("position changed" in row["error"] for row in report.failures)
+    assert sum(fill.filled_size for fill in report.fills) == partial
+    assert report.fee_total == pytest.approx(partial * 0.001)
+
+
+def test_gross_final_check_observes_mark_changes_even_when_quantity_does_not_change() -> None:
+    class _ChangedMark(_FakeLiveClient):
+        def place_order(self, **kwargs: Any) -> dict[str, Any]:
+            placed = super().place_order(**kwargs)
+            self.positions = [_near_leg(qty=24, margin=30)]
+            return placed
+
+        def account_assets(self) -> dict[str, Any]:
+            if self.margin_calls:
+                self.positions[0]["markPrice"] = "5.30"
+            return super().account_assets()
+
+    client = _ChangedMark(reject_isolated_orders=False)
+    client.assets["assets"][0]["available"] = "100"
+    report = _run(client, _plan(weight=1.2), require_isolated=True, leverage=4, long_only=True,
+                  planned_position_quantities={}, max_gross_multiple=1.25)
+    assert len(client.placed) == 1
+    assert any(row["action"] == "VERIFY" and "gross" in row["error"] for row in report.failures)
+    assert report.positions_after[0]["markPrice"] == "5.30"
+
+
+def test_gross_refusal_before_maker_submission_does_not_halt_an_exit() -> None:
+    class _Exit(_FakeLiveClient):
+        def place_order(self, **kwargs: Any) -> dict[str, Any]:
+            placed = super().place_order(**kwargs)
+            self.positions.clear()
+            return placed
+
+    # Even if the caller places a reduction later, a rejected local budget
+    # check has sent nothing to the venue and must not prevent the exit.
+    held = PositionState("near", "NEARUSDT", "long", 20, 5, 5, 51.5)
+    plan = build_execution_plan(
+        AccountState(100, 48, {"near": held}), {"sol": 0.6},
+        {"near": _spec(), "sol": _spec("SOLUSDT")}, {"near": 5, "sol": 5}, leverage=4,
+    )
+    client = _Exit(reject_isolated_orders=False, positions=[_near_leg()])
+    report = _run(
+        client, replace(plan, orders=list(reversed(plan.orders))), require_isolated=True,
+        leverage=4, long_only=True, max_gross_multiple=1.25, planned_position_quantities={"NEARUSDT": 20},
+        maker_config=MakerExecutionConfig(mode="maker_first"),
+    )
+    assert [order["side"] for order in client.placed] == ["sell"]
+    assert not report.positions_after and any("gross" in row["error"] for row in report.failures)
+
+
+def test_maker_reprice_counts_only_confirmed_child_fills_against_frozen_quantity() -> None:
+    class _Partial(_FakeLiveClient):
+        def place_order(self, **kwargs: Any) -> dict[str, Any]:
+            result = super().place_order(**kwargs)
+            if len(self.placed) == 1:
+                self.order_infos[str(result["orderId"])].update(
+                    orderStatus="cancelled", cumExecQty="4", cumExecValue="20",
+                )
+                self.positions = [_near_leg(qty=4, margin=5)]
+            else:
+                self.positions = [_near_leg(qty=12, margin=15)]
+            return result
+
+    quote = SimpleNamespace(bid_price=5.0, ask_price=5.01, last_price=5.0, mark_price=5.0)
+    client = _Partial(reject_isolated_orders=False)
+    client.assets["assets"][0]["available"] = "100"
+    report = _run(
+        client, _plan(), require_isolated=True, leverage=4, long_only=True,
+        planned_position_quantities={}, max_gross_multiple=1.25, max_margin_utilization=0.90,
+        quotes_by_symbol={"NEARUSDT": quote},
+        contract_specs_by_symbol={"NEARUSDT": _spec(price_precision=2)},
+        maker_config=MakerExecutionConfig(mode="maker_first"), quote_fetcher=lambda _: quote,
+    )
+    assert not report.failures
+    assert [row["qty"] for row in client.placed] == [12, 8]
+    assert len(report.fills) == 1 and report.fills[0].filled_size == 12
+    assert report.fills[0].child_order_ids == ("1001", "1002")
+
+
+def test_position_check_preserves_small_remainders_after_large_quantity_reductions() -> None:
+    fill = OrderFill(
+        asset="near", symbol="NEARUSDT", action="REDUCE", side="sell", stop_loss=None,
+        requested_size=10_000_000, filled_size=10_000_000, avg_price=0.00001,
+        notional=100, fee=0.02, fee_coin="USDT", order_id="1", status="filled",
+    )
+    planned = {"NEARUSDT": 10_000_000.01}
+    _check_planned_positions(planned, [{**_near_leg(), "total": "0.01"}], [fill])
+    with pytest.raises(ValueError, match="position changed"):
+        _check_planned_positions(planned, [{**_near_leg(), "total": "0.02"}], [fill])
+
+
+@pytest.mark.parametrize('from_history', [True, False])
+def test_long_execution_never_journals_missing_fees_as_a_confirmed_zero(from_history: bool) -> None:
+    row = {'orderId': '1001', 'clientOid': 'a20daily1', 'symbol': 'NEARUSDT',
+           'side': 'buy', 'posSide': 'long', 'orderStatus': 'filled', 'cumExecQty': '12',
+           'qty': '12', 'avgPrice': '5', 'cumExecValue': '60', 'feeDetail': []}
+    if not from_history:
+        del row['clientOid']
+    client = _FakeLiveClient(
+        reject_isolated_orders=False, order_history_rows=[row] if from_history else [],
+        order_infos={} if from_history else {'1001': row},
+    )
+    plan = replace(_plan(), orders=[], margin_intents=[]) if from_history else _plan()
+    report = _run(client, plan, client_oid_prefix='a20daily', long_only=True)
+    assert any('fee' in problem['error'] for problem in report.failures)
+    assert not report.fills
+
+
+@pytest.mark.parametrize("gross_cap", [None, 1.25])
+def test_rollback_wallet_caps_mandatory_loss_replenishment_and_rejects_shortfall(gross_cap):
+    client = _FakeLiveClient(reject_isolated_orders=False, positions=[
+        {**_near_leg(margin=51.5), "markPrice": "4"},
+    ])
+    client.assets["assets"][0]["available"] = "3.00"
+    report = _run(client, replace(_plan(), orders=[], margin_intents=[]), require_isolated=True, leverage=4,
+                  max_margin_utilization=0.90, max_gross_multiple=gross_cap)
+    assert sum(item["amount"] for item in client.margin_calls) == pytest.approx(3.0)
+    assert any(f["action"] == "VERIFY" and "available USDT" in f["error"] for f in report.failures)
+
+
+class _ShortBook(_FakeLiveClient):
+    """Simulate hedge-side fills, attached position stops and position propagation."""
+
+    def __init__(self, qty=0.0, *, protected=True, lag=False, sticky=False, fail_cancel=False, **kwargs):
+        super().__init__(reject_isolated_orders=False, **kwargs)
+        self.qty, self.lag, self.sticky, self.fail_cancel = qty, lag, sticky, fail_cancel
+        self.previous = None
+        self.entry = 5.0
+        if qty and protected:
+            self._attach("legacy", qty, 6.0)
+
+    def _attach(self, oid, qty, stop):
+        self.strategy_orders.append(dict(symbol="NEARUSDT", orderId=oid, qty=str(qty), side="buy",
+                                         posSide="short", slTriggerBy="mark", slOrderType="market",
+                                         stopLoss=str(stop), orderStatus="live"))
+
+    def current_positions(self, **kwargs):
+        if self.previous is not None:
+            old, self.previous = self.previous, None
+            return old
+        return [] if not self.qty else [dict(symbol="NEARUSDT", total=str(self.qty), posSide="short",
+            marginMode="isolated", markPrice="5", avgPrice=str(self.entry), leverage="4",
+            positionBalance=str(self.qty * max(5, self.entry) * 0.515))]
+
+    def place_order(self, **kwargs):
+        before = self.current_positions()
+        result = super().place_order(**kwargs)
+        qty = kwargs["qty"]
+        if kwargs["side"] == "buy":
+            assert qty <= self.qty
+            self.qty -= qty
+        else:
+            if self.qty and self.echo_stop_loss:
+                assert sum(float(row["qty"]) for row in self.strategy_orders) == self.qty
+            price = 5.0 if len(self.placed) == 1 else 5.1
+            self.order_infos[result["orderId"]].update(avgPrice=str(price), cumExecValue=str(qty * price))
+            self.entry = (self.qty * self.entry + qty * price) / (self.qty + qty)
+            self.qty += qty
+            if self.echo_stop_loss:
+                self._attach(result["orderId"], qty, kwargs["stop_loss"])
+        if self.lag:
+            self.previous = before
+        return result
+
+    def cancel_strategy_order(self, **kwargs):
+        if self.fail_cancel:
+            raise BitgetAPIError("cancel denied")
+        return {} if self.sticky else super().cancel_strategy_order(**kwargs)
+
+
+def _capped_short(client, plan, **kwargs):
+    spec = _spec(max_order_qty=8, max_market_order_qty=9, price_precision=2, price_multiplier=0.01)
+    return _run(client, plan, leverage=4, require_isolated=True, short_stop_loss_pct=0.2,
+                contract_specs_by_symbol={"NEARUSDT": spec}, **kwargs)
+
+
+@pytest.mark.parametrize("emergency", [False, True])
+def test_sliced_short_exit_checks_each_remaining_leg_and_cleans_stops(emergency):
+    client = _ShortBook(20, protected=not emergency, lag=True)
+    plan = _signed_plan(target_weight=0, position=None if emergency else _short_position())
+    report = _capped_short(client, plan, long_only=not emergency)
+    assert [o["qty"] for o in client.placed] == [7, 7, 6]
+    assert len({o["client_oid"] for o in client.placed}) == 3
+    assert all(o["side"] == "buy" and o["pos_side"] == "short" for o in client.placed)
+    assert not client.qty and not client.strategy_orders
+    assert report.fills[-1].filled_size == 20
+    assert report.fills[-1].action == ("EMERGENCY_CLOSE" if emergency else "CLOSE")
+    assert bool(report.failures) is emergency
+
+
+@pytest.mark.parametrize("initial", [0, 4])
+def test_sliced_short_is_always_protected_then_normalized_at_weighted_entry(initial):
+    client = _ShortBook(initial, assets={"usdtEquity": "100", "assets": [{"coin": "USDT", "available": "90", "balance": "100"}]})
+    plan = _signed_plan(target_weight=-1, position=_short_position(initial) if initial else None, short_stop_loss_pct=0.2)
+    report = _capped_short(client, plan, planned_position_quantities={"NEARUSDT": -initial})
+    assert not report.failures
+    assert len(client.placed) >= 2 and all(o["qty"] <= 8 and o["stop_loss"] == 6 for o in client.placed)
+    assert len({o["client_oid"] for o in client.placed}) == len(client.placed)
+    assert len(client.strategy_orders) == 1
+    assert float(client.strategy_orders[0]["qty"]) == client.qty
+    expected = _spec(price_precision=2, price_multiplier=0.01).round_up_price(client.entry * 1.2)
+    assert float(client.strategy_orders[0]["stopLoss"]) == expected
+    assert report.normalized_short_stops == {"NEARUSDT": expected}
+
+
+@pytest.mark.parametrize("failure", ["sticky", "fail_cancel"])
+def test_short_cleanup_failure_blocks_following_open_and_fails_verification(failure):
+    client = _ShortBook(4, **{failure: True})
+    plan = _signed_plan(target_weight=0.2, position=_short_position(4))
+    report = _capped_short(client, plan, long_only=True)
+    assert [o["pos_side"] for o in client.placed] == ["short"]
+    assert any(row["action"] == "VERIFY" and "strategy" in row["error"] for row in report.failures)
+
+
+def test_flat_long_only_requires_final_strategy_readback_even_without_orders():
+    class LateStop(_ShortBook):
+        reads = 0
+        def unfilled_strategy_orders(self, **kwargs):
+            self.reads += 1
+            if self.reads > 1:
+                raise BitgetAPIError("readback unavailable")
+            return []
+    report = _capped_short(LateStop(), _signed_plan(target_weight=0), long_only=True)
+    assert any(f["action"] == "VERIFY" and "strategy" in f["error"] for f in report.failures)

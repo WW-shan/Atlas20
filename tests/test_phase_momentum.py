@@ -584,3 +584,31 @@ def test_sleeve_weight_is_scaled_by_the_dispersion_multiplier() -> None:
 
     first = baseline.weights[baseline.weights > 0.0].index[0]
     assert scaled.weights.loc[first] == pytest.approx(0.5 * baseline.weights.loc[first])
+
+
+@pytest.mark.parametrize("vol", [-1.0, 0.0, 1e-12, float("inf")])
+def test_unusable_volatility_means_no_exposure(vol: float) -> None:
+    dates = pd.date_range("2024-01-01", periods=1)
+    frame = pd.DataFrame({"a": [vol]}, index=dates)
+    assert _desired_exposure(frame, dates[0], "a", target_volatility=0.8) == 0.0
+
+
+@pytest.mark.parametrize("count", [1, 2])
+@pytest.mark.parametrize("targeting", [True, False])
+def test_frozen_position_exits_even_below_trade_tolerance(count: int, targeting: bool) -> None:
+    dates = pd.date_range("2024-01-01", periods=2)
+    scores = pd.DataFrame({"a": 2.0, "b": 1.0}, index=dates)
+    market = _market(scores.assign(bitcoin=1.0))
+    spec = PhaseMomentumSpec(
+        holdings_per_sleeve=count, hold_rank=2, phase_offsets=(0,),
+        use_volatility_target=targeting, weight_tolerance=0.05,
+    )
+    sleeve = build_sleeve_targets(
+        market, scores, dates, spec, signal_name="test", phase_offset=0,
+        _precomputed_volatility=pd.DataFrame({"a": [20.0, 0.0], "b": 0.5}, index=dates),
+        _precomputed_gate=(pd.Series(True, index=dates), None),
+    )
+    expected = (count - 1) / count if targeting else 1.0
+    assert sleeve.weights.ffill().iloc[-1] == pytest.approx(expected)
+    if targeting:
+        assert sleeve.weights.iloc[0] > expected

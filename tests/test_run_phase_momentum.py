@@ -28,10 +28,14 @@ def _market(price: pd.DataFrame) -> MarketDataBundle:
     )
 
 
-def test_monthly_start_rebuilds_the_strategy_from_each_start() -> None:
+@pytest.mark.parametrize("constant_return", [False, True])
+def test_monthly_start_rebuilds_the_strategy_from_each_start(constant_return: bool) -> None:
     dates = pd.date_range("2024-01-01", periods=200, freq="D")
+    # Both paths rise every day. Only alternating returns have measurable risk.
+    steps = np.arange(len(dates))
+    growth = 1.01 ** steps if constant_return else np.cumprod(np.where(steps % 2, 1.009, 1.011))
     price = pd.DataFrame(
-        {"a": 100.0 * 1.01 ** np.arange(len(dates)), "bitcoin": [100.0] * len(dates)},
+        {"a": 100.0 * growth, "bitcoin": [100.0] * len(dates)},
         index=dates,
     )
     universe = pd.DataFrame({"rebalance_date": dates, "coin_id": "a"})
@@ -55,10 +59,10 @@ def test_monthly_start_rebuilds_the_strategy_from_each_start() -> None:
     )
 
     march = table.set_index("start").loc[pd.Timestamp("2024-03-01")]
-    slice_days = int((dates >= pd.Timestamp("2024-03-01")).sum())
-    # Invested from the day after the start rather than parked in cash until
-    # an event that the 2024-01-01 build never produces again.
-    assert march["multiple"] == pytest.approx(1.01 ** (slice_days - 1), rel=1e-9)
+    # A fresh March launch must invest from the next day when risk is measurable,
+    # even though the January build never produces another target change.
+    expected = 1.0 if constant_return else price["a"].iloc[-1] / price.at[pd.Timestamp("2024-03-01"), "a"]
+    assert march["multiple"] == pytest.approx(expected, rel=1e-9)
 
 
 @pytest.mark.parametrize("entrypoint", ["report", "headline", "stress"])

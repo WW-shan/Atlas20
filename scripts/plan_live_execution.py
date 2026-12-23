@@ -32,7 +32,9 @@ from __future__ import annotations
 
 import argparse
 from collections.abc import Mapping
+from dataclasses import replace
 from datetime import datetime, timezone
+from decimal import Decimal, DecimalException
 import json
 from math import isfinite
 from pathlib import Path
@@ -61,7 +63,10 @@ from atlas20.derivatives.execution import (  # noqa: E402
 )
 from atlas20.derivatives.http import get_json_with_retries  # noqa: E402
 from atlas20.derivatives.live_chain import (  # noqa: E402
+    LIVE_EQUITY_FLOOR_USDT,
+    LIVE_MAX_QUOTE_AGE_SECONDS,
     LIVE_MIN_REBALANCE_USDT,
+    configured_live_profile,
     execution_state_track_issue,
     live_execution_hint_for_signal,
     live_track_profile,
@@ -69,10 +74,17 @@ from atlas20.derivatives.live_chain import (  # noqa: E402
     manifest_targets_hash_issue,
 )
 from atlas20.derivatives.live_journal import effective_event_target_quantities  # noqa: E402
+from atlas20.derivatives.live_targets import float_mapping_close, load_latest_targets, require_target_direction
 from atlas20.derivatives.mapping import LiveSymbolMap  # noqa: E402
+from atlas20.derivatives.quotes import (
+    ExecutionQuote,
+    QuoteError,
+    held_position_price as _held_position_price,
+    live_quote_snapshot as _live_quote_snapshot,
+    orderbook_warnings,
+)
 from atlas20.logging_utils import atomic_write_text, ensure_dir  # noqa: E402
 
-from scripts.send_derivatives_signal import load_latest_targets  # noqa: E402
 from scripts.send_telegram_signal import _chat_ids, _read_state, send_telegram_message  # noqa: E402
 
 TRACKED_SPEC = "PR2026-11-LS45-H5-LS23-PROFITLOCK-STRONGER21"
@@ -89,11 +101,13 @@ PUBLIC_TICKERS_URL = "https://api.bitget.com/api/v3/market/tickers"
 def _finite_float(value: object, field: str, *, positive: bool = False) -> float:
     """Parse one required numeric venue field without a silent zero fallback."""
 
+    if isinstance(value, bool):
+        raise ValueError(f"{field} is not numeric: {value!r}")
     if value is None or value == "":
         raise ValueError(f"{field} is missing")
     try:
         number = float(value)  # type: ignore[arg-type]
-    except (TypeError, ValueError) as exc:
+    except (TypeError, ValueError, OverflowError) as exc:
         raise ValueError(f"{field} is not numeric: {value!r}") from exc
     if not isfinite(number):
         raise ValueError(f"{field} is not finite: {value!r}")
@@ -458,6 +472,51 @@ def _target_event_restatement_issue(
     )
 
 
+def _signed_event_target_quantities(
+    active_event: Mapping[str, Any],
+    symbols_by_asset: Mapping[str, str],
+    stopped_symbols: Mapping[str, object],
+    *,
+    expected_weights: Mapping[str, float] | None = None,
+) -> dict[str, float]:
+    """Validate the frozen event once for both preview and execution."""
+
+    raw_weights = active_event.get("target_weights")
+    if not isinstance(raw_weights, dict):
+        raise ValueError("active_event target_weights is missing")
+    if expected_weights is not None and not float_mapping_close(raw_weights, expected_weights):
+        raise ValueError("active_event target_weights differ from the target book")
+    weights = {
+        str(asset): _finite_float(value, f"active_event weight for {asset}")
+        for asset, value in raw_weights.items()
+    }
+    if not isinstance(active_event.get("target_quantities"), dict):
+        raise ValueError("active_event has no frozen target quantities")
+    quantities = effective_event_target_quantities(active_event)
+    by_symbol = symbol_to_asset_index(symbols_by_asset)
+    stopped = {str(symbol).upper() for symbol in stopped_symbols}
+    result: dict[str, float] = {}
+    for raw_symbol, raw_quantity in quantities.items():
+        symbol = str(raw_symbol).upper()
+        asset = by_symbol.get(symbol)
+        if asset is None or asset not in weights or abs(weights[asset]) <= 1e-15:
+            raise ValueError(f"active_event quantity {symbol!r} has no matching target asset")
+        if asset in result:
+            raise ValueError(f"active_event maps multiple quantities to asset {asset}")
+        quantity = _finite_float(raw_quantity, f"active_event quantity for {symbol}")
+        weight = weights[asset]
+        was_stopped = symbol in stopped and weight < 0.0
+        if quantity < 0 or (
+            quantity == 0 and not was_stopped and active_event.get("risk_overlay") is None
+        ):
+            raise ValueError(f"active_event quantity for {symbol} is invalid")
+        result[asset] = 0.0 if was_stopped else (-quantity if weight < 0 else quantity)
+    for asset, weight in weights.items():
+        if abs(weight) > 1e-15 and asset not in result:
+            raise ValueError(f"active_event has no frozen quantity for target asset {asset!r}")
+    return result
+
+
 def _active_event_plan_quantities(
     state_path: Path,
     *,
@@ -466,6 +525,7 @@ def _active_event_plan_quantities(
     target_identity: str,
     targets: Mapping[str, float],
     symbols_by_asset: Mapping[str, str],
+    state: dict[str, Any] | None = None,
 ) -> tuple[dict[str, float] | None, bool]:
     """Return frozen quantities when the persisted event owns this target book.
 
@@ -476,15 +536,10 @@ def _active_event_plan_quantities(
     equity-weighted target instead of the frozen event quantities.
     """
 
-    path = Path(state_path)
-    if not path.exists():
+    if state is None:
+        state = _read_plan_state(state_path)
+    if state is None:
         return None, False
-    try:
-        state = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        raise SystemExit(f"execution state could not be read: {path}: {exc}") from exc
-    if not isinstance(state, dict):
-        raise SystemExit(f"execution state is not a JSON object: {path}")
     issue = execution_state_track_issue(state, spec)
     if issue is not None:
         raise SystemExit(f"execution state does not belong to {spec}: {issue}")
@@ -504,70 +559,31 @@ def _active_event_plan_quantities(
             "execution state active_event targets_sha256 does not match the target book: "
             f"state={event_identity!r}, target={str(target_identity)!r}"
         )
-    event_weights = event.get("target_weights")
-    if not isinstance(event_weights, Mapping):
-        raise SystemExit("execution state active_event target_weights is missing")
+    stopped = event.get("stopped_symbols", {})
+    if not isinstance(stopped, dict):
+        raise SystemExit("execution state active_event stopped_symbols is invalid")
     try:
-        normalized_event_weights = {
-            str(asset): float(weight) for asset, weight in event_weights.items()
-        }
-        normalized_targets = {
-            str(asset): float(weight) for asset, weight in targets.items()
-        }
-    except (TypeError, ValueError) as exc:
-        raise SystemExit("execution state active_event target_weights is invalid") from exc
-    if normalized_event_weights != normalized_targets:
-        raise SystemExit("execution state active_event target_weights differ from the target book")
-    partial = str(event.get("position_status") or "") != "ok"
-    raw_quantities = effective_event_target_quantities(event)
-    if not raw_quantities:
-        if not normalized_event_weights:
-            # A 100% cash event legitimately freezes an empty book.  The
-            # executor treats it as a valid completion target when a close was
-            # only partially applied; keep the manual planner on that same path.
-            return {}, partial
-        raise SystemExit("execution state active_event has no frozen target quantities")
-    symbol_assets = symbol_to_asset_index(symbols_by_asset)
-    stopped = event.get("stopped_symbols")
-    stopped_symbols = (
-        {str(symbol).upper() for symbol in stopped}
-        if isinstance(stopped, Mapping)
-        else set()
-    )
-    quantities: dict[str, float] = {}
-    for raw_symbol, raw_quantity in raw_quantities.items():
-        symbol = str(raw_symbol).upper()
-        asset = symbol_assets.get(symbol)
-        if asset is None or asset not in targets:
-            raise SystemExit(
-                f"execution state active_event quantity {symbol!r} has no matching target asset"
-            )
-        try:
-            quantity = float(raw_quantity)
-        except (TypeError, ValueError) as exc:
-            raise SystemExit(f"execution state active_event quantity for {symbol} is invalid") from exc
-        if not isfinite(quantity) or quantity < 0.0:
-            raise SystemExit(f"execution state active_event quantity for {symbol} is invalid")
-        weight = float(targets[asset])
-        quantities[asset] = (
-            0.0
-            if (symbol in stopped_symbols and weight < 0.0)
-            else (-quantity if weight < 0.0 else quantity)
+        quantities = _signed_event_target_quantities(
+            event, symbols_by_asset, stopped, expected_weights=targets,
         )
-    for asset, weight in targets.items():
-        if abs(float(weight)) > 1e-15 and asset not in quantities:
-            raise SystemExit(
-                f"execution state active_event has no frozen quantity for target asset {asset!r}"
-            )
-    return quantities, partial
+    except ValueError as exc:
+        raise SystemExit(f"execution state {exc}") from exc
+    status = str(event.get("position_status") or "")
+    if status not in {"ok", "partial"}:
+        raise SystemExit("execution state active_event position_status is invalid")
+    return quantities, status == "partial"
 
 
 def target_weights_from_book(
     book: pd.DataFrame,
     symbols_by_asset: dict[str, str] | LiveSymbolMap,
+    *,
+    spec: str | None = None,
 ) -> dict[str, float]:
     """Build signed target weights after resolving venue-contract aliases."""
 
+    if spec is not None:
+        require_target_direction(book, spec)
     targets: dict[str, float] = {}
     for record in book.to_dict("records"):
         source_asset = str(record.get("asset") or "").strip().lower()
@@ -600,17 +616,51 @@ def missing_asset_mappings(
     )
 
 
+def _apply_equity_floor(
+    plan: Any,
+    *,
+    floor_usdt: float,
+) -> tuple[Any, list[Any]]:
+    """Keep exits enabled but suppress new/increased exposure below the floor."""
+
+    blocked = [order for order in plan.orders if not order.reduce_only]
+    if plan.equity >= floor_usdt or not (blocked or plan.margin_intents):
+        return plan, []
+    filtered = replace(
+        plan,
+        orders=[order for order in plan.orders if order.reduce_only],
+        margin_intents=[],
+        warnings=[
+            *plan.warnings,
+            (
+                f"account equity {plan.equity:.2f} USDT is below the "
+                f"{floor_usdt:.2f} USDT floor; only risk-reducing orders are allowed"
+            ),
+        ],
+    )
+    return filtered, blocked
+
+
 def load_account_file(path: Path) -> AccountState:
     payload = json.loads(Path(path).read_text(encoding="utf-8"))
     positions: dict[str, PositionState] = {}
+    if not isinstance(payload, dict) or not isinstance(payload.get("positions", []), list):
+        raise ValueError("invalid account snapshot or positions array")
+    seen_symbols: set[str] = set()
     for record in payload.get("positions", []):
-        asset = str(record["asset"])
+        if not isinstance(record, dict):
+            raise ValueError("position must be an object")
+        asset = str(record.get("asset") or "").strip().lower()
+        symbol = str(record.get("symbol", asset.upper()) or "").strip().upper()
+        if not asset or not symbol or asset in positions or symbol in seen_symbols:
+            raise ValueError("position has an empty or duplicate asset or symbol")
+        seen_symbols.add(symbol)
         side = str(record.get("side", "long")).strip().lower()
         if side not in {"long", "short"}:
             raise ValueError(f"{asset} side must be 'long' or 'short': {side!r}")
         positions[asset] = PositionState(
             asset=asset,
-            symbol=str(record.get("symbol", asset.upper())),
+            symbol=symbol,
             side=side,
             size=_finite_float(record["size"], f"{asset} size", positive=True),
             entry_price=_finite_float(
@@ -621,21 +671,29 @@ def load_account_file(path: Path) -> AccountState:
             ),
             margin=_finite_float(record["margin"], f"{asset} margin", positive=True),
         )
-    as_of = payload.get("as_of")
+    as_of = None
+    if payload.get("as_of") is not None:
+        as_of = pd.Timestamp(payload["as_of"])
+        if pd.isna(as_of):
+            raise ValueError("account snapshot as_of is invalid")
+        as_of = as_of.tz_localize("UTC") if as_of.tz is None else as_of.tz_convert("UTC")
     return AccountState(
-        equity=float(payload["equity"]),
-        available_margin=float(payload["available_margin"]),
+        equity=_finite_float(payload.get("equity"), "equity"),
+        available_margin=_finite_float(payload.get("available_margin"), "available_margin"),
         positions=positions,
-        as_of=pd.Timestamp(as_of, tz="UTC") if as_of else None,
+        as_of=as_of,
     )
 
 
 def account_state_from_bitget(client: BitgetPrivateClient, symbols_by_asset: dict[str, str]) -> AccountState:
     assets = client.account_assets()
-    coin_rows = {
-        str(row.get("coin", "")).upper(): row for row in assets.get("assets", []) if isinstance(row, dict)
-    }
-    usdt = coin_rows.get("USDT", {})
+    usdt_rows = [
+        row for row in assets.get("assets", [])
+        if isinstance(row, dict) and str(row.get("coin", "")).strip().upper() == "USDT"
+    ]
+    if len(usdt_rows) != 1:
+        raise ValueError("account assets must have exactly one USDT available balance")
+    usdt = usdt_rows[0]
     if assets.get("usdtEquity") is not None:
         equity = _finite_float(assets.get("usdtEquity"), "account usdtEquity")
     elif assets.get("accountEquity") is not None:
@@ -775,21 +833,51 @@ def spec_symbol_universe(
     return LiveSymbolMap(universe, canonical)
 
 
+def _on_venue_grid(value: object, precision: int) -> bool:
+    """Check the venue's declared decimal step before any float rounding."""
+
+    try:
+        step = Decimal(str(value))
+        unit = Decimal(1).scaleb(-precision)
+        return step.is_finite() and step > 0 and step == step.quantize(unit)
+    except (DecimalException, OverflowError):
+        return False
+
+
+def _validate_v3_instrument_rows(
+    rows: list[dict[str, Any]], symbols_by_asset: Mapping[str, str], *, targets: Mapping[str, float],
+) -> None:
+    """Reject a target on any RWA alias before account access, retaining the exit grid."""
+    from atlas20.derivatives.mapping import is_rwa_contract
+
+    restricted = {
+        str(row.get("symbol") or "").strip().upper()
+        for row in rows if isinstance(row, dict) and is_rwa_contract(row)
+    }
+    for asset, weight in targets.items():
+        symbol = symbols_by_asset.get(asset, "").strip().upper()
+        if weight and symbol in restricted:
+            raise ValueError(f"{asset}: RWA contract {symbol} is close-only")
+
+
 def specs_from_instruments(
     rows: list[dict[str, Any]], symbols_by_asset: Mapping[str, str]
 ) -> dict[str, ContractSpec]:
     """Return only complete, online perpetual specs from the venue snapshot.
 
+    RWA instruments retain the venue grid exclusively for legacy CLOSE orders.
+    ContractSpec.close_only is enforced by both the planner and executor.
     A symbol present but offline, non-perpetual or missing a required quantity
     grid must fail the live preflight instead of becoming a zero-step contract
     that appears tradeable.
     """
 
-    by_symbol = {
-        str(row.get("symbol", "")).upper(): row
-        for row in rows
-        if isinstance(row, dict)
-    }
+    by_symbol: dict[str, dict[str, Any] | None] = {}
+    for instrument in rows:
+        if not isinstance(instrument, dict):
+            continue
+        key = str(instrument.get("symbol", "")).strip().upper()
+        by_symbol[key] = instrument if key not in by_symbol else None
     specs: dict[str, ContractSpec] = {}
     for asset, symbol in symbols_by_asset.items():
         row = by_symbol.get(symbol.upper())
@@ -810,6 +898,14 @@ def specs_from_instruments(
             or spec.price_multiplier <= 0.0
             or spec.quantity_precision is None
             or spec.price_precision is None
+            or not _on_venue_grid(row.get("quantityMultiplier"), spec.quantity_precision)
+            or not (
+                _on_venue_grid(row["priceEndStep"], 0)
+                if row.get("priceEndStep") not in (None, "")
+                else _on_venue_grid(row.get("priceMultiplier"), spec.price_precision)
+            )
+            or (spec.child_qty_cap is not None
+                and spec.round_down_qty(spec.child_qty_cap) < spec.min_order_qty)
         ):
             continue
         specs[asset] = spec
@@ -900,14 +996,14 @@ def _mark_plan_sent(path: Path, chat_id: str, key: str) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--spec", default=TRACKED_SPEC)
-    parser.add_argument("--targets-file", type=Path, default=DEFAULT_TARGETS_FILE)
-    parser.add_argument("--manifest-file", type=Path, default=DEFAULT_MANIFEST_FILE)
+    parser.add_argument("--spec", default=None)
+    parser.add_argument("--targets-file", type=Path, default=None)
+    parser.add_argument("--manifest-file", type=Path, default=None)
     parser.add_argument("--symbol-map", type=Path, default=DEFAULT_SYMBOL_MAP)
     parser.add_argument("--account-file", type=Path, default=None)
     parser.add_argument("--equity", type=float, default=None, help="manual equity for a plan without positions")
     parser.add_argument("--live", action="store_true", help="read the account from the Bitget UTA API")
-    parser.add_argument("--leverage", type=float, default=2.0)
+    parser.add_argument("--leverage", type=float, default=None)
     parser.add_argument("--long-buffer", type=float, default=0.50)
     parser.add_argument("--short-buffer", type=float, default=0.50)
     parser.add_argument(
@@ -919,16 +1015,17 @@ def main() -> None:
     parser.add_argument(
         "--max-gross-multiple",
         type=float,
-        default=1.25,
+        default=None,
         help="hard cap on absolute target notional divided by account equity",
     )
     parser.add_argument(
         "--max-margin-utilization",
         type=float,
-        default=0.85,
+        default=None,
         help="portfolio isolated-margin utilization cap",
     )
-    parser.add_argument("--cost-bps", type=float, default=20.0, help="for reporting only")
+    parser.add_argument("--cost-bps", type=float, default=20.0, help="reserve for trading costs")
+    parser.add_argument("--ioc-collar-bps", type=float, default=15.0, help="buy IOC price collar for risk preview")
     parser.add_argument("--min-rebalance-usdt", type=float, default=LIVE_MIN_REBALANCE_USDT)
     parser.add_argument(
         "--execution-mode",
@@ -940,7 +1037,7 @@ def main() -> None:
     parser.add_argument("--prices-file", type=Path, default=None)
     parser.add_argument("--json-out", type=Path, default=None)
     parser.add_argument("--notify", action="store_true", help="send the plan to Telegram")
-    parser.add_argument("--state-file", type=Path, default=DEFAULT_STATE_FILE)
+    parser.add_argument("--state-file", type=Path, default=None)
     parser.add_argument(
         "--execution-state-file",
         type=Path,
@@ -957,6 +1054,27 @@ def main() -> None:
     )
     parser.add_argument("--force", action="store_true", help="send even if this plan was already notified")
     args = parser.parse_args()
+    try:
+        if args.spec is None:
+            args.spec = configured_live_profile().spec
+        profile = live_track_profile(args.spec)
+    except ValueError as exc:
+        parser.error(str(exc))
+    args.targets_file = args.targets_file or profile.signal_dir / "oos_targets.csv"
+    args.manifest_file = args.manifest_file or profile.signal_dir / "manifest.json"
+    args.state_file = args.state_file or profile.state_path("plan_state.json")
+    if (
+        args.live and args.execution_state_file is None
+        and args.targets_file == profile.signal_dir / "oos_targets.csv"
+        and args.manifest_file == profile.signal_dir / "manifest.json"
+    ):
+        args.execution_state_file = profile.state_path("execution_state.json")
+    if args.leverage is None:
+        args.leverage = profile.venue_leverage
+    if args.max_gross_multiple is None:
+        args.max_gross_multiple = float(profile.frozen_config["max_total_gross"])
+    if args.max_margin_utilization is None:
+        args.max_margin_utilization = profile.max_margin_utilization
     if args.short_stop_loss_pct is _UNSET_FLOAT:
         args.short_stop_loss_pct = _resolve_default_short_stop_loss_pct(args.spec)
 
@@ -1024,6 +1142,8 @@ def main() -> None:
         args.manifest_file,
         payload=manifest,
     )
+    if signal_end_date is not None and signal_date > signal_end_date:
+        raise SystemExit("pending target ledger/manifest snapshot is inconsistent: target is ahead of manifest")
     fresh_target_event = _target_event_is_fresh(signal_date, signal_end_date)
     target_identity = str(manifest.get("targets_sha256") or "") if manifest else ""
     plan_state: dict[str, Any] | None = None
@@ -1073,7 +1193,7 @@ def main() -> None:
     execution_hint = pd.Timestamp(
         live_execution_hint_for_signal(signal_end_date or signal_date)
     )
-    targets = target_weights_from_book(book, symbols_by_asset)
+    targets = target_weights_from_book(book, symbols_by_asset, spec=args.spec)
     missing_mappings = missing_asset_mappings(symbols_by_asset, targets)
     if missing_mappings:
         raise SystemExit(
@@ -1091,7 +1211,7 @@ def main() -> None:
     active_event_partial = False
     if (
         args.execution_state_file is not None
-        and not fresh_target_event
+        and plan_state is not None
         and not delayed_new_target_event
         and not args.bootstrap_track
     ):
@@ -1102,6 +1222,7 @@ def main() -> None:
             target_identity=target_identity,
             targets=targets,
             symbols_by_asset=relevant_symbols,
+            state=plan_state,
         )
     if (
         args.live
@@ -1121,17 +1242,12 @@ def main() -> None:
         )
 
     session = requests.Session()
-    if args.prices_file is not None:
-        price_payload = json.loads(Path(args.prices_file).read_text(encoding="utf-8"))
-        prices = {str(key).upper(): float(value) for key, value in price_payload.items()}
-    else:
-        prices = fetch_public_prices(session)
-
     if args.instruments_file is not None:
         payload = json.loads(Path(args.instruments_file).read_text(encoding="utf-8"))
         rows = payload.get("data", payload) if isinstance(payload, dict) else payload
     else:
         rows = fetch_public_instruments(session)
+    _validate_v3_instrument_rows(rows, relevant_symbols, targets=targets)
     specs = specs_from_instruments(rows, relevant_symbols)
 
     account: AccountState | None = None
@@ -1141,7 +1257,7 @@ def main() -> None:
     elif args.account_file is not None:
         account = load_account_file(args.account_file)
     elif args.equity is not None:
-        if args.equity <= 0.0:
+        if not isfinite(args.equity) or args.equity <= 0.0:
             raise SystemExit("--equity must be positive")
         account = AccountState(equity=float(args.equity), available_margin=float(args.equity))
     else:
@@ -1156,6 +1272,27 @@ def main() -> None:
             "no Bitget contract spec for required asset(s): " + ", ".join(missing_specs)
         )
 
+    prices: dict[str, float] = {}
+    quotes: dict[str, ExecutionQuote] = {}
+    warnings: list[str] = []
+    if args.prices_file is not None:
+        price_payload = json.loads(Path(args.prices_file).read_text(encoding="utf-8"))
+        prices = {
+            str(key).upper(): _finite_float(value, f"{key} price", positive=True)
+            for key, value in price_payload.items()
+        }
+    elif targets:
+        # Fetch after the account read, as in execution. A full exit needs
+        # only the held quantity and its venue mark, even during an outage.
+        required = {relevant_symbols[asset].upper() for asset in targets}
+        held = {leg.symbol.upper() for leg in account.positions.values()}
+        try:
+            prices, quotes, warnings = _live_quote_snapshot(
+                session, required | held, required_symbols=required, max_age_seconds=LIVE_MAX_QUOTE_AGE_SECONDS,
+            )
+        except QuoteError as exc:
+            raise SystemExit(f"live quote check failed: {exc}") from exc
+
     missing_prices = [
         asset for asset in targets if prices.get(relevant_symbols[asset].upper(), 0.0) <= 0.0
     ]
@@ -1165,9 +1302,17 @@ def main() -> None:
         asset: prices[relevant_symbols[asset].upper()] for asset in targets
     }
     for asset, position in account.positions.items():
+        if asset in prices_by_asset:
+            continue
         symbol = position.symbol.upper()
-        if symbol in prices:
-            prices_by_asset.setdefault(asset, prices[symbol])
+        if args.prices_file is not None and symbol in prices:
+            prices_by_asset[asset] = prices[symbol]
+            continue
+        prices_by_asset[asset], warning = _held_position_price(
+            symbol, venue_mark=position.mark_price, quotes=quotes, max_age_seconds=LIVE_MAX_QUOTE_AGE_SECONDS,
+        )
+        if warning:
+            warnings.append(warning)
 
     plan = build_execution_plan(
         account,
@@ -1184,18 +1329,39 @@ def main() -> None:
             if args.short_stop_loss_pct is not None
             else None
         ),
-        max_gross_exposure=float(args.max_gross_multiple) * account.equity,
+        max_gross_exposure=(
+            float(args.max_gross_multiple) * account.equity if account.equity > 0.0 else None
+        ),
+        max_gross_multiple=float(args.max_gross_multiple),
         max_margin_utilization=float(args.max_margin_utilization),
         taker_fee_rate=max(float(args.cost_bps), 0.0) / 10_000.0,
         min_rebalance_usdt=float(args.min_rebalance_usdt),
         rebalance_to_target=(
-            fresh_target_event
+            (fresh_target_event and active_event_quantities is None)
             or delayed_new_target_event
             or active_event_partial
             or bool(args.bootstrap_track)
         ),
         target_quantities=active_event_quantities,
+        long_ask_prices={
+            asset: quotes[symbol.upper()].ask_price
+            for asset, symbol in relevant_symbols.items()
+            if symbol.upper() in quotes and asset in targets
+        },
+        ioc_collar_bps=args.ioc_collar_bps,
+        mark_prices={
+            asset: quotes[symbol.upper()].mark_price
+            for asset, symbol in relevant_symbols.items()
+            if symbol.upper() in quotes and asset in targets
+        },
     )
+    plan, _blocked = _apply_equity_floor(plan, floor_usdt=LIVE_EQUITY_FLOOR_USDT)
+    if quotes:
+        warnings.extend(orderbook_warnings(
+            quotes, [(order.symbol, order.side, order.notional) for order in plan.orders],
+        ))
+    if warnings:
+        plan = replace(plan, warnings=[*plan.warnings, *warnings])
     message = format_execution_plan(
         plan,
         signal_date=signal_date,
@@ -1230,6 +1396,11 @@ def main() -> None:
                     "signal_date": str(signal_date.date()),
                     "execution_hint": str(execution_hint),
                     "ledger_execution_hint": str(ledger_execution_hint),
+                    "quotes": {
+                        asset: quotes[symbol.upper()].as_dict()
+                        for asset, symbol in relevant_symbols.items()
+                        if symbol.upper() in quotes and asset in targets
+                    },
                     "plan": plan.as_dict(),
                 },
                 indent=2,

@@ -146,3 +146,15 @@ def test_absolute_trend_mask_requires_price_above_own_average() -> None:
     assert bool(mask.loc[dates[-1], "down"]) is False
     # Warm-up rows are explicitly False rather than silently True.
     assert bool(mask.loc[dates[0], "up"]) is False
+
+
+def test_frozen_and_near_flat_assets_override_leverage_floor_after_warmup() -> None:
+    price = pd.DataFrame({
+        "halted": [1.0, 1.0, 1.0, 1.0, np.nan, 1.0, 1.1, 1.0],
+        "near_flat": [1.0, 1.0 + 1e-14] * 4,
+    })
+    lev = volatility_target_leverage(price, 0.80, window=2, min_leverage=0.4)
+    assert lev.iloc[:2].eq(1.0).all().all()
+    assert lev["near_flat"].iloc[2:].eq(0.0).all()
+    assert lev["halted"].iloc[2:7].eq(0.0).all()
+    assert lev["halted"].iloc[-1] == pytest.approx(0.4)

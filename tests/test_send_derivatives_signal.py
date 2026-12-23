@@ -125,6 +125,29 @@ def test_format_derivatives_message_reports_no_trade_when_book_is_unchanged() ->
     assert "  今日无需调仓" in message
 
 
+@pytest.mark.parametrize('issue', ['duplicate', 'weight', 'time', 'change', 'missing asset'])
+def test_load_latest_targets_validates_the_history_that_precedes_cash(tmp_path, issue):
+    from atlas20.derivatives.live_targets import load_latest_targets
+
+    frame = _book()
+    if issue == 'duplicate':
+        frame.loc[0, 'asset'] = 'ZCASH'
+    elif issue == 'weight':
+        frame.loc[0, 'target_weight'] = float('inf')
+    elif issue == 'change':
+        frame.loc[0, 'change_weight'] = float('nan')
+    elif issue == 'time':
+        frame['execution_hint'] = '2026-10-09 00:00:00+00:00'
+    else:
+        frame.loc[0, 'asset'] = '  '
+    last = _book().assign(signal_date='2026-10-09', execution_hint='2026-10-10T01:05:00Z',
+                          target_weight=0, action='CLOSE')
+    path = tmp_path / 'frozen.csv'
+    pd.concat([frame, last]).to_csv(path, index=False)
+    with pytest.raises(SystemExit, match='targets file'):
+        load_latest_targets(path)
+
+
 def test_load_latest_targets_picks_last_signal_date(tmp_path) -> None:
     from scripts.send_derivatives_signal import load_latest_targets
 
@@ -476,13 +499,8 @@ def test_load_latest_targets_requires_the_single_0105_execution_hint(tmp_path) -
 
 
 def test_main_refuses_to_default_to_the_legacy_ls45_book() -> None:
-    """An unspecified track must fail closed, never silently send LS45.
-
-    The module defaults were written for LS45-G125.  ``make derivatives-signal``
-    still calls this script with no track argument, so a default that resolves to
-    the rollback profile can post a rollback-book message while LS104 is live.
-    An operator must name the track explicitly.
-    """
+    """Require an explicit profile and give operators the current live example."""
+    from atlas20.derivatives.live_chain import L106_PURELONG_G125_M090_SPEC
     from scripts import send_derivatives_signal
 
     with pytest.raises(SystemExit) as excinfo:
@@ -491,7 +509,7 @@ def test_main_refuses_to_default_to_the_legacy_ls45_book() -> None:
     message = str(excinfo.value)
     # Must be rejected by the track gate itself, not incidentally by the
     # stale-signal or file guards, otherwise this test proves nothing.
-    assert "--spec" in message
+    assert f"--spec {L106_PURELONG_G125_M090_SPEC}" in message
     assert "stale" not in message.lower()
 
 
@@ -519,3 +537,94 @@ def test_main_still_accepts_an_explicit_ls45_rollback_track(tmp_path) -> None:
             "--allow-stale-signal",
         ]
     )
+
+
+@pytest.mark.parametrize(
+    ("column", "value"),
+    [("asset", ""), ("signal_date", "2026-10-08T03:00:00Z"), ("side", "short"),
+     ("target_weight", True), ("change_weight", False)],
+)
+def test_invalid_ledger_rows_cannot_silently_change_the_book(tmp_path, column, value):
+    from scripts.send_derivatives_signal import load_latest_targets
+
+    frame = _book()
+    frame[column] = value
+    if column == "asset":
+        frame.loc[1, column] = "zcash"
+    if column == "signal_date":
+        frame.loc[1, column] = "2026-10-08T00:00:00Z"
+    path = tmp_path / "targets.csv"
+    frame.to_csv(path, index=False)
+    with pytest.raises(SystemExit, match=column):
+        load_latest_targets(path)
+
+
+def _alias_notification_args(tmp_path, *, weights=None):
+    from atlas20.derivatives.live_chain import L106_PURELONG_G125_M090_SPEC as spec
+
+    book = _book()
+    book["asset"] = ["matic-network", "polygon-ecosystem-token"]
+    book["target_weight"] = [0.20, 0.30]
+    book["change_weight"] = [0.10, 0.15]
+    targets = tmp_path / "targets.csv"
+    book.to_csv(targets, index=False)
+    symbol_map = tmp_path / "symbol_map.csv"
+    symbol_map.write_text(
+        "coin_id,bitget_symbol,reason\n"
+        "matic-network,POLUSDT,alias\n"
+        "polygon-ecosystem-token,POLUSDT,direct\n"
+        "near,NEARUSDT,direct\n"
+    )
+    state_file = tmp_path / "execution.json"
+    key = f"{spec}|2026-10-08|digest|2026-10-09"
+    state = {
+        "last_key": key, "last_status": "ok", "runs": [{"key": key}],
+        "active_event": {
+            "track_spec": spec, "signal_date": "2026-10-08", "targets_sha256": "digest",
+            "target_quantities": {"POLUSDT": 100}, "equity_at_execution": 500,
+            "target_weights": weights if weights is not None else {"polygon-ecosystem-token": 0.5},
+        },
+    }
+    state_file.write_text(json.dumps(state))
+    return ["--spec", spec, "--targets-file", str(targets), "--execution-state-file", str(state_file),
+            "--symbol-map", str(symbol_map)]
+
+
+def test_fallback_uses_executor_contract_aliases_and_frozen_equity(tmp_path, capsys):
+    from scripts import send_derivatives_signal as sender
+
+    args = _alias_notification_args(tmp_path)
+    sender.main([*args, "--dry-run"])
+    message = capsys.readouterr().out
+    assert "按权益 500.00 USDT" in message and "合计名义 250.00 USDT" in message
+    assert "MATIC-NETWORK" not in message
+    assert "BUY POLYGON-ECOSYSTEM-TOKEN 名义 +125.00 USDT" in message
+    assert "空头止损" not in message
+    state_file = tmp_path / "execution.json"
+    state = json.loads(state_file.read_text())
+    state_file.write_text(json.dumps({**state, "telegram_sent_key": state["last_key"]}))
+    sender.main(args)
+    assert "skipping fallback send" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("weights", [
+    {"near": 0.5}, {"polygon-ecosystem-token": 0.51}, {"polygon-ecosystem-token": float("nan")},
+    {"polygon-ecosystem-token": True}, {},
+])
+def test_fallback_rejects_mismatched_frozen_weights_after_alias_resolution(tmp_path, weights):
+    from scripts import send_derivatives_signal as sender
+
+    with pytest.raises(SystemExit, match="target_weights"):
+        sender.main([*_alias_notification_args(tmp_path, weights=weights), "--dry-run"])
+
+
+def test_fallback_rejects_negative_weight_before_aliases_can_offset_it(tmp_path):
+    from scripts import send_derivatives_signal as sender
+
+    args = _alias_notification_args(tmp_path)
+    targets = tmp_path / "targets.csv"
+    book = pd.read_csv(targets)
+    book["target_weight"] = [-0.10, 0.60]
+    book.to_csv(targets, index=False)
+    with pytest.raises(SystemExit, match="negative target weight"):
+        sender.main([*args, "--dry-run"])

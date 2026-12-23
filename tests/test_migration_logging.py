@@ -64,6 +64,8 @@ def test_startup_migrations_keep_app_root_logging(tmp_path, monkeypatch, restore
 def test_alembic_cli_still_configures_its_own_logging(tmp_path):
     env = {**os.environ, **_isolated_env(tmp_path), "ATLAS20_DISABLE_SCHEDULER": "1"}
 
+    src = str(PROJECT_ROOT / "src")
+    env["PYTHONPATH"] = os.pathsep.join(filter(None, (src, env.get("PYTHONPATH"))))
     result = subprocess.run(
         [sys.executable, "-m", "alembic", "-c", str(PROJECT_ROOT / "alembic.ini"), "upgrade", "head"],
         cwd=PROJECT_ROOT,

@@ -18,12 +18,18 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import Mapping
+from typing import Literal, Mapping
 
 import numpy as np
 import pandas as pd
 
-from atlas20.derivatives.execution import ContractSpec
+from atlas20.derivatives.execution import (
+    ContractSpec,
+    isolated_target_margin,
+    margin_retention_scale,
+    opening_equity_cost,
+    retained_margin,
+)
 from atlas20.derivatives.funding_cadence import effective_historical_interval_hours
 from atlas20.derivatives.margin import initial_margin_ratio, liquidation_price
 
@@ -49,6 +55,7 @@ class DerivativeBacktestConfig:
     short_stop_reentry_rearm_below_stop: bool = False
     max_gross_exposure: float = 1.25
     hard_gross_exposure: float | None = None
+    gross_guard_schedule: Literal["execution_hour_only", "hourly"] = "execution_hour_only"
     max_margin_utilization: float = 0.85
     rebalance_no_trade_band: float = 0.0
     rebalance_no_trade_band_sides: str = "both"
@@ -62,6 +69,7 @@ class DerivativeBacktestConfig:
     min_rebalance_usdt: float = 0.0
     normalize_isolated_margin: str = "none"
     min_margin_delta_usdt: float = 0.0
+    venue_leverage: float = 4.0
     funding_missing_policy: str = "error"
     funding_stress: str = "none"
     funding_multiplier: float = 1.0
@@ -71,13 +79,17 @@ class DerivativeBacktestConfig:
     missing_mark_max_carry_hours: int = 1
 
     def __post_init__(self) -> None:
-        if self.initial_capital <= 0.0:
+        if not np.isfinite(self.venue_leverage) or self.venue_leverage <= 0:
+            raise ValueError("venue_leverage must be finite and positive")
+        if self.gross_guard_schedule not in ("execution_hour_only", "hourly"):
+            raise ValueError("invalid gross_guard_schedule")
+        if not np.isfinite(self.initial_capital) or self.initial_capital <= 0.0:
             raise ValueError("initial_capital must be positive")
-        if self.taker_fee_bps < 0.0:
+        if not np.isfinite(self.taker_fee_bps) or self.taker_fee_bps < 0.0:
             raise ValueError("taker_fee_bps must be non-negative")
-        if self.slippage_bps < 0.0:
+        if not np.isfinite(self.slippage_bps) or self.slippage_bps < 0.0:
             raise ValueError("slippage_bps must be non-negative")
-        if self.liquidation_slippage_bps < 0.0:
+        if not np.isfinite(self.liquidation_slippage_bps) or self.liquidation_slippage_bps < 0.0:
             raise ValueError("liquidation_slippage_bps must be non-negative")
         if not 0.0 <= self.maintenance_margin_rate < 1.0:
             raise ValueError("maintenance_margin_rate must be in [0, 1)")
@@ -387,11 +399,11 @@ def _validate_candles(mark_candles: Mapping[str, pd.DataFrame]) -> dict[str, pd.
             arr = sub.apply(pd.to_numeric, errors="coerce").to_numpy(
                 dtype=np.float64, copy=True
             )
-        if idx.has_duplicates or not idx.is_monotonic_increasing:
-            dedup = pd.DataFrame(arr, index=idx, columns=cols)
-            dedup = dedup[~dedup.index.duplicated(keep="last")].sort_index()
-            idx = pd.DatetimeIndex(dedup.index)
-            arr = dedup.to_numpy(dtype=np.float64, copy=False)
+        if idx.has_duplicates:
+            raise ValueError(f"{asset}: duplicate candle timestamp")
+        if not idx.is_monotonic_increasing:
+            order = idx.argsort()
+            idx, arr = idx[order], arr[order]
         if np.isnan(arr).any() or np.isposinf(arr).any():
             raise ValueError(f"{asset}: mark candles contain non-numeric or missing OHLC values")
         if (arr <= 0.0).any():
@@ -468,6 +480,24 @@ def _normalise_targets(
     return dict(sorted(normalised.items()))
 
 
+def targets_in_execution_window(
+    targets: Mapping[pd.Timestamp, pd.Series], start: pd.Timestamp, *,
+    execution_hour: int = 1, execution_minute: int = 5, lag_days: int = 1,
+    preserve_existing_target_events: bool = False,
+) -> dict[pd.Timestamp, pd.Series]:
+    """Seed a new replay with the last held target, respecting explicit cash resets."""
+    start = _as_utc(start)
+    delay = pd.Timedelta(days=lag_days, hours=execution_hour, minutes=execution_minute)
+    first = start.normalize() - pd.Timedelta(days=lag_days)
+    schedule = {_as_utc(day): weights for day, weights in targets.items()}
+    selected = {day: weights for day, weights in schedule.items() if day.normalize() + delay >= start}
+    if not preserve_existing_target_events and first not in schedule and first + delay >= start:
+        prior = max((day for day in schedule if day < first), default=None)
+        if prior is not None and schedule[prior].abs().gt(1e-15).any():
+            selected[first] = schedule[prior].copy()
+    return dict(sorted(selected.items()))
+
+
 def _margin_ratio(config: DerivativeBacktestConfig, side: int) -> float:
     return initial_margin_ratio(
         "long" if side > 0 else "short",
@@ -537,10 +567,17 @@ def run_derivative_backtest(
         funding = pd.DataFrame()
     else:
         funding = funding_rates.copy()
+        if end_time is not None and not funding.empty:
+            funding = funding.loc[_as_utc_index(funding.index) < _as_utc(end_time)]
         funding.index = _normalise_funding_index(funding.index)
-        funding = funding[~funding.index.duplicated(keep="last")].sort_index()
         funding.columns = funding.columns.astype(str)
-        funding = funding.apply(pd.to_numeric, errors="coerce")
+        if funding.index.has_duplicates or funding.columns.has_duplicates:
+            raise ValueError("duplicate funding timestamp or asset")
+        if funding.index.hasnans:
+            raise ValueError("invalid funding timestamp")
+        funding = funding.sort_index().apply(pd.to_numeric, errors="raise")
+        if np.isinf(funding.to_numpy(dtype=float, na_value=np.nan)).any():
+            raise ValueError("non-finite funding rate")
     funding_intervals: dict[str, float] = {}
     if funding_intervals_hours is not None:
         for asset, hours in funding_intervals_hours.items():
@@ -614,7 +651,9 @@ def run_derivative_backtest(
         execution_times[resolved] = target
 
     daily_margin_times: set[pd.Timestamp] = set()
-    if cfg.normalize_isolated_margin == "daily":
+    if cfg.normalize_isolated_margin == "daily" or (
+        cfg.hard_gross_exposure is not None and cfg.gross_guard_schedule == "execution_hour_only"
+    ):
         daily_margin_times.update(execution_times)
         covered_days = {stamp.normalize() for stamp in execution_times}
         max_lag = pd.Timedelta(minutes=float(cfg.execution_price_max_lag_minutes))
@@ -779,27 +818,18 @@ def run_derivative_backtest(
     def fill_price(asset: str, timestamp: pd.Timestamp) -> float:
         """Execution price: Bitget market (last) candle when supplied, else mark."""
 
-        if not fills:
+        if market_candles is None:
             return mark(asset, timestamp, "open")
         entry = fill_arrays.get(asset)
         resolved_price: float | None = None
         if entry is not None:
             ns_arr, vals = entry
             ts_ns = timestamp.value
-            max_lag_ns = int(
-                round(float(cfg.execution_price_max_lag_minutes) * 60.0 * 1e9)
-            )
+            # The execution clock was already snapped to an hourly mark.
+            # A second snap could silently use 00:00 for a 01:05 order.
             pos = int(np.searchsorted(ns_arr, ts_ns))
             if pos < len(ns_arr) and ns_arr[pos] == ts_ns:
                 resolved_price = float(vals[pos, 0])
-            elif cfg.execution_price_snap == "floor":
-                fpos = int(np.searchsorted(ns_arr, ts_ns, side="right")) - 1
-                if fpos >= 0 and ts_ns - int(ns_arr[fpos]) <= max_lag_ns:
-                    resolved_price = float(vals[fpos, 0])
-            elif cfg.execution_price_snap == "ceil":
-                cpos = int(np.searchsorted(ns_arr, ts_ns, side="left"))
-                if cpos < len(ns_arr) and int(ns_arr[cpos]) - ts_ns <= max_lag_ns:
-                    resolved_price = float(vals[cpos, 0])
         if resolved_price is None:
             if cfg.fill_missing_policy == "error":
                 raise ValueError(f"missing market candle for fill of {asset} at {timestamp}")
@@ -904,7 +934,7 @@ def run_derivative_backtest(
             )
         return float(quantized)
 
-    def check_funding_coverage(asset: str, timestamp: pd.Timestamp) -> None:
+    def check_funding_coverage(asset: str, timestamp: pd.Timestamp, *, carried: bool = False) -> None:
         # A declared schedule is what makes a missing settlement observable.  A
         # union funding panel can legitimately contain NaN for an asset on a
         # timestamp where that asset does not settle (for example an 8h asset
@@ -919,16 +949,30 @@ def run_derivative_backtest(
         times = funding_times.get(asset)
         if times is None or times.empty:
             raise ValueError(f"funding gap for held asset {asset} at {timestamp}: no settlements")
-        position = times.searchsorted(timestamp, side="right") - 1
+        right = int(times.searchsorted(timestamp, side="right"))
+        position = right - 1
         if position < 0:
             raise ValueError(f"funding gap for held asset {asset} at {timestamp}: no prior settlement")
         last_settlement = pd.Timestamp(times[position])
+        # A missing mark and rate can remove a due hour from the union index.
+        # Check the outgoing clock before accepting a later settlement. A new
+        # position at this open did not owe the preceding interval.
+        if carried and position > 0 and last_settlement == timestamp:
+            prior_interval = effective_historical_interval_hours(
+                times, position, declared_interval_hours=interval,
+            )
+            # A single gap cannot establish a slower schedule for a held position.
+            if position == 1 and prior_interval > interval:
+                prior_interval = interval
+            due = times[position - 1] + pd.Timedelta(hours=prior_interval)
+            if timestamp > due:
+                raise ValueError(f"funding gap for held asset {asset} at {due}: next settlement {timestamp}")
         active_interval = effective_historical_interval_hours(
             times,
-            position,
+            min(right, len(times) - 1),
             declared_interval_hours=interval,
         )
-        if timestamp - last_settlement > pd.Timedelta(hours=active_interval + 0.25):
+        if timestamp - last_settlement >= pd.Timedelta(hours=active_interval):
             raise ValueError(
                 f"funding gap for held asset {asset} at {timestamp}: "
                 f"last settlement {last_settlement}"
@@ -963,13 +1007,14 @@ def run_derivative_backtest(
         times = funding_times.get(asset)
         if times is None or times.empty:
             return True
-        position_index = times.searchsorted(timestamp, side="left") - 1
+        left = int(times.searchsorted(timestamp, side="left"))
+        position_index = left - 1
         if position_index < 0:
             return True
         last_settlement = pd.Timestamp(times[position_index])
         active_interval = effective_historical_interval_hours(
             times,
-            position_index,
+            min(left, len(times) - 1),
             declared_interval_hours=interval,
         )
         gap_hours = (timestamp - last_settlement).total_seconds() / 3600.0
@@ -1049,9 +1094,11 @@ def run_derivative_backtest(
             maintenance_margin_rate=maintenance_margin_rate,
         )
 
-    def liquidate_position(asset: str, timestamp: pd.Timestamp) -> None:
+    def liquidate_position(asset: str, timestamp: pd.Timestamp, *, opening_only: bool = False) -> None:
         position = positions[asset]
         open_price, high_price, low_price, _ = bar_values(asset, timestamp)
+        if opening_only:
+            high_price = low_price = open_price
         effective_margin_ratio = position.margin / (position.quantity * position.entry_price)
         if effective_margin_ratio <= 0.0:
             theoretical = open_price
@@ -1431,18 +1478,15 @@ def run_derivative_backtest(
         threshold = max(float(cfg.min_margin_delta_usdt), 1e-12)
         pending_removes: list[tuple[str, float, float, float]] = []
         pending_adds: list[tuple[str, float, float, float]] = []
+        ratchets: list[tuple[str, float, float, float]] = []
         for asset in sorted(positions):
             position = positions[asset]
             price = mark(asset, timestamp, "open")
-            upnl = position.side * position.quantity * (price - position.entry_price)
-            base_margin = position.quantity * price * position.margin_ratio
-            short_entry_floor = (
-                position.quantity * position.entry_price * position.margin_ratio
-                if position.side < 0
-                else 0.0
-            )
-            target_margin = max(base_margin, base_margin - upnl, short_entry_floor)
+            target_margin = target_margin_at_mark(position, price)
             delta = target_margin - position.margin
+            full = position.quantity * price * position.margin_ratio
+            if position.side > 0 and full > target_margin + threshold:
+                ratchets.append((asset, price, full, full - target_margin))
             if delta < -threshold:
                 pending_removes.append((asset, price, target_margin, delta))
             elif delta > threshold:
@@ -1478,11 +1522,15 @@ def run_derivative_backtest(
                 }
             )
 
-        for asset, price, target_margin, delta in pending_adds:
+        for asset, price, target_margin, delta in pending_adds + ratchets:
             pos_opt = positions.get(asset)
             if pos_opt is None:
                 continue
-            amount = min(delta, max(0.0, cash))
+            room = (cfg.max_margin_utilization * account_equity(timestamp, column="open")
+                    - sum(p.margin for p in positions.values()))
+            amount = min(delta, max(0.0, min(cash, room)))
+            if amount <= threshold and (asset, price, target_margin, delta) in ratchets:
+                continue
             if amount <= threshold:
                 order_skips.append(
                     {
@@ -1521,38 +1569,84 @@ def run_derivative_backtest(
                 }
             )
 
-    def reduce_gross_to_target(timestamp: pd.Timestamp) -> None:
-        """Reduce positions at an executable price after a prior close breach."""
-        if cfg.hard_gross_exposure is None or not positions:
-            return
-        equity = account_equity(timestamp, column="open")
-        if equity <= 0.0:
-            return
-        gross_notional = sum(
-            position.quantity * mark(asset, timestamp, "open")
-            for asset, position in positions.items()
+    def target_margin_at_mark(position: _Position, price: float) -> float:
+        return isolated_target_margin(
+            qty=position.quantity,
+            mark_price=price,
+            entry_price=position.entry_price,
+            margin_ratio=position.margin_ratio,
+            side=position.side, current_locked=position.margin, leverage=cfg.venue_leverage,
         )
-        gross_ratio = gross_notional / equity
-        if gross_ratio <= cfg.max_gross_exposure + 1e-12:
-            return
-        reduction_fraction = max(
-            0.0,
-            1.0 - cfg.max_gross_exposure / gross_ratio,
-        )
-        if reduction_fraction <= 0.0:
-            return
-        for asset in list(positions):
-            position = positions.get(asset)
-            if position is None:
-                continue
-            reduce_position(
-                asset,
-                timestamp,
-                fill_price(asset, timestamp),
-                position.quantity * reduction_fraction,
-                reason="gross_guard",
-            )
 
+    def held_exposure(timestamp: pd.Timestamp) -> tuple[float, float]:
+        gross = margin = 0.0
+        for asset, position in positions.items():
+            price = mark(asset, timestamp, "open")
+            gross += position.quantity * price
+            target = target_margin_at_mark(position, price)
+            if cfg.normalize_isolated_margin != "none":
+                target = retained_margin(target, position.margin, cfg.min_margin_delta_usdt)
+            margin += target
+        return gross, margin
+
+    def reduce_to_limits(
+        timestamp: pd.Timestamp, *, equity: float, check_margin: bool
+    ) -> bool:
+        """Apply hard caps to surviving positions before adding risk."""
+        if not positions or equity <= 0.0:
+            return False
+        gross, margin = held_exposure(timestamp)
+        scale = 1.0
+        reason = "gross_guard"
+        if gross > cfg.max_gross_exposure * equity + 1e-12:
+            scale = cfg.max_gross_exposure * equity / gross
+        if scale >= 1.0 and (
+            not check_margin or margin <= cfg.max_margin_utilization * equity + 1e-12
+        ):
+            return False
+        prices = {asset: fill_price(asset, timestamp) for asset in positions}
+        if check_margin or cfg.hard_gross_exposure is not None:
+            full_exit_cost = sum(
+                pos.quantity * (
+                    pos.side * (mark(asset, timestamp, "open") - prices[asset])
+                    + prices[asset] * fee_rate
+                )
+                for asset, pos in positions.items()
+            )
+            if cfg.hard_gross_exposure is not None:
+                scale = margin_retention_scale(
+                    equity=equity, margin=gross, utilization=cfg.hard_gross_exposure,
+                    full_exit_cost=full_exit_cost, scale=scale,
+                )
+        if check_margin:
+            margin_scale = margin_retention_scale(
+                equity=equity, margin=margin, utilization=cfg.max_margin_utilization,
+                full_exit_cost=full_exit_cost, scale=scale, minimum_delta=cfg.min_margin_delta_usdt,
+                releases=tuple(
+                    (pos.quantity, excess, venue_spec(asset))
+                    for asset, pos in positions.items()
+                    if cfg.min_margin_delta_usdt > 0 and (
+                        excess := pos.margin - target_margin_at_mark(pos, mark(asset, timestamp, "open"))
+                    ) > cfg.min_margin_delta_usdt
+                ),
+            )
+            if margin_scale < scale:
+                scale = margin_scale
+                reason = "margin_guard"
+        for asset, position in list(positions.items()):
+            price = prices[asset]
+            retained = position.quantity * scale
+            spec = venue_spec(asset)
+            if spec is not None:
+                # Floor the remaining position, not the risk-reducing order.
+                retained = spec.round_down_qty(retained)
+                if not spec.is_tradeable(
+                    position.quantity - retained, price, floor_usdt=cfg.min_rebalance_usdt
+                ):
+                    minimum = spec.minimum_tradeable_qty(price, floor_usdt=cfg.min_rebalance_usdt)
+                    retained = max(0.0, position.quantity - (minimum or position.quantity))
+            reduce_position(asset, timestamp, price, position.quantity - retained, reason=reason)
+        return True
 
     def rebalance(timestamp: pd.Timestamp, target: pd.Series) -> None:
         equity = account_equity(timestamp, column="open")
@@ -1692,13 +1786,14 @@ def run_derivative_backtest(
         # Recompute post-reduce gross and margin headroom from actual surviving
         # positions before sizing opens/increases so skipped sub-minimum reduces
         # cannot push the portfolio past max_gross_exposure or max_margin_utilization.
-        projected_gross = 0.0
-        projected_margin = 0.0
-        for held_asset, held_pos in positions.items():
-            held_price = fill_price(held_asset, timestamp)
-            leg_notional = held_pos.quantity * held_price
-            projected_gross += leg_notional
-            projected_margin += leg_notional * _margin_ratio(cfg, held_pos.side)
+        margin_equity = equity
+        if cfg.normalize_isolated_margin != "none" or cfg.hard_gross_exposure is not None:
+            margin_equity = account_equity(timestamp, column="open")
+        if cfg.normalize_isolated_margin != "none":
+            if reduce_to_limits(timestamp, equity=margin_equity, check_margin=True):
+                # Do not spend residual rounding room in a forced reduction cycle.
+                return
+        projected_gross, projected_margin = held_exposure(timestamp)
 
         open_candidates: list[tuple[str, int, float, float, float, float]] = []
         for asset, (side, notional) in effective.items():
@@ -1726,20 +1821,37 @@ def run_derivative_backtest(
         open_scale = 1.0
         open_blocked = False
         if open_candidates:
-            if equity <= 0.0:
+            if equity <= 0.0 or margin_equity <= 0.0:
                 open_blocked = True
             else:
                 gross_limit = cfg.max_gross_exposure * equity
-                margin_limit = cfg.max_margin_utilization * equity
+                if cfg.hard_gross_exposure is not None:
+                    gross_limit = min(gross_limit, cfg.hard_gross_exposure * margin_equity)
+                margin_limit = cfg.max_margin_utilization * margin_equity
                 gross_headroom = gross_limit - projected_gross
                 margin_headroom = margin_limit - projected_margin
-                pending_gross = sum(
-                    delta_notional for _, _, _, _, delta_notional, _ in open_candidates
-                )
-                pending_margin = sum(
-                    delta_notional * side_ratio
-                    for _, _, _, _, delta_notional, side_ratio in open_candidates
-                )
+                pending_gross = pending_margin = 0.0
+                for asset, side, price, _, delta_notional, side_ratio in open_candidates:
+                    if cfg.normalize_isolated_margin == "none" and cfg.hard_gross_exposure is None:
+                        pending_gross += delta_notional
+                        pending_margin += delta_notional * side_ratio
+                        continue
+                    mark_open = mark(asset, timestamp, "open")
+                    quantity = delta_notional / price
+                    pending_gross += quantity * mark_open
+                    debit = opening_equity_cost(
+                        price=price, mark=mark_open, side=side, fee_rate=fee_rate,
+                    )
+                    if cfg.hard_gross_exposure is not None:
+                        pending_gross += quantity * cfg.hard_gross_exposure * debit
+                    if cfg.normalize_isolated_margin == "none":
+                        pending_margin += delta_notional * side_ratio
+                        continue
+                    unit_margin = isolated_target_margin(
+                        qty=1, mark_price=mark_open, entry_price=price,
+                        margin_ratio=side_ratio, side=side,
+                    )
+                    pending_margin += quantity * (unit_margin + cfg.max_margin_utilization * debit)
                 if gross_headroom <= 1e-12 or margin_headroom <= 1e-12:
                     open_blocked = True
                 else:
@@ -1806,15 +1918,9 @@ def run_derivative_backtest(
                 if asset in positions and not _has_exact_candle(asset, timestamp):
                     recorded_carry_assets.add(asset)
 
-        if (
-            cfg.hard_gross_exposure is not None
-            and previous_gross_exposure > cfg.hard_gross_exposure + 1e-12
-        ):
-            reduce_gross_to_target(timestamp)
-
         # Funding is settled at bar open before rebalance and intra-bar checks.
         for asset in positions:
-            check_funding_coverage(asset, timestamp)
+            check_funding_coverage(asset, timestamp, carried=True)
         if timestamp in funding_index_set:
             for asset, position in list(positions.items()):
                 rate: float | None = None
@@ -1870,6 +1976,22 @@ def run_derivative_backtest(
                     }
                 )
 
+        # Only legs that survive funding and the opening mark can be rescued.
+        carried_assets = set(positions)
+        for asset in list(positions):
+            liquidate_position(asset, timestamp, opening_only=True)
+        breached = carried_assets.difference(positions)
+
+        if cfg.hard_gross_exposure is not None and positions:
+            hourly = cfg.gross_guard_schedule == "hourly"
+            if (hourly and previous_gross_exposure > cfg.hard_gross_exposure + 1e-12) or (
+                not hourly and timestamp in daily_margin_times
+            ):
+                open_equity = account_equity(timestamp, column="open")
+                open_gross, _ = held_exposure(timestamp)
+                if hourly or open_gross > cfg.hard_gross_exposure * open_equity + 1e-12:
+                    reduce_to_limits(timestamp, equity=open_equity, check_margin=False)
+
         # Scheduled rebalance executes at bar open before evaluating the bar's
         # [open..close] intra-hour stop-loss and liquidation path.
         target_changed = False
@@ -1877,8 +1999,9 @@ def run_derivative_backtest(
             target = execution_times[timestamp]
             target_changed = not _target_equal(last_target, target)
             if target_changed:
-                rebalance(timestamp, target)
-                last_target = target.copy()
+                survivors = target.drop(index=list(breached), errors="ignore") if breached else target
+                rebalance(timestamp, survivors)
+                last_target = survivors.copy()
                 for asset in list(positions):
                     check_funding_coverage(asset, timestamp)
                     if (
@@ -1895,6 +2018,10 @@ def run_derivative_backtest(
             and timestamp in execution_times
             and target_changed
         ):
+            if not target_changed:
+                reduce_to_limits(
+                    timestamp, equity=account_equity(timestamp, column="open"), check_margin=True
+                )
             normalize_isolated_margins(timestamp)
 
         # Pre-registered side-specific stops are checked before liquidation
@@ -1918,6 +2045,10 @@ def run_derivative_backtest(
         gross_values.append(gross_ratio)
         previous_gross_exposure = gross_ratio
 
+    if window_end is not None and cfg.funding_missing_policy == "error":
+        # The right boundary is exclusive even when the final bar is absent.
+        for asset in positions:
+            check_funding_coverage(asset, window_end - pd.Timedelta(microseconds=1))
     equity_curve = pd.Series(equity_values, index=index, name="equity")
     cash_curve = pd.Series(cash_values, index=index, name="cash")
     gross_exposure = pd.Series(gross_values, index=index, name="gross_exposure")

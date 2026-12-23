@@ -4,6 +4,8 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 
+import pytest
+
 from atlas20.derivatives.live_journal import (
     JournalEntry,
     append_capital_flow,
@@ -383,6 +385,10 @@ def test_monitor_accepts_a_frozen_all_cash_target() -> None:
     assert issues == []
 
 
+def test_monitor_does_not_infer_cash_from_missing_weights() -> None:
+    assert _event_position_issues({'active_event': {'target_quantities': {}}}, [], {}, {})
+
+
 def test_monitor_still_rejects_a_missing_quantity_anchor_for_a_non_cash_book() -> None:
     state = {
         "active_event": {
@@ -428,7 +434,7 @@ def test_monitor_can_persist_the_audit_payload_for_operators(tmp_path, monkeypat
         assert "--json-out" in command
         json_path = Path(command[command.index("--json-out") + 1])
         json_path.write_text(
-            json.dumps({"hard_failures": 0, "equity": 500.0}),
+            json.dumps({"hard_failures": 0, "equity": 500.0, "spec": monitor_live_track.DEFAULT_SPEC}),
             encoding="utf-8",
         )
         return subprocess.CompletedProcess(command, 0, "ok", "")
@@ -561,4 +567,117 @@ def test_monitor_catches_nonzero_system_exit_and_notifies(
     assert code == 1
     assert calls == [("chat-b", "https://telegram.local.test")]
     payload = json.loads(out.read_text(encoding="utf-8"))
+    assert payload["spec"] == monitor_live_track.configured_live_profile().spec
     assert any("SystemExit" in item and "corrupt targets ledger" in item for item in payload["issues"])
+
+
+def test_monitor_selects_the_live_specs_own_state_and_reports() -> None:
+    from scripts import monitor_live_track
+
+    profile = monitor_live_track.live_track_profile('l106-purelong-g125-m090')
+    args = monitor_live_track.parse_args(['--spec', profile.spec])
+    assert args.state_file == profile.state_path('execution_state.json')
+    assert args.out == profile.live_dir / 'health.json'
+    assert args.audit_out == profile.live_dir / 'audit.json'
+    assert args.targets_file == profile.signal_dir / 'oos_targets.csv'
+    assert args.manifest_file == profile.signal_dir / 'manifest.json'
+    assert args.journal_file == profile.live_dir / 'journal.csv'
+
+
+def test_monitor_refuses_future_execution_and_nonfinite_values(tmp_path: Path) -> None:
+    state = tmp_path / 'state.json'
+    state.write_text(json.dumps({'last_run_at': '2026-12-23T01:05:00+00:00',
+                                 'last_status': 'ok', 'last_key': 'SPEC|2026-12-22|2026-12-22'}))
+    assert not _execution_freshness(state, datetime(2026, 12, 22, 11, tzinfo=timezone.utc))[0]
+    assert _audit_metrics({'equity': 'nan', 'position_value': True}) == (None, None)
+
+
+@pytest.mark.parametrize("new_output", [None, "{}", "[]", '{"spec": "other"}', "bad-json"])
+def test_monitor_never_reuses_an_old_audit(tmp_path, monkeypatch, new_output):
+    import subprocess
+    from scripts import monitor_live_track as monitor
+
+    audit = tmp_path / "audit.json"
+    old = json.dumps({"spec": monitor.DEFAULT_SPEC, "hard_failures": 0, "equity": 500.0})
+    audit.write_text(old)
+
+    def run(command, **kwargs):
+        if new_output is not None:
+            Path(command[command.index("--json-out") + 1]).write_text(new_output)
+        return subprocess.CompletedProcess(command, 2 if new_output is None else 0, "", "")
+
+    monkeypatch.setattr(monitor.subprocess, "run", run)
+    code, payload, detail = monitor._run_audit(tmp_path / "flows.csv", audit_out=audit)
+    assert code and not payload and detail
+    assert audit.read_text() == old
+    assert list(tmp_path.iterdir()) == [audit]
+
+
+def test_fresh_negative_audit_is_published_with_the_same_symbol_map(tmp_path, monkeypatch):
+    import subprocess
+    from scripts import monitor_live_track as monitor
+
+    audit = tmp_path / "audit.json"
+    symbol_map = tmp_path / "map.csv"
+    result = {"spec": monitor.DEFAULT_SPEC, "hard_failures": 1, "equity": 100.0}
+
+    def run(command, **kwargs):
+        path = Path(command[command.index("--json-out") + 1])
+        assert path != audit and path.parent == audit.parent
+        assert command[command.index("--symbol-map") + 1] == str(symbol_map)
+        path.write_text(json.dumps(result))
+        return subprocess.CompletedProcess(command, 1, "", "failed check")
+
+    monkeypatch.setattr(monitor.subprocess, "run", run)
+    code, payload, detail = monitor._run_audit(tmp_path / "flows.csv", audit_out=audit, symbol_map=symbol_map)
+    assert (code, payload, detail) == (1, result, "failed check")
+    assert json.loads(audit.read_text()) == result
+
+
+@pytest.mark.parametrize("changes", [
+    {"key": "OTHER|2026-12-21|sha|2026-12-22"}, {"key": "2026-12-22"},
+    {"ran_at": "2026-12-21T01:06:00Z"}, {"ran_at": "2026-12-22T12:00:00Z"}, {"ran_at": "NaT"},
+])
+def test_success_must_match_the_execution_day_and_track(tmp_path, changes):
+    state = tmp_path / "state.json"
+    key = "SPEC|2026-12-21|sha|2026-12-22"
+    today = "2026-12-22T01:06:00Z"
+    state.write_text(json.dumps({"last_status": "ok", "last_run_at": today, "last_key": key,
+                                 "runs": [{"mode": "execution", "status": "ok", "key": key,
+                                           "ran_at": today, **changes}]}))
+    assert not _execution_freshness(state, datetime(2026, 12, 22, 11, tzinfo=timezone.utc))[0]
+
+
+@pytest.mark.parametrize("case", [
+    "dip", "new_mark", "severe_move", "new_qty", "entry", "missing", "failed", "boolean", "same_time",
+])
+def test_monitor_requires_unchanged_live_book_and_matched_audit_marks(case):
+    from scripts.monitor_live_track import _passive_gross_ok
+
+    row = {"symbol": "A", "posSide": "long", "total": 6.25, "avgPrice": 100, "markPrice": 98}
+    state = {
+        "last_status": "ok", "last_run_at": "2026-12-21T01:05:30Z",
+        "active_event": {"target_quantities": {"A": 6.25}, "position_status": "ok"},
+    }
+    audit = {
+        "positions": [row], "hard_failures": 0, "checked_at": "2026-12-21T11:00:00Z",
+        "equity": 487.5, "position_value": 612.5,
+    }
+    live = dict(row)
+    if case == "new_mark":
+        live["markPrice"] = 98.2
+    elif case == "severe_move":
+        live["markPrice"] = 59.99  # beyond 1.50x on the second read
+    elif case == "boolean":
+        audit["hard_failures"] = False
+    elif case == "new_qty":
+        live["total"] = 6.250000002
+    elif case == "entry":
+        live["avgPrice"] = 110
+    elif case == "missing":
+        del audit["positions"]
+    elif case == "failed":
+        audit["hard_failures"] = 1
+    elif case == "same_time":
+        audit["checked_at"] = state["last_run_at"]
+    assert _passive_gross_ok(audit, state, [live], max_gross=1.25) == (case in {"dip", "new_mark"})

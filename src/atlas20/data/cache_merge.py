@@ -15,23 +15,22 @@ one on the other 189. Filename order was not fetch order either: a forced full
 re-download is the newest fetch, but its name (the earliest start epoch) sorts
 before every tail window.
 
-The merge below tags each file with its fetch position and sorts on
-``(date, fetch position)``, so the newest fetch wins by construction. Duplicates
-whose values differ are counted and described rather than silently resolved,
-because a disagreement between two fetches of the same day is exactly what a
-provider revision - or a provisional print cached before the day was final -
-looks like.
+The merge consumes windows in fetch order. For each day, keeping the first
+and last numeric observations, a copy count and the fields that ever changed
+is sufficient to reproduce the original audit, even for A -> B -> A revisions.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from itertools import repeat
+from math import isnan
 from pathlib import Path
+from typing import Any
 
 import pandas as pd
 
-_FETCH_ORDER = "_fetch_order"
 _MAX_EXAMPLES = 3
 
 
@@ -58,73 +57,91 @@ class FetchOrderMerge:
     examples: tuple[str, ...]
 
 
-def _same(left: pd.Series, right: pd.Series) -> pd.Series:
-    """Element-wise equality that treats two missing values as equal."""
-    return (left == right) | (left.isna() & right.isna())
+@dataclass(slots=True)
+class DayEvidence:
+    first: tuple[float, ...]
+    latest: tuple[float, ...]
+    copies: int = 1
+    changed: int = 0  # bit i is set if column i ever differed
+
+
+class FetchOrderAccumulator:
+    """Consume already filtered observations in file order, then in payload order."""
+
+    def __init__(self) -> None:
+        self.days: dict[Any, DayEvidence] = {}
+
+    def extend(self, observations: Iterable[tuple[Any, tuple[float, ...]]]) -> None:
+        days = self.days
+        for key, values in observations:
+            day = days.get(key)
+            if day is None:
+                days[key] = DayEvidence(values, values)
+                continue
+            day.copies += 1
+            if values != day.first:
+                for i, (a, b) in enumerate(zip(day.first, values, strict=True)):
+                    if a != b and not (isnan(a) and isnan(b)):
+                        day.changed |= 1 << i
+            # Always replace the whole row, including missing values and signed zeros.
+            day.latest = values
+
+    def result(
+        self,
+        frame: pd.DataFrame,
+        value_columns: Sequence[str],
+        label: Callable[[Any], str],
+    ) -> FetchOrderMerge:
+        duplicates = sum(day.copies > 1 for day in self.days.values())
+        conflicts = sorted(key for key, day in self.days.items() if day.changed)
+        examples = []
+        for key in conflicts[:_MAX_EXAMPLES]:
+            day = self.days[key]
+            changed = [
+                f"{column} {day.first[i]:.6g}->{day.latest[i]:.6g}"
+                for i, column in enumerate(value_columns) if day.changed & (1 << i)
+            ]
+            examples.append(f"{label(key)}: " + ", ".join(changed) + f" ({day.copies} copies, oldest->newest)")
+        return FetchOrderMerge(frame, duplicates, len(conflicts), tuple(examples))
 
 
 def merge_by_fetch_order(
-    frames: Sequence[pd.DataFrame],
+    frames: Iterable[pd.DataFrame],
     *,
     value_columns: Sequence[str],
     date_column: str = "date",
     columns: Sequence[str] | None = None,
 ) -> FetchOrderMerge:
-    """Merge per-fetch frames given oldest fetch first; the newest fetch wins.
+    """Merge cleaned windows, oldest first, keeping the last row even on a tie.
 
-    ``frames`` must already be cleaned row by row: an invalid row (no price, a
-    non-positive close) is not a fetch's answer for that date, so an older
-    valid copy is allowed to stand in for it. Rows within one frame keep their
-    order, so a duplicate inside a single payload resolves deterministically
-    to its later row.
+    Keep original dtypes and non-audited columns in the winning rows. Only
+    the evidence uses numeric coercion. Provider loaders feed their projected
+    numeric rows straight to the same accumulator before creating any frame.
     """
-    output_columns = list(columns) if columns is not None else None
-    usable = [frame for frame in frames if not frame.empty]
-    if not usable:
-        empty = pd.DataFrame(columns=output_columns if output_columns is not None else [date_column, *value_columns])
-        return FetchOrderMerge(empty, 0, 0, ())
-
-    stacked = pd.concat(
-        [frame.assign(**{_FETCH_ORDER: position}) for position, frame in enumerate(usable)],
-        ignore_index=True,
-    )
-    stacked = stacked.sort_values([date_column, _FETCH_ORDER], kind="mergesort").reset_index(drop=True)
-
-    duplicated = stacked[stacked.duplicated(date_column, keep=False)]
-    duplicate_dates = int(duplicated[date_column].nunique())
-    conflicting_dates = 0
-    examples: list[str] = []
-    if duplicate_dates:
-        numeric = duplicated[[date_column]].copy()
-        for column in value_columns:
-            numeric[column] = pd.to_numeric(duplicated[column], errors="coerce").astype(float)
-        # Align every copy with the newest copy of its date. ``groupby.last``
-        # would skip a missing value and compare against an older copy instead.
-        newest = (
-            numeric.drop_duplicates(date_column, keep="last")
-            .set_index(date_column)
-            .reindex(numeric[date_column])
-            .set_axis(numeric.index)
+    evidence = FetchOrderAccumulator()
+    winners: pd.DataFrame | None = None
+    for frame in frames:
+        if frame.empty:
+            continue
+        numeric = [
+            pd.to_numeric(frame[col], errors="coerce").astype(float).tolist()
+            if col in frame else [float("nan")] * len(frame)
+            for col in value_columns
+        ]
+        values = zip(*numeric, strict=True) if numeric else repeat((), len(frame))
+        evidence.extend(
+            (key, row) for key, row in zip(frame[date_column], values, strict=True) if pd.notna(key)
         )
-        differs = pd.Series(False, index=numeric.index)
-        for column in value_columns:
-            differs |= ~_same(numeric[column], newest[column])
-        conflicted = numeric.loc[differs, date_column]
-        conflicting_dates = int(conflicted.nunique())
-        for day in conflicted.drop_duplicates().head(_MAX_EXAMPLES):
-            copies = numeric[numeric[date_column] == day]
-            changed = [
-                f"{column} {copies[column].iloc[0]:.6g}->{copies[column].iloc[-1]:.6g}"
-                for column in value_columns
-                if copies[column].nunique(dropna=False) > 1
-            ]
-            label = pd.Timestamp(day).date().isoformat()
-            examples.append(f"{label}: " + ", ".join(changed) + f" ({len(copies)} copies, oldest->newest)")
-
-    merged = stacked.drop_duplicates(date_column, keep="last").drop(columns=[_FETCH_ORDER])
-    if output_columns is not None:
-        merged = merged[output_columns]
-    return FetchOrderMerge(merged.reset_index(drop=True), duplicate_dates, conflicting_dates, tuple(examples))
+        combined = frame if winners is None else pd.concat([winners, frame], ignore_index=True)
+        winners = combined.drop_duplicates(date_column, keep="last")
+        del combined
+    if winners is None:
+        winners = pd.DataFrame(columns=list(columns) if columns is not None else [date_column, *value_columns])
+    else:
+        winners = winners.sort_values(date_column, kind="stable", ignore_index=True)
+        if columns is not None:
+            winners = winners[list(columns)]
+    return evidence.result(winners, value_columns, lambda day: pd.Timestamp(day).date().isoformat())
 
 
 def describe_conflicts(result: FetchOrderMerge) -> str:
@@ -136,4 +153,4 @@ def describe_conflicts(result: FetchOrderMerge) -> str:
     )
 
 
-__all__ = ["FetchOrderMerge", "describe_conflicts", "fetch_ordered", "merge_by_fetch_order"]
+__all__ = ["FetchOrderAccumulator", "FetchOrderMerge", "describe_conflicts", "fetch_ordered", "merge_by_fetch_order"]

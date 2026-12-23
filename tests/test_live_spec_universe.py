@@ -118,3 +118,14 @@ def test_missing_contract_spec_is_a_hard_live_error_not_a_dropped_target() -> No
     specs = specs_from_instruments(INSTRUMENTS, {"near": "NEARUSDT"})
 
     assert missing_contract_specs(specs, {"near", "tron"}) == ["tron"]
+
+
+def test_rwa_instrument_can_only_close_legacy_exposure() -> None:
+    rows = [{**INSTRUMENTS[0], "isRwa": "YES", "maxMktSz": "5", "maxSz": "7"}]
+    specs = specs_from_instruments(rows, SYMBOL_MAP)
+    spec = specs["near"]
+    assert spec.max_market_order_qty == 5 and spec.max_order_qty == 7
+    assert [order.action for order in build_execution_plan(_held_account(), {}, specs, {"near": 5.30}).orders] == ["CLOSE"]
+    for side in (-1, 1):
+        with pytest.raises(ValueError, match="RWA"):
+            build_execution_plan(_held_account(), {"near": side}, specs, {"near": 5.30})

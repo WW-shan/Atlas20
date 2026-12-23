@@ -30,6 +30,7 @@ data_quality.csv; no silent splice is allowed.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 import inspect
 import json
 from dataclasses import dataclass
@@ -41,15 +42,16 @@ import pandas as pd
 
 from atlas20.config import ResearchConfig, SectorConfig
 from atlas20.data.binance import BinanceClient
-from atlas20.data.cache_merge import describe_conflicts, fetch_ordered, merge_by_fetch_order
+from atlas20.data.cache_merge import describe_conflicts
 from atlas20.data.catalog import asset_is_excluded, deduplicate_assets, metadata_is_excluded
 from atlas20.data.coingecko import CoinGeckoClient, daily_closes_from_market_chart
-from atlas20.data.coinmarketcap import CoinMarketCapClient
+from atlas20.data.coinmarketcap import CMC_HISTORY_COLUMNS, CoinMarketCapClient, cmc_rows
 from atlas20.data.coinpaprika import CoinPaprikaClient
 from atlas20.data.crosscheck import UNVERIFIED_REASONS, IndependentSource, adjudicate_sources, compare_daily_prices
 from atlas20.data.gateio import GateIOClient
 from atlas20.data.kucoin import KuCoinClient
-from atlas20.data.validation import summarize_market_history
+from atlas20.data.raw_windows import CacheDir, ReadOnlyCache, WindowIndex, merge_windows, window_index
+from atlas20.data.validation import summarize_market_history, utc_days
 from atlas20.logging_utils import ensure_dir, get_logger
 from atlas20.sectors.mapping import resolve_sector_map
 
@@ -81,10 +83,8 @@ def _last_print_date(history: pd.DataFrame) -> pd.Timestamp | None:
     """
     if history is None or history.empty:
         return None
-    last = pd.Timestamp(history["date"].max())
-    if last.tzinfo is not None:
-        last = last.tz_convert("UTC").tz_localize(None)
-    return last.normalize()
+    last = utc_days(history["date"]).max()
+    return None if pd.isna(last) else pd.Timestamp(last)
 
 
 def _pre_window_buffer_days(config: ResearchConfig) -> int:
@@ -114,7 +114,10 @@ def _feed_ended(history: pd.DataFrame, end: pd.Timestamp) -> bool:
     last = _last_print_date(history)
     if last is None:
         return False
-    return bool(last < pd.Timestamp(end).normalize() - pd.Timedelta(days=ENDED_FEED_GRACE_DAYS))
+    end_day = pd.Timestamp(end)
+    if end_day.tzinfo is not None:
+        end_day = end_day.tz_convert(None)
+    return bool(last < end_day.normalize() - pd.Timedelta(days=ENDED_FEED_GRACE_DAYS))
 
 
 def _trim_market_cap_ended(history: pd.DataFrame) -> tuple[pd.DataFrame, bool]:
@@ -130,7 +133,7 @@ def _trim_market_cap_ended(history: pd.DataFrame) -> tuple[pd.DataFrame, bool]:
     if history is None or history.empty:
         return history, False
     frame = history.copy()
-    frame["date"] = pd.to_datetime(frame["date"], errors="coerce").dt.normalize()
+    frame["date"] = utc_days(frame["date"])
     market_cap = pd.to_numeric(frame.get("market_cap"), errors="coerce")
     with_cap = frame.loc[market_cap > 0, "date"].dropna()
     if with_cap.empty:
@@ -143,10 +146,10 @@ def _trim_market_cap_ended(history: pd.DataFrame) -> tuple[pd.DataFrame, bool]:
 
 
 def _candidate_assets_path(config: ResearchConfig) -> Path:
-    return config.resolve_path(config.paths.raw_dir) / "coingecko" / CANDIDATE_ASSETS_FILE
+    return Path(config.resolve_path(config.paths.raw_dir)) / "coingecko" / CANDIDATE_ASSETS_FILE
 
 
-def _load_onboarded_candidates(config: ResearchConfig) -> list[dict]:
+def _load_onboarded_candidates(config: ResearchConfig) -> list[dict[str, Any]]:
     """Every coin that has already been onboarded, keyed by CoinGecko id.
 
     The pool is otherwise whatever CoinGecko's *current* listing returns, so a
@@ -165,7 +168,7 @@ def _load_onboarded_candidates(config: ResearchConfig) -> list[dict]:
     * ``candidate_assets.json`` - last run's accepted candidates, carrying the
       CMC id and Gate.io pair that were resolved for them.
     """
-    onboarded: dict[str, dict] = {}
+    onboarded: dict[str, dict[str, Any]] = {}
 
     metadata_dir = _candidate_assets_path(config).parent / "coin_metadata"
     if metadata_dir.exists():
@@ -343,9 +346,10 @@ def download_and_cache_raw_data(
     """
     raw_dir = ensure_dir(config.resolve_path(config.paths.raw_dir))
     coingecko = CoinGeckoClient(config.providers.coingecko, raw_dir)
-    cmc = CoinMarketCapClient(config.providers.coinmarketcap, raw_dir)
-    gateio = GateIOClient(config.providers.gateio, raw_dir)
-    binance = BinanceClient(config.providers.binance, raw_dir)
+    cache_dir = config.resolve_path(config.paths.processed_dir) / ".window_cache"
+    cmc = CoinMarketCapClient(config.providers.coinmarketcap, raw_dir, cache_dir=cache_dir)
+    gateio = GateIOClient(config.providers.gateio, raw_dir, cache_dir=cache_dir)
+    binance = BinanceClient(config.providers.binance, raw_dir, cache_dir=cache_dir)
     kucoin = KuCoinClient(config.providers.kucoin, raw_dir)
     coinpaprika = CoinPaprikaClient(config.providers.coinpaprika, raw_dir)
 
@@ -374,8 +378,8 @@ def download_and_cache_raw_data(
 
     start, end = _history_window(config)
 
-    valid_assets: list[dict] = []
-    screening_rows: list[dict] = []
+    valid_assets: list[dict[str, Any]] = []
+    screening_rows: list[dict[str, Any]] = []
     total_candidates = len(filtered_candidates)
     for index, asset in enumerate(filtered_candidates, start=1):
         coin_id = str(asset["id"])
@@ -383,7 +387,7 @@ def download_and_cache_raw_data(
         name = str(asset.get("name", coin_id))
         status = "accepted"
         details = ""
-        metadata_payload: dict | None = None
+        metadata_payload: dict[str, Any] | None = None
 
         LOGGER.info("Screening asset %s/%s: %s (%s)", index, total_candidates, coin_id, symbol)
 
@@ -490,8 +494,8 @@ def download_and_cache_raw_data(
         secondary_source = "coingecko"
         gate_frame = pd.DataFrame()
         try:
-            gate_frame = _fetch_daily_candles_with_continuation(
-                gateio, symbol, start=venue_start, end=venue_end, force=force
+            gate_frame = _fetch_venue_window(
+                gateio, symbol, start=venue_start, end=venue_end, force=force, feed_ended=feed_ended,
             )
         except Exception as exc:  # noqa: BLE001
             details = f"{details} | gateio_history_missing: {exc}".lstrip(" |")
@@ -505,12 +509,8 @@ def download_and_cache_raw_data(
         # before; days below its dollar-volume floor are dropped for the same
         # reason.
         try:
-            binance_frame = _fetch_daily_candles_with_continuation(
-                binance,
-                symbol,
-                start=venue_start.date(),
-                end=venue_end.date(),
-                force=force,
+            binance_frame = _fetch_venue_window(
+                binance, symbol, start=venue_start, end=venue_end, force=force, feed_ended=feed_ended,
             )
         except Exception as exc:  # noqa: BLE001
             binance_frame = pd.DataFrame()
@@ -539,17 +539,7 @@ def download_and_cache_raw_data(
             "binance": [binance_frame] if not binance_frame.empty else [],
             "kucoin": [kucoin_frame] if not kucoin_frame.empty else [],
         }
-        fetchers = {
-            "gateio": lambda symbol, **kwargs: _fetch_daily_candles_with_continuation(
-                gateio, symbol, **kwargs
-            ),
-            "binance": lambda symbol, **kwargs: _fetch_daily_candles_with_continuation(
-                binance, symbol, **kwargs
-            ),
-            "kucoin": lambda symbol, **kwargs: _fetch_daily_candles_with_continuation(
-                kucoin, symbol, **kwargs
-            ),
-        }
+        venues = {"gateio": gateio, "binance": binance, "kucoin": kucoin}
         for gap_start, gap_end in _short_provider_gap_windows(
             history, max_gap_days=config.data_quality.provider_gap_max_repair_days
         ):
@@ -559,24 +549,18 @@ def download_and_cache_raw_data(
                 else pd.Timestamp(day).normalize()
                 for day in pd.date_range(gap_start, gap_end, freq="D")
             }
-            for source_name, fetcher in fetchers.items():
+            for source_name, venue in venues.items():
                 if source_name == "kucoin" and not kucoin.has_configured_pair(symbol):
                     continue
                 existing_dates: set[pd.Timestamp] = set()
                 for existing in gap_frames[source_name]:
                     if existing is not None and not existing.empty and "date" in existing.columns:
-                        existing_dates.update(
-                            pd.to_datetime(existing["date"], errors="coerce", utc=True)
-                            .dropna()
-                            .dt.tz_convert(None)
-                            .dt.normalize()
-                            .tolist()
-                        )
+                        existing_dates.update(utc_days(existing["date"]).dropna().tolist())
                 if expected.issubset(existing_dates):
                     continue
                 try:
-                    fetched = fetcher(
-                        symbol,
+                    fetched = _fetch_daily_candles_with_continuation(
+                        venue, symbol,
                         start=gap_start,
                         end=gap_end,
                         force=force,
@@ -750,12 +734,6 @@ def _load_cmc_history(raw_dir: Path, cmc_id: int) -> pd.DataFrame | None:
     return loaded.frame[~loaded.frame["date"].isin(flagged)].reset_index(drop=True)
 
 
-# Every value a CMC row carries into the panel. Two cached fetches of the same
-# day that differ in any of them are a provider revision, which is reported.
-CMC_HISTORY_COLUMNS = ["date", "price", "volume_usd", "market_cap", "circulating_supply"]
-CMC_VALUE_COLUMNS = CMC_HISTORY_COLUMNS[1:]
-
-
 @dataclass(frozen=True, eq=False)
 class CmcHistoryLoad:
     """A normalized CMC history plus the evidence of what loading resolved.
@@ -775,76 +753,21 @@ class CmcHistoryLoad:
     level_corruption_dates: tuple[pd.Timestamp, ...] = ()
 
 
-def _cmc_rows_from_payload(payload: list[object]) -> pd.DataFrame:
-    """One cached CMC window, cleaned row by row.
-
-    CMC stores 0 (not null) for assets it tracks without supply data, e.g.
-    WhiteBIT Coin. A zero market cap is missing information, not a real value:
-    keeping it would rank the asset inside the Top-N and displace a genuine
-    constituent. A row without a positive close is not the fetch's answer for
-    that day, so it is dropped *before* the merge and an older valid copy can
-    stand in for it.
-    """
-    rows = []
-    for row in payload:
-        if not isinstance(row, dict):
-            continue
-        quote = row.get("quote") or {}
-        opened = row.get("timeOpen")
-        if not opened:
-            continue
-        ts = pd.Timestamp(opened)
-        ts = ts.tz_localize(None) if ts.tzinfo is not None else ts
-        rows.append(
-            {
-                "date": ts.normalize(),
-                "price": quote.get("close"),
-                "volume_usd": quote.get("volume"),
-                "market_cap": quote.get("marketCap"),
-                "circulating_supply": quote.get("circulatingSupply"),
-            }
-        )
-    frame = pd.DataFrame(rows, columns=CMC_HISTORY_COLUMNS)
-    for column in CMC_VALUE_COLUMNS:
-        frame[column] = pd.to_numeric(frame[column], errors="coerce").astype(float)
-    frame.loc[frame["market_cap"] <= 0, "market_cap"] = np.nan
-    frame = frame.dropna(subset=["price"])
-    return frame[frame["price"] > 0].reset_index(drop=True)
-
-
-def _read_cmc_history(raw_dir: Path, cmc_id: int) -> CmcHistoryLoad:
-    """Load and normalize a cached CoinMarketCap history, with its evidence.
-
-    Overlapping cache windows are merged so the newest *fetch* wins every
-    duplicated date. The loader used to concatenate the files in name order
-    and then call an unstable ``sort_values("date")``, so ``keep="last"`` kept
-    whichever copy the sort left last - on a revised synthetic tail the new
-    value survived on 209 dates and the stale one on 189. Name order is not
-    fetch order either: a forced full re-download is the newest fetch, yet its
-    name (the earliest start epoch) sorts first. The shared
-    :mod:`atlas20.data.cache_merge` helpers order files by fetch time and
-    describe every duplicate whose copies disagree.
-    """
-    directory = raw_dir / "coinmarketcap" / "history"
-    if not directory.exists():
+def _read_cmc_history(
+    raw_dir: Path,
+    cmc_id: int,
+    *,
+    index: WindowIndex | None = None,
+    cache_dir: CacheDir = None,
+) -> CmcHistoryLoad:
+    """Keep the last valid close for each UTC day and audit all overlapping windows."""
+    result = merge_windows(
+        index or window_index(raw_dir / "coinmarketcap" / "history"),
+        str(cmc_id), CMC_HISTORY_COLUMNS, cmc_rows,
+        cache_dir=cache_dir,
+    ).result
+    if result.frame.empty:
         return CmcHistoryLoad(None)
-
-    frames: list[pd.DataFrame] = []
-    for path in fetch_ordered(directory.glob(f"{cmc_id}_*.json")):
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            continue
-        if not payload or not isinstance(payload, list):
-            continue
-        frame = _cmc_rows_from_payload(payload)
-        if not frame.empty:
-            frames.append(frame)
-
-    if not frames:
-        return CmcHistoryLoad(None)
-
-    result = merge_by_fetch_order(frames, value_columns=CMC_VALUE_COLUMNS, columns=CMC_HISTORY_COLUMNS)
     if result.conflicting_dates:
         LOGGER.warning("CoinMarketCap id=%s: %s", cmc_id, describe_conflicts(result))
     merged = result.frame
@@ -860,7 +783,7 @@ def _read_cmc_history(raw_dir: Path, cmc_id: int) -> CmcHistoryLoad:
     if pd.notna(first_supply):
         merged = merged[merged["date"] >= first_supply]
 
-    merged = merged.sort_values("date", kind="mergesort").reset_index(drop=True)
+    merged = merged.reset_index(drop=True)
     flagged = merged.loc[_level_corruption_mask(merged), "date"]
     return CmcHistoryLoad(
         merged,
@@ -965,7 +888,7 @@ def _source_closes(source: IndependentSource) -> dict[pd.Timestamp, float]:
     frame = source.frame
     if frame is None or frame.empty or source.column not in frame.columns:
         return {}
-    dates = pd.to_datetime(frame["date"], errors="coerce", utc=True).dt.tz_convert(None).dt.normalize()
+    dates = utc_days(frame["date"])
     values = pd.to_numeric(frame[source.column], errors="coerce")
     return {pd.Timestamp(day): float(value) for day, value in zip(dates, values, strict=True) if pd.notna(day) and pd.notna(value)}
 
@@ -975,7 +898,7 @@ def _source_volumes(source: IndependentSource) -> dict[pd.Timestamp, float]:
     column = source.volume_column
     if column is None or frame is None or frame.empty or column not in frame.columns:
         return {}
-    dates = pd.to_datetime(frame["date"], errors="coerce", utc=True).dt.tz_convert(None).dt.normalize()
+    dates = utc_days(frame["date"])
     values = pd.to_numeric(frame[column], errors="coerce")
     return {
         pd.Timestamp(day): float(value)
@@ -987,7 +910,7 @@ def _source_volumes(source: IndependentSource) -> dict[pd.Timestamp, float]:
 def _independent_coverage(
     history: pd.DataFrame,
     sources: list[IndependentSource],
-    verdicts: dict[str, object],
+    verdicts: Mapping[str, object],
 ) -> tuple[int, pd.Timestamp | None, str]:
     """Union of primary days covered by at least one passing independent source.
 
@@ -996,13 +919,7 @@ def _independent_coverage(
     ended-feed tail must use the union rather than whichever source happened to
     sort first. Only sources whose own comparison passed are allowed to vote.
     """
-    primary_dates = set(
-        pd.to_datetime(history["date"], errors="coerce", utc=True)
-        .dropna()
-        .dt.tz_convert(None)
-        .dt.normalize()
-        .tolist()
-    )
+    primary_dates = set(utc_days(history["date"]).dropna().tolist())
     covered: set[pd.Timestamp] = set()
     passing_names: list[str] = []
     for source in sources:
@@ -1040,13 +957,52 @@ def _merge_primary_and_continuation(
     if not frames:
         return primary if primary is not None else continuation
     combined = pd.concat(frames, ignore_index=True)
-    combined["date"] = pd.to_datetime(combined["date"], errors="coerce").dt.normalize()
+    combined["date"] = utc_days(combined["date"])
     return (
         combined.dropna(subset=["date"])
         .sort_values("date", kind="mergesort")
         .drop_duplicates("date", keep="last")
         .reset_index(drop=True)
     )
+
+
+def _fetch_venue_window(
+    client: GateIOClient | BinanceClient,
+    symbol: str,
+    *,
+    start: pd.Timestamp,
+    end: pd.Timestamp,
+    force: bool,
+    feed_ended: bool,
+) -> pd.DataFrame:
+    """Restate two weeks behind the contiguous cached prefix of a live pair.
+
+    A filename or a single old print cannot establish coverage. A gap more
+    than 30 days back needs the full window. Otherwise the request spans at
+    most 44 days and the screening step still sees the full historical prefix.
+    """
+    request_start = start
+    prefix = pd.DataFrame()
+    if not force and not feed_ended and callable(getattr(client, "cached_candles_for_refresh", None)):
+        cached, days = client.cached_candles_for_refresh(symbol)
+        successor = _continuation_symbol(client, symbol)
+        if successor:
+            other, other_days = client.cached_candles_for_refresh(successor)
+            cached = _merge_primary_and_continuation(cached, other)
+            days = days.union(other_days)
+        if not days.empty:
+            missing = pd.date_range(start, end, freq="D").difference(days)
+            through = end if missing.empty else pd.Timestamp(missing[0]) - pd.Timedelta(days=1)
+            if through >= end - pd.Timedelta(days=30):
+                request_start = max(start, through - pd.Timedelta(days=14))
+                prefix = cached.loc[cached["date"].between(start, request_start, inclusive="left")]
+    fresh = _fetch_daily_candles_with_continuation(
+        client, symbol, start=request_start, end=end, force=force,
+    )
+    if prefix.empty:
+        return fresh
+    # Do not fill a revised-away (e.g. now illiquid) day from the stale tail.
+    return _merge_primary_and_continuation(fresh, prefix)
 
 
 def _fetch_daily_candles_with_continuation(
@@ -1110,9 +1066,7 @@ def _short_provider_gap_windows(
     """Interior CMC omissions short enough to repair from an exchange book."""
     if history is None or history.empty:
         return []
-    dates = pd.DatetimeIndex(
-        pd.to_datetime(history["date"], errors="coerce").dropna().dt.normalize().drop_duplicates()
-    ).sort_values()
+    dates = pd.DatetimeIndex(utc_days(history["date"]).dropna().drop_duplicates()).sort_values()
     if len(dates) < 2:
         return []
     missing = pd.date_range(dates.min(), dates.max(), freq="D").difference(dates)
@@ -1154,7 +1108,7 @@ def _repair_provider_gaps(
     if history is None or history.empty:
         return history, []
     frame = history.copy()
-    frame["date"] = pd.to_datetime(frame["date"], errors="coerce").dt.normalize()
+    frame["date"] = utc_days(frame["date"])
     for column, source_name in (
         ("price_source", "coinmarketcap"),
         ("volume_source", "coinmarketcap"),
@@ -1360,15 +1314,24 @@ def _guard_panel_regression(
     """
     if not existing_path.exists():
         return
+    old_ids: set[str] = set()
+    old_start: pd.Timestamp | None = None
+    old_end: pd.Timestamp | None = None
     try:
-        existing = pd.read_csv(existing_path, usecols=["date", "coin_id"])
+        with pd.read_csv(existing_path, usecols=["date", "coin_id"], chunksize=8192) as chunks:
+            for chunk in chunks:
+                old_ids.update(chunk["coin_id"].astype(str).unique())
+                dates = pd.to_datetime(chunk["date"], format="mixed", errors="coerce", utc=True)
+                if dates.notna().any():
+                    first, last = dates.min().normalize(), dates.max().normalize()
+                    old_start = first if old_start is None else min(old_start, first)
+                    old_end = last if old_end is None else max(old_end, last)
     except (OSError, ValueError):
         return
-    if existing.empty:
+    if not old_ids:
         return
 
-    old_ids = set(existing["coin_id"].astype(str))
-    new_ids = set(new_panel["coin_id"].astype(str))
+    new_ids = set(new_panel["coin_id"].astype(str).unique())
     excluded = {str(value).lower() for value in intended_exclusions}
     missing = sorted(old_ids - new_ids)
     intended = [coin_id for coin_id in missing if coin_id.lower() in excluded]
@@ -1390,17 +1353,15 @@ def _guard_panel_regression(
             "before rerunning."
         )
 
-    old_start = pd.to_datetime(existing["date"], errors="coerce").min()
-    new_start = pd.to_datetime(new_panel["date"], errors="coerce").min()
-    if pd.notna(old_start) and pd.notna(new_start) and pd.Timestamp(new_start) > pd.Timestamp(old_start):
+    dates = pd.to_datetime(new_panel["date"], format="mixed", errors="coerce", utc=True)
+    new_start, new_end = dates.min(), dates.max()
+    if old_start is not None and pd.notna(new_start) and new_start.normalize() > old_start:
         raise RuntimeError(
             "Processed panel regression: refusing to move the panel start date "
             f"forwards from {pd.Timestamp(old_start).date()} to {pd.Timestamp(new_start).date()}"
         )
 
-    old_end = pd.to_datetime(existing["date"], errors="coerce").max()
-    new_end = pd.to_datetime(new_panel["date"], errors="coerce").max()
-    if pd.notna(old_end) and pd.notna(new_end) and pd.Timestamp(new_end) < pd.Timestamp(old_end):
+    if old_end is not None and pd.notna(new_end) and new_end.normalize() < old_end:
         raise RuntimeError(
             "Processed panel regression: refusing to move the panel end date "
             f"backwards from {pd.Timestamp(old_end).date()} to {pd.Timestamp(new_end).date()}"
@@ -1419,22 +1380,37 @@ def build_processed_datasets(
     sector_config: SectorConfig,
     *,
     persist: bool = True,
+    market_data_only: bool = False,
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Create the processed long panel and metadata tables from cached raw files."""
-    raw_dir = ensure_dir(config.resolve_path(config.paths.raw_dir))
-    processed_dir = ensure_dir(config.resolve_path(config.paths.processed_dir))
+    """Build the long panel and metadata from cached raw files.
+
+    A read-only drift check needs just the asset-day keys and three market
+    fields. Project before concatenating while preserving every admission,
+    coverage, repair and ordering decision made for the persisted panel.
+    """
+    if market_data_only and persist:
+        raise ValueError("market_data_only requires persist=False")
+    panel_fields = ["date", "coin_id", "price", "volume_usd", "market_cap"]
+    source_fields = [] if market_data_only else ["price_source", "volume_source", "market_cap_source"]
+    raw_dir = Path(config.resolve_path(config.paths.raw_dir))
+    processed_dir = Path(config.resolve_path(config.paths.processed_dir))
+    if persist:
+        ensure_dir(processed_dir)
+    slots = processed_dir / ".window_cache"
+    cache_dir = slots if persist else ReadOnlyCache(slots)
+    cmc_index = window_index(raw_dir / "coinmarketcap" / "history")
     candidates = load_candidate_assets(config)
     if candidates.empty:
         raise ValueError("No candidate assets available in cache")
 
-    metadata_rows: list[dict] = []
+    metadata_rows: list[dict[str, Any]] = []
     panel_frames: list[pd.DataFrame] = []
-    quality_rows: list[dict] = []
+    quality_rows: list[dict[str, Any]] = []
     sector_map = resolve_sector_map(config, sector_config)
-    gateio = GateIOClient(config.providers.gateio, raw_dir)
-    binance = BinanceClient(config.providers.binance, raw_dir)
-    kucoin = KuCoinClient(config.providers.kucoin, raw_dir)
-    coinpaprika = CoinPaprikaClient(config.providers.coinpaprika, raw_dir)
+    gateio = GateIOClient(config.providers.gateio, raw_dir, cache_dir=cache_dir)
+    binance = BinanceClient(config.providers.binance, raw_dir, cache_dir=cache_dir)
+    kucoin = KuCoinClient(config.providers.kucoin, raw_dir, cache_dir=cache_dir)
+    coinpaprika = CoinPaprikaClient(config.providers.coinpaprika, raw_dir, cache_dir=cache_dir)
 
     id_map = _load_cached_id_map(raw_dir)
     aliases = {k.upper(): int(v) for k, v in config.universe.cmc_symbol_aliases.items()}
@@ -1459,7 +1435,7 @@ def build_processed_datasets(
         if cmc_id is None:
             LOGGER.warning("Missing CoinMarketCap id for %s (%s); skipping", coin_id, symbol)
             continue
-        loaded = _read_cmc_history(raw_dir, int(cmc_id))
+        loaded = _read_cmc_history(raw_dir, int(cmc_id), index=cmc_index, cache_dir=cache_dir)
         history = loaded.frame
         if history is None or history.empty:
             LOGGER.warning("Missing CoinMarketCap cache for %s (%s); skipping", coin_id, symbol)
@@ -1776,45 +1752,19 @@ def build_processed_datasets(
                 )
             continue
 
-        framed = validation.history.copy()
         # Include pre-window history so every trailing statistic is already
         # warm on start_timestamp (see ``_pre_window_buffer_days``). The end of
         # the window stays fixed because no data after the backtest end is
         # needed.
-        framed = framed[(framed["date"] >= data_start) & (framed["date"] <= config.end_timestamp)].copy()
+        framed = panel_window.copy()
         if framed.empty:
             continue
 
         framed["coin_id"] = coin_id
-        framed["symbol"] = symbol
-        framed["name"] = name
-        for column, source_name in (
-            ("price_source", "coinmarketcap"),
-            ("volume_source", "coinmarketcap"),
-            ("market_cap_source", "coinmarketcap"),
-        ):
+        for column in source_fields:
             if column not in framed.columns:
-                framed[column] = source_name
-        framed["current_market_cap"] = float(asset.get("market_cap") or 0.0)
-        framed["current_rank"] = asset.get("market_cap_rank")
-        panel_frames.append(
-            framed[
-                [
-                    "date",
-                    "coin_id",
-                    "symbol",
-                    "name",
-                    "price",
-                    "volume_usd",
-                    "market_cap",
-                    "price_source",
-                    "volume_source",
-                    "market_cap_source",
-                    "current_market_cap",
-                    "current_rank",
-                ]
-            ]
-        )
+                framed[column] = "coinmarketcap"
+        panel_frames.append(framed[[*panel_fields, *source_fields]])
 
         categories = metadata_payload.get("categories") or []
         metadata_rows.append(
@@ -1845,6 +1795,7 @@ def build_processed_datasets(
         raise ValueError("No processed panel rows could be built")
 
     panel = pd.concat(panel_frames, ignore_index=True)
+    panel_frames.clear()  # Release per-asset blocks before the global sort and CSV write.
     ended_ids = {coin_id for coin_id, ended in feed_ended_by_asset.items() if ended}
     tail = _panel_end(panel, ended_ids, config.data_quality.min_daily_coverage)
     panel_end = tail.panel_end
@@ -1874,9 +1825,20 @@ def build_processed_datasets(
             first_dropped.date(),
             ", ".join(missing[:10]) + (" ..." if len(missing) > 10 else ""),
         )
-    panel = panel[panel["date"] <= panel_end].copy()
-    panel = panel.sort_values(["date", "market_cap"], ascending=[True, False]).reset_index(drop=True)
+        panel = panel[panel["date"] <= panel_end]
+    del dropped
+    panel = panel.sort_values(["date", "market_cap"], ascending=[True, False], ignore_index=True)
     metadata = pd.DataFrame(metadata_rows).drop_duplicates(subset=["coin_id"]).set_index("coin_id")
+    if market_data_only:
+        return panel, metadata
+    # Materialize asset constants only once, after filtering and sorting. The
+    # daily cap and per-row source labels stay on each observation throughout.
+    positions = metadata.index.get_indexer(panel["coin_id"])
+    panel.insert(2, "symbol", metadata["symbol"].array.take(positions))
+    panel.insert(3, "name", metadata["name"].array.take(positions))
+    for column in ("current_market_cap", "current_rank"):
+        panel[column] = metadata[column].array.take(positions)
+    del positions
     quality = pd.DataFrame(quality_rows).drop_duplicates(subset=["coin_id"]).set_index("coin_id")
     # How far each admitted asset's last CMC print is behind the newest date
     # the rest of the universe covers (for an ended feed: how long ago it

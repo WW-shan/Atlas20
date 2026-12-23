@@ -21,6 +21,7 @@ import pandas as pd
 
 from atlas20.config import load_config
 from atlas20.derivatives.data_audit import (
+    DEFAULT_EXECUTION_UTC,
     DataAuditReport,
     audit_derivatives_data,
     required_last_mark_time,
@@ -29,6 +30,7 @@ from atlas20.derivatives.funding_cadence import (
     analyze_funding_cadence,
     load_snapshot_funding_intervals,
 )
+from atlas20.derivatives.mapping import PRICE_RATIO_BOUNDS, check_mark_to_cmc, is_rwa_contract
 from atlas20.logging_utils import atomic_write_text
 from atlas20.universe.builder import build_rebalance_universe, prepare_market_data
 
@@ -54,6 +56,11 @@ class SelectionSkip:
     coin_id: str
     symbol: str
     reason: str
+    detail: str = ""
+
+    def as_dict(self) -> dict[str, object]:
+        return {"original_rank": self.original_rank, "coin_id": self.coin_id, "symbol": self.symbol,
+                "reason": self.reason, **({"detail": self.detail} if self.detail else {})}
 
 
 @dataclass(frozen=True)
@@ -119,6 +126,7 @@ def select_executable_top50(
     as_of: date,
     size: int = TOP50_SIZE,
     min_size: int | None = None,
+    contracts: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> Top50Selection:
     """Select up to ``size`` mapped members, skipping only absent venue contracts.
 
@@ -189,13 +197,17 @@ def select_executable_top50(
             if mapped is None
             else _normalise_text(mapped.get("contract_status")).lower()
         )
-        if status != "normal" or not venue_symbol:
+        rwa = is_rwa_contract((contracts or {}).get(venue_symbol, {})) or (
+            mapped is not None and (is_rwa_contract(mapped.to_dict()) or "RWA" in str(mapped.get("reason")))
+        )
+        if rwa or status != "normal" or not venue_symbol:
             skipped.append(
                 SelectionSkip(
                     original_rank=original_rank,
                     coin_id=coin_id,
                     symbol=symbol,
                     reason=VENUE_UNAVAILABLE,
+                    detail="RWA contract excluded" if rwa else "",
                 )
             )
             continue
@@ -263,8 +275,9 @@ def load_ready_top20(
 
     path = Path(path)
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        source = path.read_bytes()
+        payload = json.loads(source)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError(f"ready Top20 payload is unreadable: {exc}") from exc
     if not isinstance(payload, dict):
         raise ValueError("ready Top20 payload must be a JSON object")
@@ -314,6 +327,8 @@ def load_ready_top20(
     for item in payload["members" if include_top50 else "top20"]:
         if not isinstance(item, dict):
             raise ValueError("ready Top20 members must be objects")
+        if "original_rank" not in item or not _normalise_text(item.get("symbol")):
+            raise ValueError("ready Top20 member has no original_rank or symbol")
         members.append(
             SelectionMember(
                 final_rank=int(item["final_rank"]),
@@ -338,6 +353,7 @@ def load_ready_top20(
                 coin_id=str(item["coin_id"]),
                 symbol=str(item["symbol"]),
                 reason=str(item["reason"]),
+                detail=str(item.get("detail") or ""),
             )
         )
 
@@ -346,7 +362,7 @@ def load_ready_top20(
         fingerprint=fingerprint,
         source_fingerprint=str(payload.get("source_fingerprint") or ""),
         source_path=path,
-        source_sha256=str(_file_sha256(path) or ""),
+        source_sha256="sha256:" + hashlib.sha256(source).hexdigest(),
         members=tuple(members),
         skipped=tuple(skipped),
         input_files={str(key): str(value) for key, value in input_files.items()},
@@ -633,7 +649,7 @@ def bind_executable_top20_history(
             )
 
     earliest_ready = min(ready_by_date)
-    rows: list[pd.DataFrame] = []
+    top20_rows: list[pd.DataFrame] = []
     for day in dates:
         snapshot = work.loc[work["rebalance_date"] == day].sort_values(
             "universe_rank", kind="stable"
@@ -644,15 +660,15 @@ def bind_executable_top20_history(
                 raise ValueError(f"universe has duplicate coin_id on {day.date()}")
             snapshot["universe_rank"] = range(1, len(snapshot) + 1)
         else:
-            ready = ready_by_date.get(day.date())
-            if ready is None:
+            day_ready = ready_by_date.get(day.date())
+            if day_ready is None:
                 raise ValueError(
                     f"missing READY snapshot for {day.date()} while binding executable universe"
                 )
-            snapshot = _bind_ready_snapshot(snapshot, ready, day=day)
-        rows.append(snapshot)
+            snapshot = _bind_ready_snapshot(snapshot, day_ready, day=day)
+        top20_rows.append(snapshot)
     return (
-        pd.concat(rows, ignore_index=True)
+        pd.concat(top20_rows, ignore_index=True)
         .sort_values(["rebalance_date", "universe_rank"], kind="stable")
         .reset_index(drop=True)
     )
@@ -716,7 +732,7 @@ def _read_ohlc(
         )
 
     failures: list[str] = []
-    raw_times = pd.to_datetime(frame["open_time"], utc=True, errors="coerce")
+    raw_times = pd.to_datetime(frame["open_time"], utc=True, format="mixed", errors="coerce")
     numeric = frame.loc[:, ["open", "high", "low", "close", "volume", "quote_volume"]].apply(
         pd.to_numeric, errors="coerce"
     )
@@ -802,7 +818,7 @@ def check_panel_history(
     failures: list[str] = []
     warnings: list[str] = []
     selected["date"] = (
-        pd.to_datetime(selected["date"], utc=True, errors="coerce").dt.normalize()
+        pd.to_datetime(selected["date"], utc=True, format="mixed", errors="coerce").dt.normalize()
     )
     if selected["date"].isna().any():
         failures.append(f"{int(selected['date'].isna().sum())} invalid CMC date row(s)")
@@ -1073,7 +1089,7 @@ def check_market_alignment(
         market = pd.read_csv(market_path, usecols=["open_time"])
     except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
         return CoverageEvidence(None, None, 0, 0, (f"unreadable market file: {exc}",))
-    market_times = pd.to_datetime(market["open_time"], utc=True, errors="coerce")
+    market_times = pd.to_datetime(market["open_time"], utc=True, format="mixed", errors="coerce")
     if market_times.isna().any():
         return CoverageEvidence(
             None,
@@ -1098,7 +1114,7 @@ def check_market_alignment(
         except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
             failures.append(f"unreadable mark file for alignment: {exc}")
             continue
-        parsed = pd.to_datetime(marks["open_time"], utc=True, errors="coerce").dropna()
+        parsed = pd.to_datetime(marks["open_time"], utc=True, format="mixed", errors="coerce").dropna()
         mark_times.update(pd.Timestamp(value) for value in parsed)
     if not mark_times:
         return CoverageEvidence(
@@ -1199,7 +1215,7 @@ def _first_ohlc_timestamp(path: Path) -> pd.Timestamp | None:
         frame = pd.read_csv(path, usecols=["open_time"])
     except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError):
         return None
-    times = pd.to_datetime(frame["open_time"], utc=True, errors="coerce").dropna()
+    times = pd.to_datetime(frame["open_time"], utc=True, format="mixed", errors="coerce").dropna()
     if times.empty:
         return None
     return pd.Timestamp(times.min())
@@ -1260,7 +1276,7 @@ def check_funding_coverage(
             (f"missing funding columns {sorted(missing)}",),
         )
     failures: list[str] = []
-    raw_times = pd.to_datetime(frame["funding_time"], utc=True, errors="coerce")
+    raw_times = pd.to_datetime(frame["funding_time"], utc=True, format="mixed", errors="coerce")
     rates = pd.to_numeric(frame["funding_rate"], errors="coerce")
     invalid = raw_times.isna() | rates.isna() | ~rates.map(math.isfinite)
     if invalid.any():
@@ -1394,6 +1410,14 @@ def write_scoped_audit_inputs(
     scoped_map = mapping.loc[mapping["coin_id"].astype(str).isin(wanted)].copy()
     if scoped_map["coin_id"].astype(str).duplicated().any():
         raise ValueError("scoped symbol map contains a duplicate coin_id")
+    selected_contracts = {member.coin_id: member.bitget_symbol for member in selection.members}
+    for row in scoped_map.to_dict("records"):
+        asset = str(row["coin_id"])
+        if (
+            _normalise_text(row.get("bitget_symbol")).upper() != selected_contracts[asset]
+            or _normalise_text(row.get("contract_status")).lower() != "normal"
+        ):
+            raise ValueError(f"selected contract for {asset} changed before the scoped audit")
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
     panel_out = output_dir / "panel_top50.csv"
@@ -1414,11 +1438,16 @@ def audit_selected_top50(
     """Run the existing derivatives audit over only the selected members."""
 
     assets = {member.coin_id for member in selection.members}
+    moment = _utc_stamp(now)
+    scheduled = moment.normalize() + pd.Timedelta(
+        hours=DEFAULT_EXECUTION_UTC.hour, minutes=DEFAULT_EXECUTION_UTC.minute
+    )
     return audit_derivatives_data(
         raw_dir,
         scoped_panel,
         scoped_symbol_map,
-        now=_utc_stamp(now).to_pydatetime(),
+        now=moment.to_pydatetime(),
+        required_through=max(moment, scheduled).to_pydatetime(),
         expected_panel_day=selection.as_of,
         min_panel_assets=len(selection.members),
         required_leverage_assets=assets,
@@ -1445,6 +1474,8 @@ def audit_failures_by_member(
         name = str(check.get("name") or "")
         detail = str(check.get("detail") or "")
         rendered = f"{name}: {detail}"
+        if rendered in report.warnings:
+            continue
         parts = name.split(".", 2)
         asset = parts[1] if len(parts) == 3 and parts[0] in {
             "contracts",
@@ -1507,10 +1538,17 @@ def collect_member_evidence(
     latest_signal_day: date,
     now: pd.Timestamp,
     allowed_funding_intervals: Iterable[float] | None = None,
+    price_ratio_bounds: tuple[float, float] = PRICE_RATIO_BOUNDS,
 ) -> dict[str, object]:
     """Collect JSON-safe evidence for one mapped Top50 member."""
 
     failures: list[str] = []
+    ratio = None
+    try:
+        ratio = check_mark_to_cmc(panel, member.coin_id, member.bitget_symbol, live_mark_path,
+                                  latest_signal_day, price_ratio_bounds)
+    except ValueError as exc:
+        failures.append(f"price_ratio: {exc}")
     declared_open = _contract_open_timestamp(map_row)
     first_warmup = _first_ohlc_timestamp(warmup_mark_path)
     first_live = _first_ohlc_timestamp(live_mark_path)
@@ -1663,6 +1701,7 @@ def collect_member_evidence(
         "data_start": None if open_timestamp is None else open_timestamp.isoformat(),
         "start_source": start_source,
         "cmc": _coverage_payload(cmc),
+        "price_ratio": ratio,
         "warmup_mark": _coverage_payload(warmup_mark),
         "warmup_market": _coverage_payload(warmup_market),
         "live_mark": _coverage_payload(live_mark),
@@ -1680,6 +1719,7 @@ def collect_member_evidence(
         },
         "audit_failures": [],
         "status": "READY" if not failures else "BLOCKED",
+        "failures": failures,
         "failure_details": failures,
     }
 
@@ -1730,12 +1770,12 @@ def validate_ready_payload(payload: dict[str, object]) -> None:
     if not all(isinstance(item, dict) for item in (*members, *top20)):
         raise ValueError("ready payload member lists must contain objects")
 
-    coin_ids = [str(item.get("coin_id") or "") for item in members]
+    coin_ids = [_normalise_text(item.get("coin_id")) for item in members]
     if any(not coin_id for coin_id in coin_ids):
         raise ValueError("ready payload contains an empty ready member coin_id")
-    if len(set(coin_ids)) != len(coin_ids):
+    if len({value.lower() for value in coin_ids}) != len(coin_ids):
         raise ValueError("ready payload contains a duplicate coin_id")
-    symbols = [str(item.get("bitget_symbol") or "") for item in members]
+    symbols = [_normalise_text(item.get("bitget_symbol")).upper() for item in members]
     if any(not symbol for symbol in symbols):
         raise ValueError("ready payload contains an empty ready member Bitget contract")
     if len(set(symbols)) != len(symbols):
@@ -1744,6 +1784,7 @@ def validate_ready_payload(payload: dict[str, object]) -> None:
     if any(
         isinstance(value, bool)
         or not isinstance(value, (int, float))
+        or not math.isfinite(value)
         or int(value) != value
         for value in raw_ranks
     ):
@@ -1751,6 +1792,16 @@ def validate_ready_payload(payload: dict[str, object]) -> None:
     ranks = [int(value) for value in raw_ranks]
     if ranks != list(range(1, len(members) + 1)):
         raise ValueError("ready payload final ranks are not sequential")
+    if any("original_rank" in item for item in members):
+        previous = 0
+        for item in members:
+            original = item.get("original_rank")
+            if (
+                isinstance(original, bool) or not isinstance(original, (int, float))
+                or not math.isfinite(original) or int(original) != original or original <= previous
+            ):
+                raise ValueError("ready payload original ranks must be increasing positive integers")
+            previous = int(original)
     if any(item.get("status") != "READY" for item in (*members, *top20)):
         raise ValueError("ready payload contains a non-READY member")
     if [str(item.get("coin_id") or "") for item in top20] != coin_ids[:TOP20_SIZE]:
@@ -1763,7 +1814,7 @@ def validate_ready_payload(payload: dict[str, object]) -> None:
                 f"ready payload top20 member does not match top50 at rank {index}"
             )
     audit = payload.get("audit")
-    if not isinstance(audit, dict) or audit.get("passed") is not True:
+    if not isinstance(audit, dict) or audit.get("passed") is not True or audit.get("hard_failures"):
         raise ValueError("ready payload audit did not pass")
     input_files = payload.get("input_files")
     if not isinstance(input_files, dict):
@@ -1856,6 +1907,8 @@ def assess_selection(
         member_audit_failures = list(audit_failures.get(member.coin_id, []))
         global_audit_failures = list(audit_failures.get("global", []))
         audit_detail = member_audit_failures + global_audit_failures
+        # The signed READY schema stores these under failure_details only.
+        evidence.pop("failures", None)
         evidence["audit_failures"] = audit_detail
         if audit_detail:
             raw_details = evidence.get("failure_details")
@@ -1892,15 +1945,7 @@ def assess_selection(
         "oos_start": _utc_stamp(oos_start).isoformat(),
         "members": members,
         "top20": top20,
-        "skipped": [
-            {
-                "original_rank": item.original_rank,
-                "coin_id": item.coin_id,
-                "symbol": item.symbol,
-                "reason": item.reason,
-            }
-            for item in selection.skipped
-        ],
+        "skipped": [item.as_dict() for item in selection.skipped],
         "audit": audit_summary,
         "audit_detail": audit_payload,
     }

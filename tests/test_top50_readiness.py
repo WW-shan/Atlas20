@@ -185,6 +185,51 @@ def test_load_ready_top20_verifies_identity_and_current_inputs(tmp_path) -> None
     ]
 
 
+def test_ready_file_digest_describes_the_exact_bytes_that_were_validated(tmp_path, monkeypatch):
+    from atlas20.derivatives import top50_readiness as readiness
+
+    path, *_ = _write_ready_payload(tmp_path)
+    digest = readiness._file_sha256(path)
+    validate = readiness.validate_ready_payload
+
+    def replace_after_validation(payload):
+        validate(payload)
+        path.write_text("{}")
+
+    monkeypatch.setattr(readiness, "validate_ready_payload", replace_after_validation)
+    ready = readiness.load_ready_top20(path)
+    assert ready.source_sha256 == digest
+
+
+@pytest.mark.parametrize("bad", [
+    "repeated-rank", "fractional-rank", "contract-case", "failed-audit", "missing-ranks", "missing-symbol",
+])
+def test_self_consistent_ready_hash_does_not_authorize_invalid_membership(tmp_path, bad):
+    from atlas20.derivatives import top50_readiness as readiness
+
+    path, *_ = _write_ready_payload(tmp_path)
+    payload = json.loads(path.read_text())
+    member = payload["members"][1]
+    if bad == "repeated-rank":
+        member["original_rank"] = 1
+    elif bad == "fractional-rank":
+        member["original_rank"] = 2.5
+    elif bad == "contract-case":
+        member["bitget_symbol"] = payload["members"][0]["bitget_symbol"].lower()
+    elif bad == "missing-ranks":
+        for item in payload["members"]:
+            del item["original_rank"]
+    elif bad == "missing-symbol":
+        del member["symbol"]
+    else:
+        payload["audit"]["hard_failures"] = ["missing mark candle"]
+    payload["top20"] = payload["members"][:20]
+    payload["fingerprint"] = readiness._payload_fingerprint(payload)
+    path.write_text(json.dumps(payload))
+    with pytest.raises(ValueError):
+        readiness.load_ready_top20(path)
+
+
 def test_load_ready_top20_rejects_a_stale_universe(tmp_path) -> None:
     from atlas20.derivatives.top50_readiness import load_ready_top20
 
@@ -605,6 +650,30 @@ def test_panel_coverage_rejects_missing_completed_day() -> None:
     assert any("missing CMC day 2026-01-02" in item for item in result.failures)
 
 
+def test_readiness_accepts_mixed_utc_timestamp_formats_in_accumulated_files(tmp_path) -> None:
+    from atlas20.derivatives import top50_readiness as readiness
+
+    times = ["2026-01-01", "2026-01-01T09:00:00+08:00"]
+    path = tmp_path / "candles.csv"
+    frame = _ohlc(["2026-01-01T00:00Z", "2026-01-01T01:00Z"])
+    frame["open_time"] = times
+    frame.to_csv(path, index=False)
+    start = pd.Timestamp("2026-01-01T00:00Z")
+    end = start + pd.Timedelta(hours=2)
+    mark = readiness.check_mark_coverage(path, start=start, required_end=end)
+    assert not mark.failures
+    assert not readiness.check_market_alignment(path, (path,)).failures
+    funding = tmp_path / "funding.csv"
+    pd.DataFrame({"funding_time": times, "funding_rate": 0.0001}).to_csv(funding, index=False)
+    result = readiness.check_funding_coverage(
+        funding, required_start=start, required_end=start + pd.Timedelta(hours=1), interval_hours=1
+    )
+    assert not result.failures
+    panel = pd.DataFrame({"date": ["2026-01-01", "2026-01-02T08:00:00+08:00"],
+                          "coin_id": "coin", "price": 1.0, "volume_usd": 1000, "market_cap": 5000})
+    assert not readiness.check_panel_history(panel, coin_id="coin", latest_day=date(2026, 1, 2)).failures
+
+
 def test_mark_coverage_rejects_interior_gap(tmp_path) -> None:
     from atlas20.derivatives.top50_readiness import check_mark_coverage
 
@@ -920,6 +989,20 @@ def test_scoped_audit_inputs_contain_exactly_selected_members(tmp_path) -> None:
     assert set(pd.read_csv(scoped_map)["coin_id"]) == {"coin-1", "coin-2"}
 
 
+@pytest.mark.parametrize("contract,status", [("OTHERUSDT", "normal"), ("C1USDT", "off")])
+def test_scoped_audit_cannot_use_contracts_changed_after_selection(tmp_path, contract, status):
+    from atlas20.derivatives.top50_readiness import write_scoped_audit_inputs
+
+    panel = tmp_path / "panel.csv"
+    panel.write_text("coin_id,symbol\ncoin-1,C1\n")
+    mapping = tmp_path / "map.csv"
+    mapping.write_text(f"coin_id,bitget_symbol,contract_status\ncoin-1,{contract},{status}\n")
+    with pytest.raises(ValueError, match="contract"):
+        write_scoped_audit_inputs(
+            output_dir=tmp_path / "audit", selection=_selection(1), panel_path=panel, symbol_map_path=mapping,
+        )
+
+
 def test_publish_only_creates_latest_ready_for_complete_fifty(tmp_path) -> None:
     from atlas20.derivatives.top50_readiness import publish_readiness_payload
 
@@ -995,6 +1078,24 @@ def test_audit_failures_are_mapped_to_the_affected_member() -> None:
     assert failures["coin-1"] == ["marks.coin-1.recent_gap: gap"]
     assert failures["coin-2"] == ["funding.coin-2.manifest_matches: lag"]
     assert any(item.startswith("panel.last_completed_day") for item in failures["global"])
+
+
+def test_informational_funding_age_does_not_block_a_complete_calendar() -> None:
+    from atlas20.derivatives.data_audit import DataAuditReport
+    from atlas20.derivatives.top50_readiness import audit_failures_by_member
+
+    report = DataAuditReport(
+        passed=False,
+        checks=[
+            {"name": "funding.coin-1.fresh", "passed": False, "detail": "stale"},
+            {"name": "marks.coin-2.required_bar", "passed": False, "detail": "missing"},
+        ],
+        warnings=["funding.coin-1.fresh: stale"],
+        hard_failures=["marks.coin-2.required_bar: missing"],
+    )
+    failures = audit_failures_by_member(report, _selection())
+    assert failures["coin-1"] == []
+    assert failures["coin-2"] == ["marks.coin-2.required_bar: missing"]
 
 
 @pytest.mark.parametrize(
@@ -2625,3 +2726,15 @@ def test_funding_coverage_accepts_snapshot_proven_4h_to_1h_cadence_shift(
         allowed_intervals_hours={1.0, 4.0},
     )
     assert bad.failures != ()
+
+
+def test_selection_backfills_rwa_from_current_or_cached_contracts() -> None:
+    from atlas20.derivatives.top50_readiness import select_executable_top50
+
+    ranked = _ranked(52)
+    mapped = _mapped(ranked, set())
+    mapped.loc[0, "isRwa"] = "YES"
+    result = select_executable_top50(ranked, mapped, as_of=date(2026, 11, 15),
+                                     contracts={"C2USDT": {"category": "RWA"}})
+    assert result.members[0].original_rank == 3
+    assert all(item.reason == "VENUE_UNAVAILABLE" and "RWA" in item.detail for item in result.skipped)

@@ -12,22 +12,21 @@ independent scripts and sub-steps inspect ``data/processed/panel_daily.csv``
 Re-parsing the full CSV from line 1 across every step burns CPU cycles and peak
 RSS on 1-2 vCPU Linux cloud servers.  This module provides:
 
-1. :func:`fast_panel_last_day` — seeks the last 256 KB chunk of the CSV,
-   verifies global + tail date monotonicity via interior probes, and returns the
-   exact latest UTC date in ``<1 ms`` (with automatic full-scan fallback if a
-   file is ever unsorted or grouped by asset).
+1. :func:`fast_panel_last_day` reads the last 256 KB of a date-sorted CSV
+   and falls back to a full scan if the tail or interior probes show disorder.
+   Sparse probes cannot detect every out-of-order record. The daily refresh
+   also checks the actual maximum during its chunked completeness scan.
 2. :func:`read_panel_cached` — an opt-in, gate-safe binary protocol-5 pickle
-   cache keyed on ``(resolved_path, mtime_ns, byte_size, sha_head_tail)`` plus
-   requested ``usecols``.  Any mutation to ``panel_daily.csv`` (size change,
-   mtime tick, or in-place header/tail byte change) invalidates both the
-   in-process and on-disk cache entries immediately, guaranteeing zero stale
-   reads across live data gates.
+   cache keyed on path, inode, ctime, mtime, size, a head/tail hash and
+   requested ``usecols``. The inode and ctime also detect replacements and
+   in-place edits to the middle of a file whose mtime was restored.
 """
 
 from __future__ import annotations
 
 from collections import OrderedDict
 from collections.abc import Sequence
+from contextlib import suppress
 import csv
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -36,12 +35,14 @@ import io
 import os
 from pathlib import Path
 import pickle
+import tempfile
 import threading
 from typing import Any, cast
 
+import numpy as np
 import pandas as pd
 
-CACHE_SCHEMA_VERSION = 1
+CACHE_SCHEMA_VERSION = 2
 HEAD_TAIL_HASH_BYTES = 65_536
 DEFAULT_TAIL_SCAN_BYTES = 262_144
 _MAX_MEMORY_ENTRIES = 6
@@ -52,6 +53,8 @@ class PanelFileIdentity:
     """Exact file-state fingerprint used to gate cached DataFrame reuse."""
 
     resolved_path: str
+    inode: int
+    ctime_ns: int
     mtime_ns: int
     byte_size: int
     sha_head_tail: str
@@ -99,6 +102,8 @@ def compute_panel_identity(path: Path) -> PanelFileIdentity:
     sha = _head_tail_sha256(target, byte_size=int(st.st_size))
     return PanelFileIdentity(
         resolved_path=resolved,
+        inode=st.st_ino,
+        ctime_ns=st.st_ctime_ns,
         mtime_ns=int(st.st_mtime_ns),
         byte_size=int(st.st_size),
         sha_head_tail=sha,
@@ -135,16 +140,15 @@ def _memory_get(
         if cached is not None:
             _MEMORY_CACHE.move_to_end(key)
             return cached
-        # Evict any older identity for the same file + usecols immediately.
-        stale_keys = [
-            existing
-            for existing in _MEMORY_CACHE
-            if existing[0].resolved_path == identity.resolved_path
-            and existing[1] == usecols_key
-        ]
-        for stale in stale_keys:
-            _MEMORY_CACHE.pop(stale, None)
+        _evict_old_projections(identity)
     return None
+
+
+def _evict_old_projections(identity: PanelFileIdentity) -> None:
+    """Drop every stale projection of a replaced file while holding _MEMORY_LOCK."""
+    for key in list(_MEMORY_CACHE):
+        if key[0].resolved_path == identity.resolved_path and key[0] != identity:
+            del _MEMORY_CACHE[key]
 
 
 def _memory_put(
@@ -153,17 +157,17 @@ def _memory_put(
     frame: pd.DataFrame,
 ) -> None:
     key = (identity, usecols_key)
+    # Never expose the cache owner. Freeze the backing buffers as well as
+    # the column views so NumPy callers cannot re-enable writes on a view.
+    frozen = frame.copy(deep=True)
+    for _, column in frozen.items():
+        values = column.to_numpy(copy=False)
+        while isinstance(values, np.ndarray):
+            values.flags.writeable = False
+            values = values.base
     with _MEMORY_LOCK:
-        stale_keys = [
-            existing
-            for existing in _MEMORY_CACHE
-            if existing[0].resolved_path == identity.resolved_path
-            and existing[1] == usecols_key
-            and existing != key
-        ]
-        for stale in stale_keys:
-            _MEMORY_CACHE.pop(stale, None)
-        _MEMORY_CACHE[key] = frame
+        _evict_old_projections(identity)
+        _MEMORY_CACHE[key] = frozen
         _MEMORY_CACHE.move_to_end(key)
         while len(_MEMORY_CACHE) > _MAX_MEMORY_ENTRIES:
             _MEMORY_CACHE.popitem(last=False)
@@ -175,8 +179,6 @@ def _load_disk_slot(
     expected_identity: PanelFileIdentity,
     expected_usecols: tuple[str, ...] | None,
 ) -> pd.DataFrame | None:
-    if not slot_file.is_file():
-        return None
     try:
         with slot_file.open("rb") as handle:
             payload: Any = pickle.load(handle)  # noqa: S301 - trusted local cache written by this uid
@@ -203,23 +205,33 @@ def _write_disk_slot(
     usecols_key: tuple[str, ...] | None,
     frame: pd.DataFrame,
 ) -> None:
+    tmp_file: Path | None = None
     try:
-        slot_file.parent.mkdir(parents=True, exist_ok=True)
-        tmp_file = slot_file.with_name(
-            f".{slot_file.name}.{os.getpid()}.{threading.get_ident()}.tmp"
-        )
+        parent = slot_file.parent
+        ancestor = parent
+        while not ancestor.exists() and ancestor != ancestor.parent:
+            ancestor = ancestor.parent
+        if not ancestor.stat().st_mode & 0o222:
+            return
+        parent.mkdir(parents=True, exist_ok=True)
         payload = {
             "version": CACHE_SCHEMA_VERSION,
             "identity": identity,
             "usecols": usecols_key,
             "frame": frame,
         }
-        with tmp_file.open("wb") as handle:
+        with tempfile.NamedTemporaryFile(dir=parent, delete=False) as handle:
+            tmp_file = Path(handle.name)
             pickle.dump(payload, handle, protocol=pickle.HIGHEST_PROTOCOL)
         os.replace(tmp_file, slot_file)
+        tmp_file = None
     except OSError:
         # Read-only filesystem or permission issue: operate cleanly without disk persistence.
-        return
+        pass
+    finally:
+        if tmp_file is not None:
+            with suppress(OSError):
+                tmp_file.unlink(missing_ok=True)
 
 
 def read_panel_cached(
@@ -229,7 +241,7 @@ def read_panel_cached(
     cache_dir: Path | None = None,
     copy: bool = True,
 ) -> pd.DataFrame:
-    """Read ``panel_daily.csv`` with gate-safe ``(mtime_ns, size, sha_head_tail)`` caching.
+    """Read ``panel_daily.csv`` with a cache keyed by ``PanelFileIdentity``.
 
     Returns an exact ``pd.DataFrame`` matching ``pd.read_csv(path, usecols=...)``.
     When ``ATLAS20_DISABLE_PANEL_CACHE=1`` is set, delegates directly to
@@ -250,7 +262,7 @@ def read_panel_cached(
 
     mem_hit = _memory_get(identity, usecols_key)
     if mem_hit is not None:
-        return mem_hit.copy() if copy else mem_hit
+        return mem_hit.copy(deep=copy)
 
     resolved_cache_dir = Path(cache_dir) if cache_dir is not None else default_panel_cache_dir(target)
     slot_file = _slot_path(resolved_cache_dir, identity.resolved_path, usecols_key)
@@ -403,7 +415,9 @@ def fast_panel_last_day(
                     tail_text = handle.read().decode("utf-8", errors="strict")
                     tail_dates: list[date] = []
                     tail_monotonic = True
-                    if date_idx == 0 and '"' not in tail_text:
+                    coin_idx = header.index("coin_id") if "coin_id" in header else None
+                    last_coins: set[str] = set()
+                    if coin_idx is None and date_idx == 0 and '"' not in tail_text:
                         for line in tail_text.splitlines():
                             if not line:
                                 continue
@@ -429,10 +443,16 @@ def fast_panel_last_day(
                             if tail_dates and parsed < tail_dates[-1]:
                                 tail_monotonic = False
                                 break
+                            if coin_idx is not None:
+                                if not tail_dates or parsed != tail_dates[-1]:
+                                    last_coins.clear()
+                                if len(row) > coin_idx and row[coin_idx].strip():
+                                    last_coins.add(row[coin_idx].strip())
                             tail_dates.append(parsed)
                     if (
                         tail_monotonic
                         and tail_dates
+                        and (coin_idx is None or len(last_coins) >= 2)
                         and (not probes or probes[-1] <= tail_dates[0])
                     ):
                         return tail_dates[-1]

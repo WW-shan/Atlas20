@@ -7,6 +7,15 @@ import pandas as pd
 import pytest
 
 
+@pytest.mark.parametrize("bad_state", [[], {"BTCUSDT_mark": []}])
+def test_merge_rejects_malformed_shard_state(tmp_path: Path, bad_state: object) -> None:
+    from scripts.merge_bitget_derivatives_shards import _merge_state
+
+    (tmp_path / "state.json").write_text(json.dumps(bad_state))
+    with pytest.raises(ValueError, match="state.json"):
+        _merge_state([tmp_path])
+
+
 def _write_output_fixture(output_dir: Path) -> None:
     candles = output_dir / "candles"
     funding = output_dir / "funding"
@@ -115,6 +124,29 @@ def test_reconcile_merged_metadata_recomputes_stale_coverage(tmp_path: Path) -> 
         assert row["window_coverage"] == 1.0
         assert row["max_gap_hours"] == 1.0
     assert len(csv_coverage) == 2
+
+
+def test_second_window_must_include_its_first_hour_after_listing(tmp_path) -> None:
+    from scripts.merge_bitget_derivatives_shards import reconcile_merged_metadata
+
+    _write_output_fixture(tmp_path)
+    path = tmp_path / "candles" / "BTCUSDT_market.csv"
+    pd.read_csv(path).drop(index=3).to_csv(path, index=False)
+    reconcile_merged_metadata(tmp_path)
+    coverage = json.loads((tmp_path / "coverage.json").read_text())
+    assert all(row["partial_windows"] == 1 and row["complete_windows"] == 1 for row in coverage)
+
+
+def test_reconcile_rejects_off_hour_open_time(tmp_path) -> None:
+    from scripts.merge_bitget_derivatives_shards import reconcile_merged_metadata
+
+    _write_output_fixture(tmp_path)
+    path = tmp_path / "candles" / "BTCUSDT_market.csv"
+    frame = pd.read_csv(path)
+    frame.loc[0, "open_time"] = "2022-01-01T00:30:00Z"
+    frame.to_csv(path, index=False)
+    with pytest.raises(ValueError, match="open_time"):
+        reconcile_merged_metadata(tmp_path)
 
 
 def test_reconcile_merged_metadata_fails_when_a_state_series_has_no_file(

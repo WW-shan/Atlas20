@@ -26,6 +26,7 @@ def _settings(tmp_path) -> Settings:
     return Settings(
         db_url=f"sqlite:///{(tmp_path / 'run_one.sqlite').as_posix()}",
         report_root=tmp_path / "reports",
+        data_root=tmp_path / "data",
         project_root=Path(os.getcwd()),
         run_timeout_seconds=5,
         worker_poll_interval_seconds=0.01,
@@ -215,7 +216,8 @@ def test_run_one_failure_marks_status_failed_and_keeps_tmp(tmp_path, monkeypatch
     assert (tmp_path / "reports" / "app_runs" / "btk_0001.tmp").exists()
 
 
-def test_run_one_subprocess_entry_happy_path(tmp_path, worker_subprocess):
+def test_run_one_subprocess_entry_happy_path(tmp_path, worker_subprocess, monkeypatch):
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).resolve().parents[1] / "src"), prepend=os.pathsep)
     settings = _settings(tmp_path)
     engine = _engine(settings)
     _create_run(engine)

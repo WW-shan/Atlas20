@@ -749,3 +749,154 @@ def test_short_schedule_is_still_flattened_when_funding_truly_ends() -> None:
     assert signal_day in capped
     assert capped[signal_day].empty
     assert calendar[2] not in capped
+
+
+def _run_synthetic_l106(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    final_bar: str,
+    targets: dict[pd.Timestamp, pd.Series],
+    provisional: bool = True,
+    missing_market_bar: str | None = None,
+    panel_end: str = "2026-09-24",
+) -> Path:
+    """Use local hourly bars and a controlled sparse book for the report and replay path."""
+    import sys
+    from types import SimpleNamespace
+
+    from scripts import run_derivatives_shadow as runner
+
+    raw = tmp_path / "raw"
+    out = tmp_path / "out"
+    warm = tmp_path / "market-warmup"
+    (raw / "candles").mkdir(parents=True, exist_ok=True)
+    (warm / "candles").mkdir(parents=True, exist_ok=True)
+    pd.DataFrame([{"coin_id": "bitcoin", "bitget_symbol": "BTCUSDT"}]).to_csv(
+        raw / "symbol_map.csv", index=False
+    )
+    index = pd.date_range("2026-09-21", final_bar, freq="h", tz="UTC")
+    bars = pd.DataFrame(100.0, index=index, columns=["open", "high", "low", "close"])
+    bars.to_csv(raw / "candles/BTCUSDT_mark.csv", index_label="open_time")
+    if missing_market_bar:
+        bars = bars.drop(pd.Timestamp(missing_market_bar, tz="UTC"))
+    bars.to_csv(raw / "candles/BTCUSDT_market.csv", index_label="open_time")
+    bars.iloc[:1].to_csv(warm / "candles/BTCUSDT_market.csv", index_label="open_time")
+    days = pd.date_range("2026-01-01", panel_end)
+    market = SimpleNamespace(price=pd.DataFrame({"bitcoin": 100.0}, index=days))
+    monkeypatch.setattr(runner, "_load_market", lambda *a, **k: (None, market, pd.DataFrame(), days))
+    monkeypatch.setattr(runner, "build_l106_derivative_targets", lambda *a, **k: (targets, pd.DataFrame()))
+    audit = SimpleNamespace(passed=True, provenance={}, warnings=[], hard_failures=[])
+    monkeypatch.setattr(runner, "audit_derivatives_data", lambda *a, **k: audit)
+    monkeypatch.setattr(sys, "argv", [
+        "run_derivatives_shadow.py", "--trial-id", runner.L106_MINDOF_CANDIDATE_ID,
+        "--raw-dir", str(raw), "--market-raw-dir", str(raw), "--warmup-market-raw-dir", str(warm),
+        "--start-date", "2026-09-22", "--end-date", "2026-09-24", "--allow-stale",
+        "--require-market-fills", "--output-dir", str(out),
+        *(["--allow-final-provisional-fill"] if provisional else []),
+    ])
+    runner.main()
+    return out
+
+
+def test_shadow_manifest_binds_actual_warmup_and_execution_market_trees(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    out = _run_synthetic_l106(tmp_path, monkeypatch, final_bar="2026-09-25 01:00",
+                              targets={pd.Timestamp("2026-09-24", tz="UTC"): pd.Series({"bitcoin": 0.5})})
+    manifest = json.loads((out / "manifest.json").read_text())
+    assert manifest["market_raw_dir"] == str(tmp_path / "raw")
+    assert manifest["warmup_market_raw_dir"] == str(tmp_path / "market-warmup")
+    assert not manifest["final_execution_provisional"]
+    assert pd.read_csv(out / "oos_trades.csv")["timestamp"].tolist() == ["2026-09-25 01:00:00+00:00"]
+
+
+@pytest.mark.parametrize("final_bar", ["2026-09-24 23:00", "2026-09-25 00:00"])
+def test_prepare_keeps_latest_target_but_never_books_a_pre_signal_fill(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, final_bar: str,
+) -> None:
+    import json
+
+    out = _run_synthetic_l106(tmp_path, monkeypatch, final_bar=final_bar,
+                              targets={pd.Timestamp("2026-09-24", tz="UTC"): pd.Series({"bitcoin": 0.5})})
+    assert pd.read_csv(out / "oos_targets.csv")["target_weight"].tolist() == [0.5]
+    assert pd.read_csv(out / "oos_trades.csv").empty
+    assert pd.read_csv(out / "oos_daily.csv")["daily_return"].tolist() == [0.0, 0.0, 0.0]
+    manifest = json.loads((out / "manifest.json").read_text())
+    assert manifest["final_execution_deferred"] is True
+    assert manifest["final_execution_provisional"] is True
+    assert manifest["target_symbols"] == {"bitcoin": "BTCUSDT"}
+
+
+def test_shadow_missing_final_bar_without_explicit_permission_is_an_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with pytest.raises(SystemExit, match="mark"):
+        _run_synthetic_l106(tmp_path, monkeypatch, final_bar="2026-09-24 23:00", provisional=False,
+                            targets={pd.Timestamp("2026-09-24", tz="UTC"): pd.Series({"bitcoin": 0.5})})
+
+
+def test_earlier_market_fill_gap_cannot_use_provisional_final_bar_allowance(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with pytest.raises(ValueError, match="missing market candle for fill"):
+        _run_synthetic_l106(tmp_path, monkeypatch, final_bar="2026-09-24 23:00",
+                            missing_market_bar="2026-09-23 01:00", targets={
+                                pd.Timestamp("2026-09-22", tz="UTC"): pd.Series({"bitcoin": 0.5}),
+                                pd.Timestamp("2026-09-24", tz="UTC"): pd.Series(dtype=float),
+                            })
+
+
+def test_all_cash_l106_can_publish_without_any_target_events(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+
+    out = _run_synthetic_l106(tmp_path, monkeypatch, final_bar="2026-09-24 23:00", targets={})
+    assert pd.read_csv(out / "oos_targets.csv").empty
+    assert pd.read_csv(out / "oos_trades.csv").empty
+    assert json.loads((out / "manifest.json").read_text())["signal_end_date"] == "2026-09-24"
+    assert pd.read_csv(out / "oos_daily.csv")["daily_return"].tolist() == [0.0, 0.0, 0.0]
+
+
+def test_l106_does_not_stamp_a_stale_signal_panel_with_a_later_mark_date(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with pytest.raises(SystemExit, match="panel"):
+        _run_synthetic_l106(tmp_path, monkeypatch, final_bar="2026-09-25 01:00", panel_end="2026-09-23",
+                            targets={pd.Timestamp("2026-09-22", tz="UTC"): pd.Series({"bitcoin": 0.5})})
+
+
+def test_ledger_preservation_disallows_inserting_or_backdating_prior_events() -> None:
+    from scripts.run_derivatives_shadow import _preserve_existing_target_events
+
+    a, b, c = pd.date_range("2026-09-11", periods=3, tz="UTC")
+    existing = _shadow_targets({a: pd.Series({"bitcoin": 1.0}), c: pd.Series(dtype=float)})
+    extra = _shadow_targets({b: pd.Series({"ethereum": 0.3})})
+    with pytest.raises(ValueError, match="historical"):
+        _preserve_existing_target_events(existing, pd.concat([existing, extra], ignore_index=True))
+
+
+def test_ledger_preservation_accepts_csv_round_trip_datetimes() -> None:
+    from io import StringIO
+    from scripts.run_derivatives_shadow import _preserve_existing_target_events
+
+    day = pd.Timestamp("2026-09-22", tz="UTC")
+    rebuilt = _shadow_targets({day: pd.Series({"bitcoin": 0.3})})
+    old = pd.read_csv(StringIO(rebuilt.to_csv(index=False)))
+    assert _preserve_existing_target_events(old, rebuilt)[1] is False
+
+
+def test_sparse_oos_synthesizes_carry_only_without_cash_reset_or_locked_ledger():
+    from scripts.run_derivatives_shadow import _targets_executing_after
+
+    days = pd.date_range("2026-01-01", periods=7, tz="UTC")
+    targets = {days[0]: pd.Series({"BTC": .5}), days[6]: pd.Series(dtype=float)}
+    out = _targets_executing_after(targets, days[4])
+    assert list(out) == [days[3], days[6]]
+    assert out[days[3]].to_dict() == {"BTC": .5}
+    assert list(_targets_executing_after(targets, days[4], preserve_existing_target_events=True)) == [days[6]]
+    targets[days[2]] = pd.Series(dtype=float)
+    assert list(_targets_executing_after(targets, days[4])) == [days[6]]

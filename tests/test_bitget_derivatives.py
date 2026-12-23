@@ -375,6 +375,15 @@ def test_build_symbol_map_uses_the_latest_panel_row_regardless_of_file_order() -
     assert mapping.loc["the-open-network", "reason"] == "direct"
 
 
+def test_build_symbol_map_keeps_rebrand_when_date_and_timestamp_formats_mix() -> None:
+    panel = pd.DataFrame({
+        "date": ["2026-11-12", "2026-11-13T00:00:00+00:00"],
+        "coin_id": ["the-open-network"] * 2,
+        "symbol": ["TON", "GRAM"],
+    })
+    assert build_symbol_map(panel, []).iloc[0]["panel_symbol"] == "GRAM"
+
+
 def test_build_symbol_map_uses_the_known_gram_rebrand_alias() -> None:
     panel = pd.DataFrame(
         {
@@ -598,6 +607,401 @@ def test_candle_merge_rejects_conflicting_duplicate_values() -> None:
         _merge_candles(existing, refreshed)
 
 
+@pytest.mark.parametrize("bad", ["empty", "duplicate"])
+def test_unusable_contract_response_keeps_previous_map_and_snapshot(tmp_path, monkeypatch, bad):
+    from scripts import download_bitget_derivatives_data as downloader
+
+    class _Client:
+        def __init__(self, **_kwargs):
+            pass
+
+        def fetch_contracts(self):
+            contract = {
+                "symbol": "BTCUSDT", "baseCoin": "BTC", "quoteCoin": "USDT",
+                "symbolType": "perpetual", "symbolStatus": "normal", "fundInterval": "8",
+            }
+            return [] if bad == "empty" else [contract, dict(contract, symbol="btcusdt")]
+
+    panel = tmp_path / "panel.csv"
+    panel.write_text("coin_id,symbol\nbitcoin,BTC\n")
+    previous = [tmp_path / "contracts.json", tmp_path / "symbol_map.csv"]
+    for path in previous:
+        path.write_text("previous")
+    monkeypatch.setattr(downloader, "BitgetClient", _Client)
+    monkeypatch.setattr(downloader.sys, "argv", [
+        "download", "--output-dir", str(tmp_path), "--panel", str(panel), "--skip-funding", "--funding-only",
+    ])
+    with pytest.raises(SystemExit, match="contract"):
+        downloader.main()
+    assert all(path.read_text() == "previous" for path in previous)
+    assert not (tmp_path / "contract_snapshots").exists()
+
+
+@pytest.mark.parametrize("fetch", ["error", "success", "unreadable-cache"])
+def test_incremental_candle_refresh_preserves_history_on_force_or_parse_failure(
+    tmp_path, monkeypatch, fetch: str
+) -> None:
+    from scripts import download_bitget_derivatives_data as downloader
+
+    class _Client:
+        request_count = 0
+
+        def __init__(self, **_kwargs):
+            pass
+
+        def fetch_contracts(self):
+            return [{
+                "symbol": "BTCUSDT", "baseCoin": "BTC", "quoteCoin": "USDT",
+                "symbolType": "perpetual", "symbolStatus": "normal", "fundInterval": "8",
+            }]
+
+        def fetch_history_candles(self, symbol, candle_type, start, end):
+            if fetch == "error":
+                raise RuntimeError("API temporarily unavailable")
+            return candle_frame([_row("2026-01-03T00:00:00Z")])
+
+    panel = tmp_path / "panel.csv"
+    pd.DataFrame([{"coin_id": "bitcoin", "symbol": "BTC"}]).to_csv(panel, index=False)
+    path = tmp_path / "candles" / "BTCUSDT_mark.csv"
+    path.parent.mkdir()
+    candle_frame([_row("2026-01-01T00:00:00Z")]).to_csv(path, index=False)
+    if fetch == "unreadable-cache":
+        path.write_text(path.read_text() + '"unfinished,record')
+    before = path.read_bytes()
+    monkeypatch.setattr(downloader, "BitgetClient", _Client)
+    monkeypatch.setattr(downloader.sys, "argv", [
+        "download", "--output-dir", str(tmp_path), "--panel", str(panel),
+        "--start", "2026-01-03", "--end", "2026-01-04", "--types", "mark",
+        "--skip-funding", "--max-workers", "1",
+        *([] if fetch == "unreadable-cache" else ["--force"]),
+    ])
+    if fetch == "unreadable-cache":
+        with pytest.raises(ValueError, match="cached candles"):
+            downloader.main()
+    else:
+        downloader.main()
+    if fetch == "success":
+        assert pd.to_datetime(pd.read_csv(path)["open_time"], utc=True).tolist() == [
+            pd.Timestamp("2026-01-01T00:00:00Z"), pd.Timestamp("2026-01-03T00:00:00Z")
+        ]
+    else:
+        assert path.read_bytes() == before
+
+
+def test_downloader_rejects_unreadable_cached_funding_before_rolling_refresh(tmp_path) -> None:
+    from scripts.download_bitget_derivatives_data import _download_funding
+
+    class _Client:
+        def fetch_funding_history(self, symbol):
+            return pd.DataFrame([{
+                "symbol": symbol, "funding_time": "2026-01-03T00:00:00Z", "funding_rate": 0.0001
+            }])
+
+    path = tmp_path / "funding" / "bitcoin.csv"
+    path.parent.mkdir()
+    path.write_text('symbol,funding_time,funding_rate\nBTCUSDT,2025-01-01,0.0005\n"unfinished')
+    before = path.read_bytes()
+    mapping = pd.DataFrame([{"coin_id": "bitcoin", "bitget_symbol": "BTCUSDT", "fund_interval": 8}])
+    with pytest.raises(ValueError, match="cached funding"):
+        _download_funding(_Client(), mapping, tmp_path, force=False)
+    assert path.read_bytes() == before
+
+
+class _RollingFundingSession:
+    """Exercise the real history paginator and current-rate fallback offline."""
+
+    def __init__(self, times: pd.DatetimeIndex, *, rate: str = "0.0001") -> None:
+        self.times = times
+        self.rate = rate
+        self.pages: list[int] = []
+
+    @property
+    def now(self) -> pd.Timestamp:
+        return self.times[-1] + pd.Timedelta(minutes=18)
+
+    def get(self, url, params, timeout):
+        symbol = params["symbol"]
+        if url.endswith("/history-fund-rate"):
+            page = int(params["pageNo"])
+            self.pages.append(page)
+            size = int(params["pageSize"])
+            times = self.times[::-1][(page - 1) * size : page * size]
+            data = [
+                {"symbol": symbol, "fundingTime": stamp.value // 1_000_000, "fundingRate": self.rate}
+                for stamp in times
+            ]
+        else:
+            assert url.endswith("/current-fund-rate")
+            data = [{
+                "symbol": symbol, "fundingRateInterval": "8", "lastFundingRate": self.rate,
+                "nextUpdate": (self.times[-1] + pd.Timedelta(hours=8)).value // 1_000_000,
+            }]
+        return _FakeResponse({"code": "00000", "requestTime": self.now.value // 1_000_000, "data": data})
+
+
+@pytest.mark.parametrize("lost", ["head", "middle", "file", "empty", "unreadable", "none"])
+def test_funding_refresh_restores_committed_history_before_publishing(tmp_path, lost: str) -> None:
+    from scripts.download_bitget_derivatives_data import _download_funding
+
+    times = pd.date_range("2026-09-01T00:00Z", periods=206, freq="8h")
+    session = _RollingFundingSession(times[:-1])
+    mapping = pd.DataFrame([{"coin_id": "bitcoin", "bitget_symbol": "BTCUSDT", "fund_interval": 8}])
+    _download_funding(_client(session), mapping, tmp_path, force=False, now=session.now)
+    path = tmp_path / "funding" / "bitcoin.csv"
+    if lost == "file":
+        path.unlink()
+    elif lost == "empty":
+        path.write_bytes(b"")
+    elif lost == "unreadable":
+        path.write_bytes(path.read_bytes()[:200] + b'"unfinished')
+    elif lost != "none":
+        pd.read_csv(path).drop(index=0 if lost == "head" else 5).to_csv(path, index=False)
+
+    session = _RollingFundingSession(times)
+    manifest = _download_funding(_client(session), mapping, tmp_path, force=False, now=session.now)
+
+    assert pd.to_datetime(pd.read_csv(path)["funding_time"], utc=True).tolist() == times.tolist()
+    assert manifest["bitcoin"]["rows"] == len(times)
+    assert manifest["bitcoin"]["first"] == str(times[0])
+    assert manifest["bitcoin"]["last"] == str(times[-1])
+    if lost == "none":
+        assert session.pages == [1]
+    else:
+        assert len(session.pages) >= 3
+    entry = json.loads((tmp_path / "funding_publication.json").read_text())["assets"]["bitcoin"]
+    assert entry["funding_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+@pytest.mark.parametrize("lost", ["head", "middle", "file", "empty", "header-only", "changed-rate"])
+@pytest.mark.parametrize("force", [False, True])
+def test_unrecoverable_funding_history_isolated_with_previous_evidence(tmp_path, lost: str, force: bool) -> None:
+    from scripts.download_bitget_derivatives_data import _download_funding
+
+    times = pd.date_range("2026-09-01T00:00Z", periods=206, freq="8h")
+    session = _RollingFundingSession(times[:-1])
+    mapping = pd.DataFrame([
+        {"coin_id": "ethereum", "bitget_symbol": "ETHUSDT", "fund_interval": 8},
+        {"coin_id": "bitcoin", "bitget_symbol": "BTCUSDT", "fund_interval": 8},
+    ])
+    _download_funding(_client(session), mapping, tmp_path, force=False, now=session.now)
+    path = tmp_path / "funding" / "bitcoin.csv"
+    if lost == "file":
+        path.unlink()
+    elif lost == "empty":
+        path.write_bytes(b"")
+    elif lost == "header-only":
+        pd.read_csv(path, nrows=0).to_csv(path, index=False)
+    elif lost == "changed-rate":
+        path.write_bytes(path.read_bytes().replace(b"0.0001", b"0.0009", 1))
+    else:
+        pd.read_csv(path).drop(index=0 if lost == "head" else 5).to_csv(path, index=False)
+    before = {item: item.read_bytes() for item in tmp_path.rglob("*") if item.is_file()}
+    # A newer settlement cannot compensate for a lost historical row. The
+    # original hash/window must survive a second unsuccessful repair.
+    session = _RollingFundingSession(times[10:])
+    for _ in range(2):
+        manifest = _download_funding(_client(session), mapping, tmp_path, force=force, now=session.now)
+        assert "funding history" in manifest["bitcoin"]["refresh_error"]
+        assert manifest["bitcoin"]["refresh_error_kind"] == "history_recovery"
+        assert manifest["bitcoin"]["first"] == str(times[0])
+        assert manifest["ethereum"]["last"] == str(times[-1])
+        assert (path.read_bytes() if path.exists() else None) == before.get(path)
+        publication = tmp_path / "funding_publication.json"
+        assert (json.loads(publication.read_text())["assets"]["bitcoin"]
+                == json.loads(before[publication])["assets"]["bitcoin"])
+
+
+def test_funding_refresh_can_restore_a_changed_rate_only_with_prior_proof(tmp_path) -> None:
+    from scripts.download_bitget_derivatives_data import _download_funding
+
+    times = pd.date_range("2026-09-01T00:00Z", periods=206, freq="8h")
+    session = _RollingFundingSession(times[:-1])
+    mapping = pd.DataFrame([{"coin_id": "bitcoin", "bitget_symbol": "BTCUSDT", "fund_interval": 8}])
+    _download_funding(_client(session), mapping, tmp_path, force=False, now=session.now)
+    path = tmp_path / "funding" / "bitcoin.csv"
+    trusted = path.read_bytes()
+    path.write_bytes(trusted.replace(b"0.0001", b"0.0009", 1))
+    session = _RollingFundingSession(times)
+    _download_funding(_client(session), mapping, tmp_path, force=False, now=session.now)
+    assert path.read_bytes().startswith(trusted)
+    assert len(pd.read_csv(path)) == len(times)
+
+
+def test_funding_retries_can_recover_from_an_interrupted_publication(tmp_path) -> None:
+    from scripts.download_bitget_derivatives_data import _download_funding
+
+    times = pd.date_range("2026-09-01T00:00Z", periods=206, freq="8h")
+    mapping = pd.DataFrame([{"coin_id": "bitcoin", "bitget_symbol": "BTCUSDT", "fund_interval": 8}])
+    session = _RollingFundingSession(times[:-1])
+    _download_funding(_client(session), mapping, tmp_path, force=False, now=session.now)
+    path = tmp_path / "funding" / "bitcoin.csv"
+    # The CSV was committed just before the process stopped. The new row is
+    # available remotely, while the oldest rows have left the venue's window.
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(f"BTCUSDT,{times[-1]},0.0001\n")
+    session = _RollingFundingSession(times[10:])
+    manifest = _download_funding(_client(session), mapping, tmp_path, force=False, now=session.now)
+    assert manifest["bitcoin"]["rows"] == len(times)
+    entry = json.loads((tmp_path / "funding_publication.json").read_text())["assets"]["bitcoin"]
+    assert entry["funding_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def test_funding_recovery_checks_original_window_when_venue_history_expands(tmp_path) -> None:
+    from scripts.download_bitget_derivatives_data import _download_funding
+
+    times = pd.date_range("2026-09-01T00:00Z", periods=206, freq="8h")
+    mapping = pd.DataFrame([{"coin_id": "bitcoin", "bitget_symbol": "BTCUSDT", "fund_interval": 8}])
+    session = _RollingFundingSession(times[5:-1])
+    _download_funding(_client(session), mapping, tmp_path, force=False, now=session.now)
+    path = tmp_path / "funding" / "bitcoin.csv"
+    pd.read_csv(path).drop(index=0).to_csv(path, index=False)
+    session = _RollingFundingSession(times)
+    manifest = _download_funding(_client(session), mapping, tmp_path, force=False, now=session.now)
+    assert manifest["bitcoin"]["first"] == str(times[0])
+    assert manifest["bitcoin"]["rows"] == len(times)
+    assert pd.to_datetime(pd.read_csv(path)["funding_time"], utc=True).tolist() == times.tolist()
+
+
+def test_funding_recovery_does_not_replace_missing_history_with_current_rate(tmp_path) -> None:
+    from scripts.download_bitget_derivatives_data import _download_funding
+
+    times = pd.date_range("2026-09-01T00:00Z", periods=3, freq="8h")
+    mapping = pd.DataFrame([{"coin_id": "bitcoin", "bitget_symbol": "BTCUSDT", "fund_interval": 8}])
+    session = _RollingFundingSession(times[:-1])
+    _download_funding(_client(session), mapping, tmp_path, force=False, now=session.now)
+    path = tmp_path / "funding" / "bitcoin.csv"
+    pd.read_csv(path).drop(index=0).to_csv(path, index=False)
+    before = {item: item.read_bytes() for item in tmp_path.rglob("*") if item.is_file()}
+
+    class _UnavailableHistory(_RollingFundingSession):
+        def get(self, url, params, timeout):
+            if url.endswith("/history-fund-rate"):
+                raise RuntimeError("history temporarily unavailable")
+            return super().get(url, params, timeout)
+
+    session = _UnavailableHistory(times)
+    manifest = _download_funding(_client(session), mapping, tmp_path, force=False, now=session.now)
+    assert "funding history" in manifest["bitcoin"]["refresh_error"]
+    assert path.read_bytes() == before[path]
+
+
+@pytest.mark.parametrize("raw", ["{", "[]"])
+def test_corrupt_funding_manifest_cannot_be_overwritten_by_a_rolling_download(tmp_path, raw: str) -> None:
+    from scripts.download_bitget_derivatives_data import _download_funding
+
+    path = tmp_path / "funding_manifest.json"
+    path.write_text(raw)
+    session = _RollingFundingSession(pd.date_range("2026-11-01T00:00Z", periods=2, freq="8h"))
+    mapping = pd.DataFrame([{"coin_id": "bitcoin", "bitget_symbol": "BTCUSDT", "fund_interval": 8}])
+    with pytest.raises(ValueError, match="funding manifest"):
+        _download_funding(_client(session), mapping, tmp_path, force=False, now=session.now)
+    assert path.read_text() == raw
+    assert session.pages == []
+
+
+@pytest.mark.parametrize("bad", ["wrong-symbol", "future", "invalid-rate"])
+def test_current_funding_fallback_cannot_install_an_invalid_settlement(
+    tmp_path, bad: str
+) -> None:
+    from scripts.download_bitget_derivatives_data import _download_funding
+
+    now = pd.Timestamp("2026-11-14T00:18Z")
+    class _Client:
+        last_request_time_ms = int(now.timestamp() * 1000)
+
+        def fetch_funding_history(self, symbol):
+            raise RuntimeError("history endpoint unavailable")
+
+        def fetch_current_funding(self, symbol):
+            hour = 16 if bad == "future" else 8
+            return {
+                "symbol": "ETHUSDT" if bad == "wrong-symbol" else symbol,
+                "fundingRateInterval": "8",
+                "lastFundingRate": "0.99" if bad == "invalid-rate" else "0.0002",
+                "nextUpdate": str(int(now.normalize().replace(hour=hour).timestamp() * 1000)),
+            }
+
+    path = tmp_path / "funding" / "bitcoin.csv"
+    path.parent.mkdir()
+    path.write_text("symbol,funding_time,funding_rate\nBTCUSDT,2026-11-13T16:00Z,0.0001\n")
+    before = path.read_bytes()
+    mapping = pd.DataFrame([{"coin_id": "bitcoin", "bitget_symbol": "BTCUSDT", "fund_interval": 8}])
+    manifest = _download_funding(_Client(), mapping, tmp_path, force=True, now=now)
+    assert path.read_bytes() == before
+    assert "refresh_error" in manifest["bitcoin"]
+    publication = json.loads((tmp_path / "funding_publication.json").read_text())
+    assert "bitcoin" not in publication["assets"]
+
+
+@pytest.mark.parametrize("bad", ["missing-symbol", "future", "invalid-rate"])
+def test_invalid_history_cannot_replace_a_known_funding_cache(tmp_path, bad: str) -> None:
+    from scripts.download_bitget_derivatives_data import _download_funding
+
+    now = pd.Timestamp("2026-11-14T00:18Z")
+
+    class _Client:
+        last_request_time_ms = int(now.timestamp() * 1000)
+
+        def fetch_funding_history(self, symbol):
+            frame = pd.DataFrame([{
+                "symbol": symbol,
+                "funding_time": "2026-11-14T08:00Z" if bad == "future" else "2026-11-14T00:00Z",
+                "funding_rate": -0.99 if bad == "invalid-rate" else 0.0002,
+            }])
+            return frame.drop(columns="symbol") if bad == "missing-symbol" else frame
+
+    path = tmp_path / "funding" / "bitcoin.csv"
+    path.parent.mkdir()
+    path.write_text("symbol,funding_time,funding_rate\nBTCUSDT,2026-11-13T16:00Z,0.0001\n")
+    before = path.read_bytes()
+    mapping = pd.DataFrame([{"coin_id": "bitcoin", "bitget_symbol": "BTCUSDT", "fund_interval": 8}])
+    manifest = _download_funding(_Client(), mapping, tmp_path, force=True, now=now)
+    assert path.read_bytes() == before
+    assert "refresh_error" in manifest["bitcoin"]
+    publication = json.loads((tmp_path / "funding_publication.json").read_text())
+    assert "bitcoin" not in publication["assets"]
+
+
+def test_refresh_cannot_attest_a_cached_tail_absent_from_both_venue_responses(tmp_path) -> None:
+    from scripts.download_bitget_derivatives_data import _download_funding
+
+    now = pd.Timestamp("2026-11-14T00:18Z")
+    class _Client:
+        last_request_time_ms = int(now.timestamp() * 1000)
+
+        def fetch_funding_history(self, symbol):
+            return pd.DataFrame([{
+                "symbol": symbol, "funding_time": "2026-11-13T16:00Z", "funding_rate": 0.0001,
+            }])
+
+        def fetch_current_funding(self, symbol):
+            return {
+                "symbol": symbol, "fundingRateInterval": "8", "lastFundingRate": "0.0001",
+                "nextUpdate": str(int(now.normalize().timestamp() * 1000)),
+            }
+
+    path = tmp_path / "funding" / "bitcoin.csv"
+    path.parent.mkdir()
+    path.write_text("symbol,funding_time,funding_rate\nBTCUSDT,2026-11-14T00:00Z,0.0002\n")
+    mapping = pd.DataFrame([{"coin_id": "bitcoin", "bitget_symbol": "BTCUSDT", "fund_interval": 8}])
+    manifest = _download_funding(_Client(), mapping, tmp_path, force=False, now=now)
+    publication = json.loads((tmp_path / "funding_publication.json").read_text())
+    assert "bitcoin" not in publication["assets"]
+    assert "refresh_error" in manifest["bitcoin"]
+
+
+def test_missing_symbol_on_one_funding_row_cannot_be_filled_from_another() -> None:
+    from scripts.download_bitget_derivatives_data import _normalise_funding_frame
+
+    frame = pd.DataFrame({
+        "symbol": ["BTCUSDT", None],
+        "funding_time": ["2026-11-13T16:00Z", "2026-11-14T00:00Z"],
+        "funding_rate": [0.0001, -0.0002],
+    })
+    with pytest.raises(ValueError, match="symbol"):
+        _normalise_funding_frame(frame, symbol="BTCUSDT", label="cached bitcoin")
+
+
 def test_candle_merge_accepts_a_decimal_equivalent_float_round_trip() -> None:
     from scripts.download_bitget_derivatives_data import _merge_candles
 
@@ -650,8 +1054,19 @@ def test_cached_page_boundary_gap_is_refetched_not_treated_as_final() -> None:
     assert _cached_window_needs_refetch("complete", "partial") is True
     assert _cached_window_needs_refetch("partial", "partial") is True
     assert _cached_window_needs_refetch("complete", "missing") is True
+    assert _cached_window_needs_refetch("partial", "missing") is True
     assert _cached_window_needs_refetch("complete", "complete") is False
     assert _cached_window_needs_refetch("missing", "missing") is False
+
+
+def test_window_status_rejects_duplicate_hours_and_empty_subranges() -> None:
+    from scripts.download_bitget_derivatives_data import _window_status
+
+    start = pd.Timestamp("2026-10-15T00:00:00Z")
+    end = start + pd.Timedelta(hours=2)
+    frame = pd.DataFrame({"open_time": [start, start, start + pd.Timedelta(hours=1)]})
+    assert _window_status(frame, start, end) == ("partial", 2)
+    assert _window_status(frame, end, end + pd.Timedelta(hours=2)) == ("missing", 2)
 
 
 def test_window_status_requires_the_exact_hourly_grid_not_only_row_count() -> None:
@@ -2040,3 +2455,231 @@ def test_fetch_funding_history_rejects_non_descending_timestamps_when_early_stop
             max_pages=5,
             stop_before_timestamp=cutoff,
         )
+
+
+@pytest.mark.parametrize("start", [1, 3])
+def test_funding_rebrand_archives_original_evidence_and_resets_symbol(tmp_path, start: int) -> None:
+    from scripts.download_bitget_derivatives_data import _download_funding
+
+    times = pd.date_range("2026-09-01T00:00Z", periods=5, freq="8h")
+    mapping = pd.DataFrame([{"coin_id": "token", "bitget_symbol": "OLDUSDT", "fund_interval": 8}])
+    original = _download_funding(_client(_RollingFundingSession(times[:3])), mapping, tmp_path, force=False, now=times[2])
+    path = tmp_path / "funding" / "token.csv"
+    old = path.read_bytes()
+    publication = tmp_path / "funding_publication.json"
+    old_entry = json.loads(publication.read_text())["assets"]["token"]
+    mapping.loc[0, "bitget_symbol"] = "NEWUSDT"
+    session = _RollingFundingSession(times[start:], rate="0.00015")
+    manifest = _download_funding(_client(session), mapping, tmp_path, force=False, now=session.now)
+    archive = path.parent / "archive"
+    assert (archive / "token_OLDUSDT.csv").read_bytes() == old
+    assert json.loads((archive / "token_OLDUSDT.json").read_text()) == {
+        "manifest": original["token"], "publication": old_entry,
+    }
+    active = pd.read_csv(path)
+    assert pd.to_datetime(active["funding_time"], utc=True).tolist() == times[start:].tolist()
+    assert active["symbol"].eq("NEWUSDT").all()
+    assert active["funding_rate"].eq(0.00015).all()
+    assert manifest["token"]["first"] == str(times[start])
+    assert manifest["token"]["rows"] == len(active)
+    entry = json.loads(publication.read_text())["assets"]["token"]
+    assert entry["symbol"] == "NEWUSDT"
+    assert entry["funding_sha256"] == hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_funding_gap_retry_preserves_verified_rates_on_overlapping_page(tmp_path, force: bool) -> None:
+    from scripts.download_bitget_derivatives_data import _download_funding, _funding_settlement_gaps
+
+    class HistoryOutage(_RollingFundingSession):
+        def get(self, url, params, timeout):
+            if url.endswith("/history-fund-rate"):
+                return _FakeResponse({}, status_code=502)
+            return super().get(url, params, timeout)
+
+    class PartialHistory(_RollingFundingSession):
+        def get(self, url, params, timeout):
+            if url.endswith("/history-fund-rate"):
+                # Only 16:00 has returned. The 08:00 settlement is still missing.
+                return _RollingFundingSession(self.times[-2:-1]).get(url, params, timeout)
+            return super().get(url, params, timeout)
+
+    times = pd.date_range(end="2026-12-23T00:00Z", periods=16, freq="8h")
+    mapping = pd.DataFrame([{
+        "coin_id": "near", "bitget_symbol": "NEARUSDT", "fund_interval": 8, "contract_status": "normal",
+    }])
+    seed = _RollingFundingSession(times[:-3])
+    _download_funding(_client(seed), mapping, tmp_path, force=False, now=seed.now)
+    path = tmp_path / "funding" / "near.csv"
+    before = path.read_bytes()
+    for outage in (HistoryOutage(times, rate="0.00015"), PartialHistory(times, rate="0.00015")):
+        failed = _download_funding(_client(outage), mapping, tmp_path, force=False, now=outage.now)
+        assert "gap" in failed["near"]["refresh_error"]
+        assert path.read_bytes() == before
+        assert _funding_settlement_gaps(mapping, tmp_path, cutoff=times[-1]) == ["near"]
+
+    retry = _RollingFundingSession(times[-10:], rate="0.00015")
+    manifest = _download_funding(_client(retry), mapping, tmp_path, force=force, now=retry.now)
+    assert "refresh_error" not in manifest["near"]
+    assert path.read_bytes().startswith(before)
+    active = pd.read_csv(path)
+    assert pd.to_datetime(active["funding_time"], utc=True).tolist() == times.tolist()
+    assert active["funding_rate"].tail(3).tolist() == [0.00015] * 3
+    assert _funding_settlement_gaps(mapping, tmp_path, cutoff=times[-1]) == []
+
+
+@pytest.mark.parametrize("damage", ["conflicting-overlap", "unreadable"])
+def test_expired_funding_recovery_is_per_coin_without_publication(tmp_path, damage: str) -> None:
+    from scripts.download_bitget_derivatives_data import _download_funding
+
+    times = pd.date_range(end="2026-12-23T00:00Z", periods=310, freq="8h")
+    path = tmp_path / "funding" / "legacy.csv"
+    path.parent.mkdir()
+    pd.DataFrame({
+        "symbol": "OLDUSDT", "funding_time": times[1:-3], "funding_rate": 0.0001,
+    }).to_csv(path, index=False)
+    if damage == "unreadable":
+        path.write_bytes(path.read_bytes() + b'"unfinished')
+    before = path.read_bytes()
+    prior = {"symbol": "OLDUSDT", "rows": len(times) - 3, "first": str(times[0]), "last": str(times[-4])}
+    (tmp_path / "funding_manifest.json").write_text(json.dumps({"legacy": prior}))
+    mapping = pd.DataFrame([
+        {"coin_id": "legacy", "bitget_symbol": "OLDUSDT", "fund_interval": 8},
+        {"coin_id": "bitcoin", "bitget_symbol": "BTCUSDT", "fund_interval": 8},
+    ])
+    session = _RollingFundingSession(times[-10:], rate="0.00015")
+    manifest = _download_funding(_client(session), mapping, tmp_path, force=False, now=session.now, max_workers=1)
+    assert manifest["legacy"]["refresh_error_kind"] == "history_recovery"
+    assert prior.items() <= manifest["legacy"].items()
+    assert path.read_bytes() == before
+    assert manifest["bitcoin"]["last"] == str(times[-1])
+    assert pd.read_csv(path.parent / "bitcoin.csv")["symbol"].tolist() == ["BTCUSDT"] * 10
+    assert set(json.loads((tmp_path / "funding_publication.json").read_text())["assets"]) == {"bitcoin"}
+
+
+def test_funding_fallback_cannot_jump_over_missing_settlement_and_poll_finds_interior_holes(tmp_path) -> None:
+    from scripts.download_bitget_derivatives_data import _download_funding, _funding_settlement_gaps
+
+    class Lagged(_RollingFundingSession):
+        def get(self, url, params, timeout):
+            if url.endswith("/history-fund-rate"):
+                return _RollingFundingSession(self.times[:-2]).get(url, params, timeout)
+            return super().get(url, params, timeout)
+
+    times = pd.date_range("2026-09-01T00:00Z", periods=16, freq="8h")
+    mapping = pd.DataFrame([{"coin_id": "token", "bitget_symbol": "TUSDT", "fund_interval": 8, "contract_status": "normal"}])
+    _download_funding(_client(_RollingFundingSession(times[:-2])), mapping, tmp_path, force=False, now=times[-3])
+    path = tmp_path / "funding" / "token.csv"
+    before = path.read_bytes()
+    manifest = _download_funding(_client(Lagged(times)), mapping, tmp_path, force=True, now=times[-1])
+    assert "gap" in manifest["token"]["refresh_error"]
+    assert path.read_bytes() == before
+    _download_funding(_client(_RollingFundingSession(times)), mapping, tmp_path, force=True, now=times[-1])
+    complete = pd.read_csv(path)
+    for missed, expected in [(2, []), (8, []), (9, ["token"]), (12, ["token"]), (14, ["token"]), (15, ["token"])]:
+        complete.drop(index=missed).to_csv(path, index=False)
+        assert _funding_settlement_gaps(mapping, tmp_path, cutoff=times[-1]) == expected
+
+
+@pytest.mark.parametrize("flag", [" Yes ", True, 1, "TRUE", "1", "yes"])
+def test_rwa_cannot_win_a_ticker_collision(flag) -> None:
+    from atlas20.derivatives.mapping import is_rwa_contract
+    from scripts.audit_venue_symbols import _contract_issues
+
+    panel = pd.DataFrame([{"coin_id": "adi-token", "symbol": "ADI"}])
+    coin = dict(baseCoin="ADI", quoteCoin="USDT", symbolStatus="normal", symbolType="perpetual",
+                symbol="ADICRYPTOUSDT", openTime=1, isRwa="NO")
+    stock = dict(coin, symbol="ADIUSDT", openTime=2, isRwa=flag)
+    assert is_rwa_contract(stock) and is_rwa_contract({"type": "tokenized_stock"})
+    assert not is_rwa_contract(coin)
+    assert build_symbol_map(panel, [coin, stock]).iloc[0].bitget_symbol == "ADICRYPTOUSDT"
+    excluded = build_symbol_map(panel, [stock]).iloc[0]
+    assert not excluded.bitget_symbol and "RWA" in excluded.reason
+    assert any("RWA" in issue for issue in _contract_issues(stock, "ADIUSDT", required_leverage=4))
+
+
+def test_unrecoverable_funding_does_not_consume_publication_wait_budget(tmp_path) -> None:
+    from scripts.download_bitget_derivatives_data import _wait_for_live_funding_settlement
+
+    mapping = pd.DataFrame([dict(coin_id='legacy', bitget_symbol='OLDUSDT', fund_interval=8, contract_status='normal')])
+    (tmp_path / 'funding_manifest.json').write_text(json.dumps({
+        'legacy': {'symbol': 'OLDUSDT', 'refresh_error': 'cannot restore hash', 'refresh_error_kind': 'history_recovery'},
+    }))
+    cutoff = pd.Timestamp('2026-12-22', tz='UTC')
+    assert _wait_for_live_funding_settlement(
+        _client(_RollingFundingSession(pd.DatetimeIndex([cutoff]))), mapping, tmp_path,
+        cutoff=cutoff, max_wait_seconds=60, poll_seconds=10,
+        sleep_fn=lambda _: pytest.fail('waiting cannot restore expired history'),
+    ) == []
+
+
+def test_interrupted_rebrand_does_not_archive_new_history_as_old(tmp_path, monkeypatch) -> None:
+    from scripts import download_bitget_derivatives_data as downloader
+
+    times = pd.date_range('2026-09-01T00:00Z', periods=6, freq='8h')
+    mapping = pd.DataFrame([dict(coin_id='token', bitget_symbol='OLDUSDT', fund_interval=8)])
+    downloader._download_funding(_client(_RollingFundingSession(times[:2])), mapping, tmp_path, force=False, now=times[1])
+    mapping.loc[0, 'bitget_symbol'] = 'NEWUSDT'
+    write = downloader._write_csv_atomic
+
+    def interrupt(frame, path):
+        write(frame, path)
+        raise OSError('interrupted after new CSV')
+
+    with monkeypatch.context() as patch:
+        patch.setattr(downloader, '_write_csv_atomic', interrupt)
+        with pytest.raises(OSError, match='interrupted'):
+            downloader._download_funding(_client(_RollingFundingSession(times[2:5])), mapping, tmp_path, force=True, now=times[4])
+
+    class Offline(_RollingFundingSession):
+        def get(self, url, params, timeout):
+            return _FakeResponse({}, status_code=502)
+
+    # The old publication is still on disk, but the CSV belongs to NEWUSDT.
+    failed = downloader._download_funding(_client(Offline(times)), mapping, tmp_path, force=False, now=times[-1])
+    assert failed["token"]["symbol"] == "NEWUSDT"
+    assert "refresh_error" in failed["token"]
+    assert "token" not in json.loads((tmp_path / "funding_publication.json").read_text())["assets"]
+    downloader._download_funding(_client(_RollingFundingSession(times[4:])), mapping, tmp_path, force=True, now=times[-1])
+    root = tmp_path / 'funding'
+    assert pd.read_csv(root / 'token.csv')['symbol'].tolist() == ['NEWUSDT'] * 4
+    assert [p.name for p in (root / 'archive').glob('*.csv')] == ['token_OLDUSDT.csv']
+
+
+@pytest.mark.parametrize("hours", [4, 8])
+def test_recent_funding_tightening_preserves_old_grid(hours):
+    from scripts.download_bitget_derivatives_data import _missing_recent_settlements
+
+    past = pd.date_range(end="2026-12-12T08:00Z", periods=7, freq=f"{hours}h")
+    times = past.append(pd.date_range("2026-12-12T09:00Z", periods=8, freq="h"))
+    for missing in (None, -1, -3, -9):
+        history = times if missing is None else times.delete(missing)
+        assert _missing_recent_settlements(
+            pd.Series(history), cutoff=times[-1], expected_last=times[-1], step=pd.Timedelta(hours=1),
+        ) == (missing is not None)
+
+
+def test_historical_interval_at_first_gap_and_loosening():
+    from atlas20.derivatives.funding_cadence import effective_historical_interval_hours
+
+    times = pd.to_datetime(["2026-12-12T06:00Z", "2026-12-12T07:00Z", "2026-12-12T08:00Z", "2026-12-12T12:00Z"])
+    assert effective_historical_interval_hours(times[:3], 2, declared_interval_hours=4) == 1
+    # A signal at 08:00 must not see the subsequent 12:00 settlement.
+    assert effective_historical_interval_hours(times, 2, declared_interval_hours=4) == 1
+    assert effective_historical_interval_hours(times, 3, declared_interval_hours=4) == 4
+    assert effective_historical_interval_hours(times[-2:], 1, declared_interval_hours=1) == 4
+
+
+def test_held_asset_accepts_first_four_hour_settlement_after_hourly_funding() -> None:
+    from atlas20.derivatives.engine import DerivativeBacktestConfig, run_derivative_backtest
+
+    hours = pd.date_range("2026-12-12T00:00Z", periods=13, freq="h")
+    candles = pd.DataFrame(100.0, index=hours, columns=["open", "high", "low", "close"])
+    settlements = hours[:9].append(hours[12:])
+    result = run_derivative_backtest(
+        {"BTC": candles}, {hours[0]: pd.Series({"BTC": 0.5})},
+        funding_rates=pd.DataFrame({"BTC": 0.0001}, index=settlements),
+        funding_intervals_hours={"BTC": 4.0}, end_time=hours[-1] + pd.Timedelta(hours=1),
+        config=DerivativeBacktestConfig(execution_hour=1, execution_lag_days=0),
+    )
+    assert result.funding.timestamp.tolist() == settlements[2:].tolist()

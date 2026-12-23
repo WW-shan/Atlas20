@@ -95,6 +95,10 @@ def build_arg_parser() -> argparse.ArgumentParser:
         help="Optional inclusive signal end date YYYY-MM-DD (default: latest completed day)",
     )
     parser.add_argument(
+        "--gross-guard-schedule", choices=("execution_hour_only", "hourly"), default="execution_hour_only",
+        help="Clock for discretionary exposure reductions. Stops and liquidations remain hourly.",
+    )
+    parser.add_argument(
         "--prospective-start",
         type=str,
         default=PROSPECTIVE_START_DEFAULT,
@@ -146,6 +150,12 @@ def run_from_args(argv: Sequence[str] | None = None) -> L107ShadowRunResult:
         target_output_dir = None
     else:
         target_output_dir = _resolve_cli_path(root, DEFAULT_OUTPUT_DIR)
+    if (
+        args.gross_guard_schedule == "hourly"
+        and target_output_dir is not None
+        and target_output_dir == _resolve_cli_path(root, DEFAULT_OUTPUT_DIR)
+    ):
+        target_output_dir /= "hourly"
 
     result = run_l107_dual_ohlc_shadow(
         project_root=root,
@@ -159,6 +169,7 @@ def run_from_args(argv: Sequence[str] | None = None) -> L107ShadowRunResult:
         output_dir=target_output_dir,
         prospective_start=str(args.prospective_start),
         min_prospective_days=int(args.min_prospective_days),
+        gross_guard_schedule=args.gross_guard_schedule,
     )
 
     if not args.quiet:

@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import argparse
 from contextlib import contextmanager
-import json
 import logging
 import os
 from pathlib import Path
@@ -24,18 +23,17 @@ for _candidate_path in (DEFAULT_PROJECT_ROOT, SRC_DIR):
     if str(_candidate_path) not in sys.path:
         sys.path.insert(0, str(_candidate_path))
 
+from atlas20.api.data_access.live_dashboard import resolve_active_track  # noqa: E402
 from atlas20.api.schemas import LiveDashboardPayload, LiveHandoffPayload  # noqa: E402
 from atlas20.api.services.protocols import ConsoleService  # noqa: E402
 from atlas20.api.services.real_impl import RealConsoleService  # noqa: E402
 from atlas20.api.settings import get_settings  # noqa: E402
-from atlas20.logging_utils import atomic_write_text  # noqa: E402
-
-
-_LIVE_DIR_BY_TRACK: dict[str, str] = {
-    "l106-purelong-g125-m090": "l106_live_g125_live",
-    "ls104-g175-m090": "ls45_live_g175_live",
-    "ls45-g125": "ls45_live_g125_live",
-}
+from atlas20.derivatives.capital_handoff import (  # noqa: E402
+    publication_generation,
+    publication_inputs,
+    publish_handoff_documents,
+    validate_track_path,
+)
 
 
 @contextmanager
@@ -93,6 +91,21 @@ def export_dashboard_snapshot(
         report_root=resolved_reports,
         peer_arb_url=peer_arb_url,
     ):
+        selected_track, profile, _ = resolve_active_track(get_settings())
+        live_dir = resolved_reports / profile.live_dir.name
+        target_snapshot = (snapshot_out or (live_dir / "dashboard_snapshot.json")).expanduser()
+        target_handoff = (handoff_out or (live_dir / "capital_handoff.json")).expanduser()
+        for path in (target_snapshot, target_handoff):
+            validate_track_path(path, selected_track)
+            if path.is_symlink():
+                raise ValueError(f"refusing to follow an output symlink: {path}")
+        target_snapshot, target_handoff = target_snapshot.resolve(), target_handoff.resolve()
+        if target_snapshot == target_handoff:
+            raise ValueError("dashboard and handoff output paths must differ")
+        sources = publication_inputs(selected_track, live_dir, resolved_project, resolved_data)
+        if {target_snapshot, target_handoff}.intersection(p.resolve() for p in sources):
+            raise ValueError("dashboard output overlaps a source receipt")
+        generation = publication_generation(*sources, target_handoff, target_snapshot)
         dashboard_model = console_service.get_live_dashboard()
 
     # Validate strict Pydantic contract before serialization.
@@ -100,16 +113,16 @@ def export_dashboard_snapshot(
     payload = validated_dashboard.model_dump(mode="json")
     handoff_payload = LiveHandoffPayload.model_validate(payload["handoff"]).model_dump(mode="json")
 
-    active_track = str(payload["account"].get("active_track") or "").strip()
-    live_dir = resolved_reports / _LIVE_DIR_BY_TRACK.get(active_track, "l106_live_g125_live")
-    target_snapshot = (snapshot_out or (live_dir / "dashboard_snapshot.json")).expanduser().resolve()
-    target_handoff = (handoff_out or (live_dir / "capital_handoff.json")).expanduser().resolve()
-
-    snapshot_json = json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-    handoff_json = json.dumps(handoff_payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
-
-    atomic_write_text(target_snapshot, snapshot_json)
-    atomic_write_text(target_handoff, handoff_json)
+    account = payload["account"]
+    active_track = str(account.get("active_track") or "").strip()
+    if not active_track or not account.get("tracked_spec"):
+        raise ValueError("dashboard has no active track/spec")
+    if selected_track != active_track or account["tracked_spec"] != profile.spec:
+        raise ValueError("dashboard differs from the selected track/spec")
+    if (handoff_payload["active_track"] != active_track
+            or handoff_payload["tracked_spec"] != profile.spec):
+        raise ValueError("dashboard and handoff track/spec disagree")
+    publish_handoff_documents(generation, target_handoff, handoff_payload, dashboard=(target_snapshot, payload))
     return target_snapshot, target_handoff, payload
 
 

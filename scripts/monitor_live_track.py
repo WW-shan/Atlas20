@@ -19,7 +19,7 @@ Checks:
 3. gross notional / equity and isolated-margin utilization within the selected
    track profile caps;
 4. execution freshness: the last successful run is too old, or today's run is
-   already overdue after the early window and fallbacks have had time to run;
+   already overdue when the monitor checks after the scheduled execution;
 5. account equity above the executor's floor.
 
 Exit code is 0 when healthy (and with ``--quiet`` nothing is printed/sent),
@@ -29,8 +29,10 @@ Exit code is 0 when healthy (and with ``--quiet`` nothing is printed/sent),
 from __future__ import annotations
 
 import argparse
+import hashlib
 from datetime import datetime, timedelta, timezone
 import json
+from math import isfinite
 import os
 from pathlib import Path
 import subprocess
@@ -49,7 +51,8 @@ for path in (PROJECT_ROOT, PROJECT_ROOT / "src"):
 
 from atlas20.derivatives.account import BitgetCredentials, BitgetPrivateClient  # noqa: E402
 from atlas20.derivatives.execution import ContractSpec  # noqa: E402
-from atlas20.derivatives.live_chain import live_track_profile  # noqa: E402
+from atlas20.derivatives.gross import passive_mark_drift_ok  # noqa: E402
+from atlas20.derivatives.live_chain import configured_live_profile, live_track_profile, utc_timestamp  # noqa: E402
 from atlas20.derivatives.live_journal import (  # noqa: E402
     DEFAULT_CAPITAL_FLOWS_FILE,
     effective_event_target_quantities,
@@ -59,7 +62,7 @@ from atlas20.derivatives.live_journal import (  # noqa: E402
 )
 from atlas20.logging_utils import atomic_write_text, ensure_dir  # noqa: E402
 
-from scripts.audit_live_track import (  # type: ignore[attr-defined]  # noqa: E402
+from scripts.audit_live_track import (  # noqa: E402
     DEFAULT_JOURNAL_FILE,
     DEFAULT_MANIFEST_FILE,
     DEFAULT_TARGETS_FILE,
@@ -88,21 +91,21 @@ DEFAULT_AUDIT_OUT = Path("reports/ls45_live_g125_live/audit.json")
 DEFAULT_SPEC = "PR2026-11-LS45-H5-LS23-PROFITLOCK-STRONGER21"
 AUDIT_SCRIPT = PROJECT_ROOT / "scripts" / "audit_live_track.py"
 EXECUTION_FLOOR_USDT = 20.0
-EXECUTION_OVERDUE_UTC_HOUR = 8  # after the 01:05 + 6h catch-up window closes at 07:05 UTC
+EXECUTION_OVERDUE_UTC_HOUR = 8  # alert threshold only, independent of authorized late execution
 MAX_EXECUTION_AGE_HOURS = 36.0
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--spec", default=DEFAULT_SPEC)
-    parser.add_argument("--state-file", type=Path, default=DEFAULT_STATE_FILE)
-    parser.add_argument("--journal-file", type=Path, default=DEFAULT_JOURNAL_FILE)
+    parser.add_argument("--spec", default=None)
+    parser.add_argument("--state-file", type=Path, default=None)
+    parser.add_argument("--journal-file", type=Path, default=None)
     parser.add_argument("--capital-flows-file", type=Path, default=DEFAULT_CAPITAL_FLOWS_FILE)
-    parser.add_argument("--targets-file", type=Path, default=DEFAULT_TARGETS_FILE)
+    parser.add_argument("--targets-file", type=Path, default=None)
     parser.add_argument("--symbol-map", type=Path, default=DEFAULT_SYMBOL_MAP)
-    parser.add_argument("--manifest-file", type=Path, default=DEFAULT_MANIFEST_FILE)
-    parser.add_argument("--out", type=Path, default=DEFAULT_OUT)
-    parser.add_argument("--audit-out", type=Path, default=DEFAULT_AUDIT_OUT)
+    parser.add_argument("--manifest-file", type=Path, default=None)
+    parser.add_argument("--out", type=Path, default=None)
+    parser.add_argument("--audit-out", type=Path, default=None)
     parser.add_argument("--prior-track-registry", type=Path, default=None)
     parser.add_argument(
         "--acknowledged-restatements",
@@ -117,7 +120,25 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="send a message even when healthy (default: silence = healthy)",
     )
     parser.add_argument("--quiet", action="store_true")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    try:
+        if args.spec is None:
+            args.spec = configured_live_profile().spec
+        profile = live_track_profile(args.spec)
+    except ValueError as exc:
+        parser.error(str(exc))
+    args.targets_file = args.targets_file or profile.signal_dir / "oos_targets.csv"
+    args.state_file = args.state_file or profile.state_path("execution_state.json")
+    args.journal_file = args.journal_file or profile.live_dir / "journal.csv"
+    if profile.canonical_receipts(args.state_file, args.journal_file):
+        args.prior_track_registry = args.prior_track_registry or profile.live_dir / "prior_track_order_registry.json"
+        args.acknowledged_restatements = (
+            args.acknowledged_restatements or profile.live_dir / "acknowledged_restatements.json"
+        )
+    args.manifest_file = args.manifest_file or profile.signal_dir / "manifest.json"
+    args.out = args.out or profile.live_dir / "health.json"
+    args.audit_out = args.audit_out or profile.live_dir / "audit.json"
+    return args
 
 
 def _audit_command(
@@ -127,6 +148,7 @@ def _audit_command(
     spec: str = DEFAULT_SPEC,
     targets_file: Path = DEFAULT_TARGETS_FILE,
     manifest_file: Path = DEFAULT_MANIFEST_FILE,
+    symbol_map: Path = DEFAULT_SYMBOL_MAP,
     state_file: Path = DEFAULT_STATE_FILE,
     journal_file: Path = DEFAULT_JOURNAL_FILE,
     prior_track_registry: Path | None = None,
@@ -145,6 +167,8 @@ def _audit_command(
         str(targets_file),
         "--manifest-file",
         str(manifest_file),
+        "--symbol-map",
+        str(symbol_map),
         "--state-file",
         str(state_file),
         "--journal-file",
@@ -164,10 +188,11 @@ def _audit_command(
 def _audit_metrics(audit: dict[str, Any]) -> tuple[float | None, float | None]:
     def metric(key: str) -> float | None:
         value = audit.get(key)
-        if value is None or value == "":
+        if value is None or value == "" or isinstance(value, bool):
             return None
         try:
-            return float(value)
+            number = float(value)
+            return number if isfinite(number) else None
         except (TypeError, ValueError):
             return None
 
@@ -176,6 +201,25 @@ def _audit_metrics(audit: dict[str, Any]) -> tuple[float | None, float | None]:
 
 def _gross_ratio(*, gross: float, equity: float) -> float | None:
     return gross / equity if equity > 0 else None
+
+
+def _passive_gross_ok(
+    audit: dict[str, Any], state: dict[str, Any], positions: list[dict[str, Any]], *, max_gross: float,
+) -> bool:
+    """Pair audit marks with audit equity, then verify the second read's quantities and entries."""
+    equity, gross = _audit_metrics(audit)
+    checked = utc_timestamp(audit.get("checked_at"))
+    committed = utc_timestamp(state.get("last_run_at"))
+    return (
+        type(audit.get("hard_failures")) is int and audit["hard_failures"] == 0
+        and state.get("last_status") == "ok"
+        and checked is not None and committed is not None and checked > committed
+        and equity is not None and gross is not None
+        and passive_mark_drift_ok(
+            audit.get("positions"), state.get("active_event"), gross=gross,
+            equity=equity, max_gross=max_gross, reference_positions=positions,
+        )
+    )
 
 
 def _audit_failure_details(
@@ -214,6 +258,7 @@ def _run_audit(
     spec: str = DEFAULT_SPEC,
     targets_file: Path = DEFAULT_TARGETS_FILE,
     manifest_file: Path = DEFAULT_MANIFEST_FILE,
+    symbol_map: Path = DEFAULT_SYMBOL_MAP,
     state_file: Path = DEFAULT_STATE_FILE,
     journal_file: Path = DEFAULT_JOURNAL_FILE,
     prior_track_registry: Path | None = None,
@@ -228,8 +273,11 @@ def _run_audit(
         temporary = tempfile.TemporaryDirectory(prefix="atlas20-monitor-")
         json_out = Path(temporary.name) / "audit.json"
     else:
-        json_out = Path(audit_out)
-        ensure_dir(json_out.parent)
+        # The auditor resolves latest.json beside its output. Use a unique file
+        # in that directory so a failed run cannot read yesterday's report.
+        ensure_dir(audit_out.parent)
+        with tempfile.NamedTemporaryFile(dir=audit_out.parent, prefix=".audit-", suffix=".json", delete=False) as handle:
+            json_out = Path(handle.name)
     try:
         try:
             proc = subprocess.run(
@@ -239,6 +287,7 @@ def _run_audit(
                     spec=spec,
                     targets_file=targets_file,
                     manifest_file=manifest_file,
+                    symbol_map=symbol_map,
                     state_file=state_file,
                     journal_file=journal_file,
                     prior_track_registry=prior_track_registry,
@@ -251,17 +300,24 @@ def _run_audit(
             )
         except subprocess.TimeoutExpired as exc:
             return 124, {}, f"audit timed out after {exc.timeout:g}s"
-        payload: dict[str, Any] = {}
         stderr = proc.stderr.strip()
-        if json_out.exists():
-            try:
-                payload = json.loads(json_out.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError) as exc:
-                stderr = f"{stderr}\naudit JSON unreadable: {exc}".strip()
+        try:
+            payload = json.loads(json_out.read_bytes())
+            if not isinstance(payload, dict) or payload.get("spec") != spec:
+                raise ValueError("unexpected audit spec or document")
+            count = payload.get("hard_failures")
+            if type(count) is not int or count < 0 or proc.returncode != int(count > 0):
+                raise ValueError("audit result and exit code disagree")
+        except (OSError, ValueError) as exc:
+            return proc.returncode or 1, {}, f"{stderr}\naudit JSON unavailable or invalid: {exc}".strip()
+        if audit_out is not None:
+            json_out.replace(audit_out)
         return proc.returncode, payload, stderr
     finally:
         if temporary is not None:
             temporary.cleanup()
+        else:
+            json_out.unlink(missing_ok=True)
 
 
 def _position_notional(
@@ -295,8 +351,13 @@ def _event_position_issues(
     active_event = state.get("active_event")
     if not isinstance(active_event, dict):
         return ["执行状态没有 active target event"]
-    quantities = effective_event_target_quantities(active_event)
+    try:
+        quantities = effective_event_target_quantities(active_event)
+    except ValueError as exc:
+        return [str(exc)]
     weights = active_event.get("target_weights")
+    if not isinstance(weights, dict):
+        return ["执行状态 active target event 缺少冻结目标权重"]
     has_quantity_anchor = isinstance(active_event.get("target_quantities"), dict)
     if not quantities and (not has_quantity_anchor or bool(weights)):
         return ["执行状态 active target event 缺少冻结目标数量"]
@@ -309,12 +370,13 @@ def _event_position_issues(
     }
     issues = _event_quantity_issues(
         target_quantities=quantities,
-        target_weights=weights if isinstance(weights, dict) else {},
+        target_weights=weights,
         symbol_assets=symbol_to_asset_index(symbol_map),
         positions=positions,
         specs_by_symbol=specs_by_symbol,
         event_prices=prices if isinstance(prices, dict) else {},
         stopped_symbols=stopped if isinstance(stopped, dict) else {},
+        risk_cap_scaled=active_event.get("risk_overlay") is not None,
     )
     target_symbols = {str(symbol).upper() for symbol in quantities}
     actual_symbols = {
@@ -328,12 +390,17 @@ def _event_position_issues(
     return issues
 
 
-def _execution_freshness(state_file: Path, now: datetime) -> tuple[bool, str]:
+def _execution_freshness(
+    state_file: Path, now: datetime, *, spec: str | None = None,
+) -> tuple[bool, str]:
     """Fail unless the latest daily run is both successful and recent."""
 
     if not state_file.exists():
         return False, "无执行记录"
+    now = now.astimezone(timezone.utc)
     state = json.loads(state_file.read_text(encoding="utf-8"))
+    if not isinstance(state, dict):
+        return False, "执行状态格式错误"
     last_at = state.get("last_run_at") or ""
     if not last_at:
         return False, "执行记录缺少时间"
@@ -341,36 +408,38 @@ def _execution_freshness(state_file: Path, now: datetime) -> tuple[bool, str]:
     mode = str(state.get("last_run_mode") or "execution")
     if status != "ok":
         return False, f"最近一次执行未完成（{status}）"
-    last = datetime.fromisoformat(str(last_at))
+    try:
+        last = datetime.fromisoformat(str(last_at))
+    except ValueError:
+        return False, "执行记录时间无效"
     if last.tzinfo is None:
         last = last.replace(tzinfo=timezone.utc)
     age_hours = (now - last).total_seconds() / 3600.0
-    today = now.strftime("%Y-%m-%d")
+    if age_hours < 0:
+        return False, "执行记录时间晚于巡检时间"
+    today = now.date().isoformat()
+    last_key = str(state.get("last_key") or "")
+    parts = last_key.split("|")
+    if len(parts) not in {3, 4} or not all(parts) or (spec and parts[0] != spec):
+        return False, "执行记录与当前策略不匹配"
+    execution_today = parts[-1] == today and last.astimezone(timezone.utc).date() == now.date()
     runs = state.get("runs")
-    execution_today = False
     if isinstance(runs, list):
-        for row in runs:
-            if not isinstance(row, dict):
-                continue
-            if str(row.get("mode") or "") != "execution":
-                continue
-            if str(row.get("status") or "") != "ok":
-                continue
-            key_parts = str(row.get("key") or "").split("|")
-            if key_parts and key_parts[-1] == today:
-                execution_today = True
-                break
-    # Legacy state files had no runs array.  Fall back to the last key only
-    # when the last completed operation was an execution, never when it was a
-    # protect-only or reconcile pass.
-    if not execution_today and not isinstance(runs, list):
-        legacy_mode = str(state.get("last_run_mode") or "execution")
-        key_parts = str(state.get("last_key") or "").split("|")
-        execution_today = (
-            legacy_mode == "execution"
-            and bool(key_parts)
-            and key_parts[-1] == today
-        )
+        execution = next((row for row in reversed(runs) if isinstance(row, dict)
+                          and row.get("mode") == "execution"), None)
+        if execution is None or execution.get("status") != "ok" or execution.get("key") != last_key:
+            execution_today = False
+        elif "ran_at" in execution:
+            try:
+                ran_at = datetime.fromisoformat(str(execution["ran_at"]))
+                if (ran_at.tzinfo is None or ran_at > last or ran_at > now
+                        or ran_at.astimezone(timezone.utc).date() != now.date()):
+                    execution_today = False
+            except ValueError:
+                execution_today = False
+    else:
+        # Legacy state files without a run list only prove a direct execution.
+        execution_today = execution_today and runs is None and mode == "execution"
     if now.hour >= EXECUTION_OVERDUE_UTC_HOUR and not execution_today:
         return False, "今日执行未成功"
     if age_hours > MAX_EXECUTION_AGE_HOURS:
@@ -510,6 +579,7 @@ def _main(args: argparse.Namespace) -> int:
         spec=args.spec,
         targets_file=args.targets_file,
         manifest_file=args.manifest_file,
+        symbol_map=args.symbol_map,
         state_file=args.state_file,
         journal_file=args.journal_file,
         prior_track_registry=args.prior_track_registry,
@@ -519,13 +589,18 @@ def _main(args: argparse.Namespace) -> int:
     spec_max_gross = float(profile.manifest_top_level["max_total_gross"])
     audit_failures = int(audit.get("hard_failures") or 0)
     equity, gross = _audit_metrics(audit)
-    signal_date = str(audit.get("signal_date") or "?")
 
     client = BitgetPrivateClient(BitgetCredentials.from_env())
     positions = client.current_positions()
     symbol_map = load_symbol_map(args.symbol_map)
-    signal_date, _hint, book = load_latest_targets(args.targets_file)
-    targets = target_weights_from_book(book, symbol_map)
+    manifest_content = args.manifest_file.read_bytes()
+    targets_content = args.targets_file.read_bytes()
+    manifest = json.loads(manifest_content)
+    signal, _hint, book = load_latest_targets(
+        args.targets_file, content=targets_content, fallback_signal_date=manifest.get("signal_end_date")
+    )
+    signal_date = str(signal.date())
+    targets = target_weights_from_book(book, symbol_map, spec=args.spec)
 
     session = requests.Session()
     specs = specs_from_instruments(
@@ -534,6 +609,13 @@ def _main(args: argparse.Namespace) -> int:
     )
 
     issues: list[str] = []
+    if audit and (
+        audit.get("spec") != args.spec
+        or audit.get("manifest_sha256") != hashlib.sha256(manifest_content).hexdigest()
+        or audit.get("targets_sha256") != hashlib.sha256(targets_content).hexdigest()
+        or audit.get("signal_date") != signal_date
+    ):
+        issues.append("审计与当前策略、信号日或冻结文件不一致")
     missing_mappings = missing_asset_mappings(symbol_map, targets)
     if missing_mappings:
         issues.append(
@@ -578,8 +660,9 @@ def _main(args: argparse.Namespace) -> int:
         if gross is not None and equity is not None
         else None
     )
-    if ratio is not None and ratio > spec_max_gross:
-        issues.append(f"总名义 {ratio:.2f}x 权益，超过规格上限 {spec_max_gross:.2f}x")
+    if ratio is not None and ratio > spec_max_gross + 1e-9:
+        if not (profile.long_only and _passive_gross_ok(audit, state_payload, positions, max_gross=spec_max_gross)):
+            issues.append(f"总名义 {ratio:.6f}x 权益，超过规格上限 {spec_max_gross:.2f}x")
     elif equity is not None and equity <= 0 and gross is not None and gross > 1.0:
         issues.append(
             f"权益 {equity:.2f} USDT 但仓位价值 {gross:.2f} USDT，无法计算名义倍数，请立即核对"
@@ -588,7 +671,7 @@ def _main(args: argparse.Namespace) -> int:
     if equity is not None and equity < EXECUTION_FLOOR_USDT:
         issues.append(f"权益 {equity:.2f} USDT 低于执行下限 {EXECUTION_FLOOR_USDT:.0f}")
 
-    fresh_ok, fresh_detail = _execution_freshness(args.state_file, now)
+    fresh_ok, fresh_detail = _execution_freshness(args.state_file, now, spec=args.spec)
     if not fresh_ok:
         issues.append(fresh_detail)
 
@@ -605,11 +688,13 @@ def _main(args: argparse.Namespace) -> int:
     )
 
     flags = {
+        "spec": args.spec,
         "audit_exit": audit_exit,
         "audit_stderr": audit_stderr or None,
         "equity": equity,
         "position_value": gross,
         "issues": issues,
+        "handoff_publication_warning": state_payload.get("handoff_publication_warning"),
         "checked_at": now.isoformat(),
     }
     ensure_dir(args.out.parent)
@@ -646,6 +731,7 @@ def main(argv: list[str] | None = None) -> int:
         now = datetime.now(timezone.utc)
         issue = f"巡检进程异常：{type(exc).__name__}: {exc}"
         flags = {
+            "spec": args.spec,
             "audit_exit": None,
             "audit_stderr": None,
             "equity": None,

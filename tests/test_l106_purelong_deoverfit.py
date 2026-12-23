@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from dataclasses import replace
 import importlib
 import json
 from pathlib import Path
@@ -678,3 +679,115 @@ def test_cli_wiring_for_shadow_live_signal_and_equivalence(tmp_path: Path) -> No
     )
     assert pin_path == ready_file
     assert pin_fp == "sha256:" + "b" * 64
+
+
+def test_btc_ramp_does_not_reopen_on_absent_or_flat_btc_history() -> None:
+    index = pd.date_range("2026-01-01", periods=180)
+    prices = pd.DataFrame({"bitcoin": 100.0}, index=index)
+    ramp = btc_positive_vol_ramp(prices, index)
+    assert ramp.iloc[[73, 74, 99, 124, -1]].tolist() == pytest.approx([1.0, 2/3, 1/3, 0.0, 0.0])
+    prices.loc[:, "bitcoin"] = np.nan
+    assert (btc_positive_vol_ramp(prices, index) == 0.0).all()
+
+
+def test_l106_btc_competes_on_valid_snapshot_days_even_outside_top20() -> None:
+    index = pd.date_range("2026-01-01", periods=180)
+    prices = pd.DataFrame({
+        "bitcoin": np.cumprod(1.01 + 0.002 * np.cos(np.arange(len(index)))),
+        "slow_alt": np.cumprod(1.001 + 0.001 * np.cos(np.arange(len(index)))),
+    }, index=index)
+    market = MarketDataBundle(prices, prices, prices.pct_change(fill_method=None), prices * 1e9,
+                              prices * 1e8, prices.notna().cumsum(), pd.DataFrame(index=prices.columns))
+    universe = pd.DataFrame({"rebalance_date": index[:-1], "coin_id": "slow_alt", "rank": 1})
+    daily, _ = build_l106_derivative_targets(market, universe, index, spec=L106_MINDOF_SPEC)
+    held = _resolve_target_book_as_of(daily, index[-2])
+    assert held.index.tolist() == ["bitcoin"]
+    assert _resolve_target_book_as_of(daily, index[-1]).empty
+
+
+@pytest.mark.parametrize("missing_offset", [0, 1, 42, 124])
+def test_l106_requires_original_btc_prints_even_outside_top20(missing_offset: int) -> None:
+    dates = pd.date_range("2026-01-01", periods=180)
+    raw = pd.DataFrame({
+        "bitcoin": np.cumprod(1.01 + 0.002 * np.cos(np.arange(len(dates)))),
+        "slow_alt": np.cumprod(1.001 + 0.001 * np.cos(np.arange(len(dates)))),
+    }, index=dates)
+    missing = dates[-1 - missing_offset]
+    raw.loc[missing, "bitcoin"] = np.nan
+    market = MarketDataBundle(raw, raw.ffill(), raw.pct_change(fill_method=None), raw * 1e9,
+                              raw * 1e8, raw.notna().cumsum(), pd.DataFrame(index=raw.columns))
+    day = dates[-1:]
+    universe = pd.DataFrame({"rebalance_date": day, "coin_id": "slow_alt", "rank": 1})
+    if missing_offset == 0:
+        with pytest.raises(ValueError, match=rf"L106.*BTC.*{missing.date()}"):
+            build_l106_derivative_targets(market, universe, day)
+    else:
+        targets, _ = build_l106_derivative_targets(market, universe, day)
+        assert _resolve_target_book_as_of(targets, day[0]).index.tolist() == ["bitcoin"]
+
+
+def test_l106_does_not_score_an_alt_from_a_carried_lookback_price() -> None:
+    dates = pd.date_range("2026-01-01", periods=180)
+    raw = pd.DataFrame({
+        "bitcoin": np.cumprod(1.006 + 0.002 * np.cos(np.arange(len(dates)))),
+        "fast_alt": np.cumprod(1.015 + 0.001 * np.cos(np.arange(len(dates)))),
+    }, index=dates)
+    raw.loc[dates[-43], "fast_alt"] = np.nan
+    market = MarketDataBundle(raw, raw.ffill(), raw.pct_change(fill_method=None), raw * 1e9,
+                              raw * 1e8, raw.notna().cumsum(), pd.DataFrame(index=raw.columns))
+    day = dates[-1:]
+    universe = pd.DataFrame({"rebalance_date": day, "coin_id": "fast_alt", "rank": 1})
+    daily, _ = build_l106_derivative_targets(market, universe, day)
+    assert _resolve_target_book_as_of(daily, dates[-1]).index.tolist() == ["bitcoin"]
+    assert pd.notna(market.price.loc[dates[-43], "fast_alt"])
+
+
+def test_sparse_schedule_uses_utc_order_and_rejects_duplicate_timestamps() -> None:
+    older = pd.Timestamp("2026-01-01")
+    newer = older + pd.Timedelta(days=2)
+    long_targets = {newer: pd.Series({"BTC": 0.50}), older: pd.Series({"ETH": 0.25})}
+    result, _ = combine_long_with_cash_budgeted_short(long_targets, {}, max_total_gross=1.25)
+    assert result[older.tz_localize("UTC")].to_dict() == {"ETH": 0.25}
+    assert result[newer.tz_localize("UTC")].to_dict() == {"BTC": 0.50}
+    long_targets[older.tz_localize("UTC")] = pd.Series({"BTC": 0.80})
+    with pytest.raises(ValueError, match="duplicate"):
+        combine_long_with_cash_budgeted_short(long_targets, {}, max_total_gross=1.25)
+
+
+def test_l106_dispersion_uses_prior_members_and_btc_hurdle_requires_finite_score(monkeypatch):
+    from atlas20.strategies import phase_momentum as pm
+
+    index = pd.date_range("2025-01-01", periods=350)
+    price = pd.DataFrame({c: np.cumprod(1.003 + i * .0001 + .001 * np.sin(np.arange(len(index))))
+                          for i, c in enumerate(["bitcoin", "a", "b", "c", "d", "e"])}, index=index)
+    price.loc[index[-1], "e"] *= 1.25
+    m = MarketDataBundle(price, price, price.pct_change(fill_method=None), price * 1e8,
+                         price * 1e7, price.notna().cumsum(), pd.DataFrame(index=price.columns))
+    u = pd.MultiIndex.from_product([index, price.columns], names=["rebalance_date", "coin_id"]).to_frame(index=False)
+    short = build_l106_purelong_targets(m, u, index[-1:])
+    assert 0 < short.targets[index[-1]].sum() < 0.2
+    original = pm.build_signal_panel
+    monkeypatch.setattr(pm, "build_signal_panel", lambda *a, **kw: original(*a, **kw).assign(bitcoin=np.nan))
+    assert not build_l106_purelong_targets(m, u, index[-1:]).targets
+    price.loc[index[-8:-4], "bitcoin"] = np.nan
+    with pytest.raises(ValueError, match="BTC"):
+        build_l106_purelong_targets(m, u, index[-1:])
+
+
+def test_l106_short_vol_window_exits_halted_leader_despite_positive_momentum() -> None:
+    dates = pd.date_range("2024-01-01", periods=180)
+    prices = pd.DataFrame({
+        "bitcoin": np.cumprod(1.003 + 0.001 * np.cos(np.arange(len(dates)))),
+        "alt": np.ones(len(dates)),
+    }, index=dates)
+    prices.loc[dates[-13]:, "alt"] = 6.0
+    market = MarketDataBundle(
+        prices, prices, prices.pct_change(fill_method=None), prices * 1e9,
+        prices * 1e8, prices.notna().cumsum(), pd.DataFrame(index=prices.columns),
+    )
+    universe = pd.DataFrame({"rebalance_date": dates, "coin_id": "alt", "rank": 1})
+    targets, _ = build_l106_derivative_targets(
+        market, universe, dates, spec=replace(L106_SMOOTH_SPEC, vol_windows=(10,)),
+    )
+    assert _resolve_target_book_as_of(targets, dates[-5])["alt"] > 0
+    assert "alt" not in _resolve_target_book_as_of(targets, dates[-1])

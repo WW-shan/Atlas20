@@ -19,7 +19,6 @@ from pathlib import Path
 import sys
 import time
 
-import numpy as np
 import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -29,11 +28,12 @@ for path in (PROJECT_ROOT, SRC_DIR):
         sys.path.insert(0, str(path))
 
 from atlas20.config import load_config  # noqa: E402
-from atlas20.data.completeness import assess_last_day  # noqa: E402
-from atlas20.data.fast_panel_cache import (  # noqa: E402
-    fast_panel_last_day,
-    read_panel_cached,
-)
+from atlas20.data.coinmarketcap import cmc_rows
+from atlas20.data.completeness import TRAILING_DAYS, assess_last_day
+from atlas20.data.fast_panel_cache import fast_panel_last_day
+from atlas20.data.processor import _load_cached_id_map
+from atlas20.data.raw_windows import EPOCH_ORDINAL, raw_window_session, window_index
+from atlas20.data.validation import utc_days
 from atlas20.derivatives.live_chain import (  # noqa: E402
     as_utc,
     PANEL_FILENAME,
@@ -56,86 +56,40 @@ def _cmc_anchors_have_completed_day(
     config_path: str,
     target_day: date,
 ) -> tuple[bool, list[str]]:
-    """Fast pre-build check that CMC raw cache has materialized ``target_day`` on BTC/ETH.
+    """Check the same newest valid close as the builder before spending a retry.
 
-    When ``refresh_daily_data`` runs early (before CMC finalizes ``D-1``) and
-    has retry attempts remaining, checking the newest cached JSON window for
-    ``bitcoin`` and ``ethereum`` (<2ms) avoids wasting ~205s rebuilding
-    ``panel_daily.csv`` across 33k+ JSON files on an incomplete provider day.
-    If no local CMC history directory or anchor cache files exist (e.g., in
-    synthetic unit tests), returns ``(True, [])`` so ``build_datasets`` runs
-    normally.
+    An older cap cannot certify a newer close with a missing cap. An absent
+    anchor history leaves the decision to the full build and its normal gates.
     """
-
     try:
         cfg = load_config(config_path)
-    except Exception:  # noqa: BLE001
+    except (OSError, ValueError):
         return True, []
-    cmc_root = cfg.resolve_path(cfg.paths.raw_dir) / "coinmarketcap"
-    history_dir = cmc_root / "history"
-    if not history_dir.is_dir():
-        return True, []
-
-    id_by_symbol: dict[str, int] = {}
-    id_map_path = cmc_root / "id_map.json"
-    if id_map_path.is_file():
-        try:
-            raw_map = json.loads(id_map_path.read_text(encoding="utf-8"))
-            if isinstance(raw_map, dict):
-                for sym, cid in raw_map.items():
-                    try:
-                        id_by_symbol[str(sym).upper()] = int(cid)
-                    except (TypeError, ValueError):
-                        continue
-        except (OSError, json.JSONDecodeError):
-            pass
-
-    target_iso = target_day.isoformat()
-    any_anchor_files = False
+    raw_dir = cfg.resolve_path(cfg.paths.raw_dir)
+    index = window_index(raw_dir / "coinmarketcap" / "history")
+    id_by_symbol = _load_cached_id_map(raw_dir) or {}
+    id_by_symbol.update({key.upper(): int(value) for key, value in cfg.universe.cmc_symbol_aliases.items()})
+    target = target_day.toordinal() - EPOCH_ORDINAL
     missing_anchors: list[str] = []
     for coin_id, symbol, default_cmc_id in _ANCHOR_CMC_COINS:
-        cmc_id = id_by_symbol.get(symbol, default_cmc_id)
-        files = sorted(
-            history_dir.glob(f"{cmc_id}_*.json"),
-            key=lambda item: item.stat().st_mtime_ns,
-            reverse=True,
-        )
+        files = index.manifest(str(id_by_symbol.get(symbol, default_cmc_id)))
         if not files:
             continue
-        any_anchor_files = True
-        found = False
-        for path in files:
+        for window in reversed(files):
             try:
-                payload = json.loads(path.read_text(encoding="utf-8"))
-            except (OSError, json.JSONDecodeError, UnicodeDecodeError):
+                payload = json.loads((index.directory / window.name).read_bytes())
+            except (OSError, ValueError):
                 continue
             if not isinstance(payload, list):
                 continue
-            for row in payload:
-                if not isinstance(row, dict):
-                    continue
-                if str(row.get("timeOpen") or "")[:10] != target_iso:
-                    continue
-                quote = row.get("quote") or {}
-                raw_close = quote.get("close")
-                raw_cap = quote.get("marketCap")
-                if raw_close is None or raw_cap is None:
-                    continue
-                try:
-                    close_f = float(raw_close)
-                    cap_f = float(raw_cap)
-                except (TypeError, ValueError):
-                    continue
-                if np.isfinite(close_f) and close_f > 0.0 and np.isfinite(cap_f) and cap_f > 0.0:
-                    found = True
-                    break
-            if found:
+            rows = cmc_rows(payload).rows
+            quote = next((values for day, values in reversed(rows) if day == target), None)
+            if quote is not None:
+                if not quote[2] > 0:
+                    missing_anchors.append(coin_id)
                 break
-        if not found:
+        else:
             missing_anchors.append(coin_id)
-
-    if not any_anchor_files:
-        return True, []
     return not missing_anchors, missing_anchors
 
 
@@ -203,47 +157,74 @@ _panel_lags_fast = panel_lags_last_completed_day
 
 
 def _read_completeness_panel(panel: Path) -> pd.DataFrame | None:
+    """Scan for invalid dates but keep only the scoring window, even for unsorted panels."""
     if not panel.is_file():
         return None
+    required = {"date", "coin_id", "volume_usd", "market_cap"}
+    tail = pd.DataFrame(columns=sorted(required))
     try:
-        return read_panel_cached(
-            panel,
-            usecols=["date", "coin_id", "volume_usd", "market_cap"],
-            copy=False,
-        )
-    except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError):
-        try:
-            return read_panel_cached(panel, copy=False)
-        except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError):
-            return None
+        with pd.read_csv(panel, usecols=required.__contains__, chunksize=8192) as chunks:
+            for chunk in chunks:
+                if chunk.empty or not required.issubset(chunk.columns):
+                    return chunk.head(0)
+                chunk["date"] = utc_days(chunk["date"])
+                if chunk["date"].isna().any():
+                    return chunk.loc[chunk["date"].isna()].head(1).copy()
+                latest = chunk["date"].max()
+                if not tail.empty:
+                    latest = max(latest, tail["date"].max())
+                start = latest - pd.Timedelta(days=TRAILING_DAYS)
+                current = chunk.loc[chunk["date"] >= start]
+                if tail.empty:
+                    tail = current.copy()
+                else:
+                    tail = pd.concat([tail.loc[tail["date"] >= start], current], ignore_index=True)
+                # Two copies suffice to reject a duplicate if that day is still
+                # in the scoring window after all later chunks have been read.
+                if tail.duplicated(["date", "coin_id"]).any():
+                    copies = tail.groupby(["date", "coin_id"], dropna=False).cumcount()
+                    tail = tail.loc[copies < 2].copy()
+    except (OSError, ValueError):
+        return None
+    return tail
 
 
-def _panel_incomplete_reason(panel: Path) -> str | None:
+def _panel_incomplete_reason(panel: Path, *, expected_day: date | None = None) -> str | None:
     """Detect a persisted panel whose newest day is partial or has stale live cross-checks."""
 
     frame = _read_completeness_panel(panel)
     if frame is None:
-        return None
+        return f"cannot read {panel.name} to check last-day completeness"
     if {"date", "coin_id", "volume_usd", "market_cap"}.issubset(frame.columns):
         verdict = assess_last_day(frame)
         if not verdict.complete:
             return f"last panel day is incomplete ({verdict.describe()})"
+        # Sparse tail probes can miss a newer day in an unsorted file. The
+        # bounded completeness scan has the true UTC maximum at no extra I/O.
+        if expected_day is not None and verdict.date is not None and verdict.date.date() != expected_day:
+            return f"latest panel day {verdict.date.date()} differs from the last completed UTC day {expected_day}"
     quality_path = panel.parent / "data_quality.csv"
     if quality_path.is_file():
         try:
             quality = pd.read_csv(quality_path)
-        except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError):
-            quality = pd.DataFrame()
+        except (OSError, ValueError):
+            return f"cannot read {quality_path.name} to verify independent-source coverage"
         if {"crosscheck_reason", "crosscheck_primary_ended"}.issubset(quality.columns):
-            ended = quality["crosscheck_primary_ended"].fillna(False).astype(bool)
+            ended = (
+                quality["crosscheck_primary_ended"].astype(str).str.strip().str.lower()
+                .isin({"true", "1", "1.0"})
+            )
             reasons = quality["crosscheck_reason"].fillna("").astype(str)
-            stale = quality.loc[~ended & reasons.isin(_STALE_CROSSCHECK_REASONS)]
+            # The adjudicator reports "unverified" when no venue passed. Its
+            # individual verdicts distinguish staleness from insufficient history.
+            providers = quality.filter(regex=r"^crosscheck_.+_reason$")
+            stale_venue = providers.isin(_STALE_CROSSCHECK_REASONS).any(axis=1)
+            stale = quality.loc[~ended & (
+                reasons.isin(_STALE_CROSSCHECK_REASONS) | (reasons.eq("unverified") & stale_venue)
+            )]
             if not stale.empty:
-                labels = (
-                    stale["symbol"].fillna(stale["coin_id"]).astype(str).tolist()
-                    if "symbol" in stale.columns and "coin_id" in stale.columns
-                    else stale.index.astype(str).tolist()
-                )
+                ids = stale.get("coin_id", stale.index.to_series())
+                labels = stale.get("symbol", ids).fillna(ids).astype(str).tolist()
                 return (
                     "live asset(s) lack latest-day independent cross-check coverage: "
                     + ", ".join(labels[:8])
@@ -270,12 +251,13 @@ def _panel_ready(panel: Path, now: datetime) -> tuple[bool, str | None]:
             False,
             f"panel still lacks the last completed UTC day {last_completed_utc_day(now).isoformat()}",
         )
-    incomplete = _panel_incomplete_reason(panel)
+    incomplete = _panel_incomplete_reason(panel, expected_day=last_completed_utc_day(now))
     if incomplete is not None:
         return False, incomplete
     return True, None
 
 
+@raw_window_session()
 def run_refresh(config_path: str, *, force: bool = False) -> None:
     """The two steps the plist used to chain with ``&&``.
 

@@ -25,6 +25,7 @@ from typing import Any, Iterable
 import numpy as np
 import pandas as pd
 
+from atlas20.derivatives.mapping import PRICE_RATIO_BOUNDS, check_mark_to_cmc, is_rwa_contract
 from atlas20.derivatives.funding_cadence import (
     analyze_funding_cadence,
     load_snapshot_funding_intervals,
@@ -119,6 +120,16 @@ def _file_sha256(path: Path, *, cache: GateSafeAuditCache | None = None) -> str 
         for chunk in iter(lambda: handle.read(1024 * 1024), b""):
             digest.update(chunk)
     return digest.hexdigest()
+
+
+def _max_recent_gap_hours(index: pd.DatetimeIndex) -> float:
+    """Include a gap spanning the start of the final 24 hours of coverage."""
+
+    start = index.searchsorted(index[-1] - pd.Timedelta(days=1))
+    recent = index[max(0, int(start) - 1):]
+    if len(recent) < 2:
+        return 1.0
+    return float(np.diff(recent.as_unit("ns").asi8).max() / 3_600_000_000_000.0)
 
 
 class GateSafeAuditCache:
@@ -355,7 +366,7 @@ class GateSafeAuditCache:
 
     def candle_summary(self, path: Path) -> dict[str, Any]:
         resolved = str(path.resolve())
-        key = f"candle_v2::{resolved}"
+        key = f"candle_v3::{resolved}"
         if self.enabled:
             token = self._entry_key_token(path)
             entry = self.store.get(key)
@@ -446,13 +457,7 @@ class GateSafeAuditCache:
         invalid_vol_count = int((valid_num[:, 4:] < 0.0).any(axis=1).sum())
         last_ts = pd.Timestamp(idx[-1])
         first_ts = pd.Timestamp(idx[0])
-        recent_idx = idx[idx >= last_ts - pd.Timedelta(days=1)]
-        if len(recent_idx) > 1:
-            max_gap = float(
-                (np.diff(recent_idx.as_unit("ns").asi8) / 3_600_000_000_000.0).max()
-            )
-        else:
-            max_gap = 1.0
+        max_gap = _max_recent_gap_hours(idx)
         tail_cutoff = last_ts - pd.Timedelta(days=14)
         tail_bars_iso = [str(pd.Timestamp(ts)) for ts in idx[idx >= tail_cutoff]]
         val = {
@@ -479,7 +484,7 @@ class GateSafeAuditCache:
 
     def funding_summary(self, path: Path) -> dict[str, Any]:
         resolved = str(path.resolve())
-        key = f"fund_v2::{resolved}"
+        key = f"fund_v3::{resolved}"
         if self.enabled:
             token = self._entry_key_token(path)
             entry = self.store.get(key)
@@ -505,9 +510,8 @@ class GateSafeAuditCache:
         observed_symbols = (
             sorted(
                 {
-                    str(v).strip().upper()
-                    for v in frame["symbol"].dropna().unique()
-                    if str(v).strip()
+                    _normalise_text(v).upper()
+                    for v in frame["symbol"].unique()
                 }
             )
             if has_symbol_col
@@ -617,13 +621,27 @@ def _provenance_name(path: Path, raw: Path) -> str:
     resolved path for inputs outside both roots.
     """
 
-    resolved = Path(path).expanduser().resolve()
+    lexical = Path(os.path.abspath(Path(path).expanduser()))
+    lexical_raw = Path(os.path.abspath(Path(raw).expanduser()))
+    if lexical.is_relative_to(lexical_raw):
+        return str(lexical.relative_to(lexical_raw))
+    resolved = lexical.resolve()
     raw_resolved = Path(raw).expanduser().resolve()
     if resolved.is_relative_to(raw_resolved):
         return str(resolved.relative_to(raw_resolved))
-    cwd = Path.cwd().resolve()
+    cwd = Path.cwd()
+    if lexical.is_relative_to(cwd):
+        return str(lexical.relative_to(cwd))
     if resolved.is_relative_to(cwd):
         return str(resolved.relative_to(cwd))
+    # Auditors may run from a detached receipt directory with absolute paths
+    # into a single data tree. Keep the panel's canonical data/processed name
+    # only when that tree also contains the actual raw inputs.
+    for parent in raw_resolved.parents:
+        if parent.name == "data" and raw_resolved.is_relative_to(parent / "raw"):
+            if resolved.is_relative_to(parent / "processed"):
+                return str(resolved.relative_to(parent.parent))
+            break
     return str(resolved)
 
 
@@ -941,6 +959,7 @@ def _check_funding_publication(
     report: DataAuditReport,
     *,
     asset: str,
+    symbol: str,
     funding_path: Path,
     entry: object,
     actual_last: pd.Timestamp,
@@ -981,6 +1000,7 @@ def _check_funding_publication(
         not pd.isna(evidence_last)
         and _as_utc(evidence_last) == _as_utc(actual_last)
         and not pd.isna(verified_at)
+        and funding_tail_was_observed(entry, symbol=symbol, funding_last=actual_last)
     )
     _check(
         report,
@@ -989,7 +1009,8 @@ def _check_funding_publication(
         (
             "publication evidence covers the current funding tail"
             if evidence_identity_ok
-            else f"publication last={entry.get('funding_last')!r}, actual={actual_last}"
+            else f"no matching {symbol} observation for {actual_last}, "
+            f"publication last={entry.get('funding_last')!r}"
         ),
     )
 
@@ -1075,6 +1096,38 @@ def _check_funding_publication(
     )
 
 
+def funding_tail_was_observed(
+    entry: dict[str, Any], *, symbol: str, funding_last: pd.Timestamp
+) -> bool:
+    """The venue response itself must have observed the cached settlement."""
+
+    if pd.isna(funding_last) or _normalise_text(entry.get("symbol")).upper() != symbol.strip().upper():
+        return False
+    source = str(entry.get("latest_source") or "")
+    if source in {"history", "history_reverification"}:
+        settlement_key, request_key = "history_last", "history_request_time"
+    elif source == "current_fund_rate":
+        settlement_key, request_key = "current_settlement_time", "current_request_time"
+        rate = _opt_float(entry.get("current_funding_rate"))
+        if not math.isfinite(rate) or not math.isclose(
+            rate, _opt_float(entry.get("funding_rate")), rel_tol=1e-12, abs_tol=1e-12
+        ):
+            return False
+    else:
+        return False
+    try:
+        settlement = pd.Timestamp(entry.get(settlement_key))
+        observed = pd.Timestamp(entry.get(request_key))
+        verified = pd.Timestamp(entry.get("verified_at"))
+    except (TypeError, ValueError, OverflowError):
+        return False
+    return bool(
+        not any(pd.isna(stamp) for stamp in (settlement, observed, verified))
+        and _as_utc(settlement) == _as_utc(funding_last)
+        and _as_utc(settlement) <= _as_utc(observed) <= _as_utc(verified)
+    )
+
+
 def _read_funding(
     raw_dir: Path,
     symbol_map: pd.DataFrame,
@@ -1123,19 +1176,28 @@ def _read_funding(
     )
     if excluded_assets:
         normal = normal.loc[~normal["coin_id"].astype(str).isin(excluded_assets)]
-    required_funding_assets = {
-        str(asset).strip().lower()
-        for asset in (required_assets if required_assets is not None else required_short_assets)
-    }
+    required_funding_assets = required_short_assets.union(required_assets or ())
+    mapped_assets = {str(asset).strip().lower() for asset in normal["coin_id"]}
+    missing_mappings = sorted(required_funding_assets - mapped_assets)
+    if missing_mappings:
+        _check(
+            report, "funding.required_mappings", False,
+            "missing normal Bitget mapping for required funding asset(s): "
+            + ", ".join(missing_mappings),
+        )
     if require_all_fresh:
-        required_funding_assets = {
-            str(asset).strip().lower() for asset in normal["coin_id"].astype(str)
-        }
+        required_funding_assets.update(mapped_assets)
     summary: dict[str, dict[str, Any]] = {}
     snapshot_funding_intervals = load_snapshot_funding_intervals(raw_dir)
     for row in normal.to_dict("records"):
         asset = str(row["coin_id"])
+        expected_symbol = str(row.get("bitget_symbol") or "").strip().upper()
         path = raw_dir / "funding" / f"{asset}.csv"
+        refresh = manifest_payload.get(asset) if isinstance(manifest_payload, dict) else None
+        if isinstance(refresh, dict) and refresh.get("refresh_error"):
+            _check(report, f"funding.{asset}.refresh", False, str(refresh["refresh_error"]),
+                   hard=asset.lower() in required_funding_assets)
+            continue
         if not path.is_file():
             _check(report, f"funding.{asset}.exists", False, f"missing {path}")
             continue
@@ -1157,7 +1219,6 @@ def _read_funding(
                 hard=asset.lower() in required_funding_assets,
             )
         else:
-            expected_symbol = str(row.get("bitget_symbol") or "").strip().upper()
             observed_symbols_list: list[str] = list(fs.get("observed_symbols") or [])
             _check(
                 report,
@@ -1211,14 +1272,23 @@ def _read_funding(
             manifest_last = entry.get("last") if isinstance(entry, dict) else None
             try:
                 manifest_last_ts = pd.Timestamp(manifest_last) if manifest_last else pd.NaT
+                manifest_first_ts = pd.Timestamp(entry.get("first")) if isinstance(entry, dict) else pd.NaT
             except (TypeError, ValueError):
                 manifest_last_ts = pd.NaT
+                manifest_first_ts = pd.NaT
             _check(
                 report,
                 f"funding.{asset}.manifest_matches",
-                (pd.isna(last) and pd.isna(manifest_last_ts))
-                or (not pd.isna(last) and not pd.isna(manifest_last_ts) and _as_utc(last) == _as_utc(manifest_last_ts)),
-                f"manifest last={manifest_last!r} actual last={last}",
+                isinstance(entry, dict)
+                and _normalise_text(entry.get("symbol")).upper() == expected_symbol
+                and entry.get("rows") == row_count
+                and row_count > 0
+                and not pd.isna(manifest_first_ts)
+                and _as_utc(clean_times[0]) == _as_utc(manifest_first_ts)
+                and not pd.isna(manifest_last_ts)
+                and _as_utc(last) == _as_utc(manifest_last_ts),
+                f"manifest must match {expected_symbol}, {row_count} row(s), "
+                f"first={fs.get('first_iso')}, last={last} (manifest last={manifest_last!r})",
             )
         interval = float(pd.to_numeric(row.get("fund_interval"), errors="coerce")) if pd.notna(row.get("fund_interval")) else float("nan")
         if asset.lower() in required_funding_assets:
@@ -1230,6 +1300,7 @@ def _read_funding(
             _check_funding_publication(
                 report,
                 asset=asset,
+                symbol=expected_symbol,
                 funding_path=path,
                 entry=publication_assets.get(asset),
                 actual_last=pd.Timestamp(last) if not pd.isna(last) else pd.NaT,
@@ -1242,7 +1313,7 @@ def _read_funding(
         interval_history_matches = False
         symbol_key = str(row.get("bitget_symbol") or "").strip().upper()
         allowed_intervals = snapshot_funding_intervals.get(symbol_key)
-        if np.isfinite(interval) and interval > 0.0 and row_count >= 2:
+        if np.isfinite(interval) and interval > 0.0 and row_count >= 1:
             now_utc = pd.Timestamp(_as_utc(now))
             cutoff = now_utc - pd.Timedelta(hours=1.0)
             analysis = analyze_funding_cadence(
@@ -1293,12 +1364,15 @@ def _read_funding(
                 history_detail = (
                     f"all {row_count - 1} gaps match the declared {interval:g}h cadence"
                 )
-            _check(
-                report,
-                f"funding.{asset}.interval_history",
-                interval_history_matches,
-                history_detail,
-            )
+            # One settlement can prove the next due time, but no interval
+            # has yet been observed for a newly listed contract.
+            if row_count >= 2:
+                _check(
+                    report,
+                    f"funding.{asset}.interval_history",
+                    interval_history_matches,
+                    history_detail,
+                )
             if analysis.recent_largest_gap_hours is not None:
                 bound = (
                     analysis.recent_allowed_max_hours
@@ -1444,6 +1518,7 @@ def _audit_candle_file(
         _check(report, f"{check_prefix}.columns", False, f"missing columns {missing}")
         return None
     if cs is not None and cs.get("empty", False):
+        _check(report, f"{check_prefix}.required_bar", False, f"no usable {label} bars")
         _check(report, f"{check_prefix}.columns", True, "required OHLCV columns present")
         _check(
             report,
@@ -1616,7 +1691,8 @@ def _audit_candle_file(
     )
     future = clean.index > pd.Timestamp(moment)
     if historical_panel_day is not None:
-        clean = clean.loc[~future].copy()
+        signal_close = pd.Timestamp(historical_panel_day, tz="UTC") + pd.Timedelta(hours=23)
+        clean = clean.loc[~future & (clean.index <= signal_close)].copy()
     else:
         _check(
             report,
@@ -1639,6 +1715,7 @@ def _audit_candle_file(
         f"{int(invalid_volume.sum())} invalid {label} volume row(s)",
     )
     if clean.empty:
+        _check(report, f"{check_prefix}.required_bar", False, f"no usable {label} bars")
         return None
     last = pd.Timestamp(clean.index.max())
     required_last = (
@@ -1660,9 +1737,7 @@ def _audit_candle_file(
         f"required {label} bar {required_last} "
         + ("present" if required_bar_present else "is missing"),
     )
-    recent = clean.loc[clean.index >= last - pd.Timedelta(days=1)]
-    gaps = recent.index.to_series().diff().dropna().dt.total_seconds().div(3600.0)
-    max_gap = float(gaps.max()) if not gaps.empty else 1.0
+    max_gap = _max_recent_gap_hours(pd.DatetimeIndex(clean.index))
     _check(report, f"{check_prefix}.recent_gap", max_gap <= 1.01, f"max recent gap {max_gap:.2f}h")
     return last
 
@@ -1714,6 +1789,9 @@ def _audit_panel_with_cache(
                 _check(report, "panel.valid_symbols", inv_sym == 0, f"{inv_sym} missing/non-finite symbol row(s)")
                 _check(report, "panel.valid_dates", inv_dt == 0, f"{inv_dt} invalid date row(s)")
                 _check(report, "panel.unique_date_asset", dup_cnt == 0, f"{dup_cnt} duplicate (date, coin_id) row(s)")
+                if ps.get("empty", False):
+                    _check(report, "panel.last_completed_day", False, "panel has no usable dates")
+                    return
                 if not ps.get("empty", False):
                     _check(report, "panel.no_future_dates", True, "0 future row(s)")
                     inv_price = int(ps.get("invalid_price_count") or 0)
@@ -1799,6 +1877,13 @@ def _audit_panel_with_cache(
     panel = _read_panel(
         panel_file, report, moment, historical=historical_panel_day is not None
     )
+    if panel is not None and panel.empty:
+        if historical_panel_day is not None:
+            _check(report, "panel.historical_day_present", False,
+                   f"panel does not contain historical day {historical_panel_day}")
+        else:
+            _check(report, "panel.last_completed_day", False, "panel has no usable dates")
+        return
     if panel is not None and symbol_map is not None:
         _check_panel_symbol_alignment(panel, symbol_map, report)
     if panel is not None and not panel.empty:
@@ -1842,6 +1927,65 @@ def _audit_panel_with_cache(
         report.summary["panel_audited_day_assets"] = audited_assets
 
 
+def _audit_input_state(
+    raw: Path, panel: Path, mapping: Path, manifest: Path | None,
+) -> dict[Path, tuple[int, int, int, int]]:
+    """Detect replacements between parsing inputs and committing their hashes."""
+
+    paths = [
+        panel, mapping, raw / "contracts.json", raw / "coverage.json",
+        raw / "funding_manifest.json", raw / "funding_publication.json",
+        *(raw / "funding").glob("*.csv"),
+        *(raw / "candles").glob("*_mark.csv"),
+        *(raw / "candles").glob("*_market.csv"),
+        *(raw / "contract_snapshots").glob("contracts_*.json"),
+    ]
+    if manifest is not None:
+        paths.append(manifest)
+        paths.extend(manifest.parent / name for name in _EXECUTION_LEDGERS)
+    state: dict[Path, tuple[int, int, int, int]] = {}
+    for path in paths:
+        try:
+            stat = path.stat()
+        except FileNotFoundError:
+            continue
+        state[path] = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+    return state
+
+
+_EXECUTION_LEDGERS = ("oos_targets.csv", "oos_trades.csv", "trades.csv")
+
+
+def _execution_assets(manifest: Path | None, payload: dict[str, Any] | None,
+                      report: DataAuditReport) -> tuple[dict[str, str], set[str]]:
+    ready: dict[str, str] = {}
+    traded: set[str] = set()
+    if manifest is None or payload is None:
+        return ready, traded
+    universe = payload.get("executable_universe")
+    if isinstance(universe, dict):
+        members = universe.get("members") or []
+        if not isinstance(members, list):
+            _check(report, "contracts.ready_members", False, "invalid executable membership")
+            members = []
+        for member in members:
+            asset = str(member.get("coin_id") or "").strip().lower() if isinstance(member, dict) else ""
+            if not asset or asset in ready:
+                _check(report, "contracts.ready_members", False, "missing or duplicate executable asset")
+                continue
+            ready[asset] = str(member.get("bitget_symbol") or "").strip().upper()
+    for name in _EXECUTION_LEDGERS:
+        path = manifest.parent / name
+        if path.is_file() and path.stat().st_size > 1:
+            try:
+                rows = pd.read_csv(path, usecols=["asset"])
+            except (ValueError, OSError) as exc:
+                _check(report, f"contracts.{name}.readable", False, str(exc))
+                continue
+            traded.update(rows["asset"].dropna().astype(str).str.strip().str.lower())
+    return ready, traded
+
+
 def audit_derivatives_data(
     raw_dir: str | Path,
     panel_path: str | Path,
@@ -1864,6 +2008,7 @@ def audit_derivatives_data(
     publication_now: datetime | None = None,
     cache: GateSafeAuditCache | bool | None = None,
     cache_path: str | Path | None = None,
+    price_ratio_bounds: tuple[float, float] = PRICE_RATIO_BOUNDS,
 ) -> DataAuditReport:
     """Audit one live derivatives data snapshot without changing any data file."""
 
@@ -1903,14 +2048,18 @@ def audit_derivatives_data(
             else required_leverage_assets
         )
     }
+    report = DataAuditReport(passed=False)
+    manifest = Path(manifest_path) if manifest_path is not None else None
+    before = _audit_input_state(raw, panel_file, symbol_file, manifest)
     manifest_obj: dict[str, Any] | None = None
-    if manifest_path is not None and Path(manifest_path).is_file():
+    if manifest is not None and manifest.is_file():
         try:
-            parsed_manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
-            if isinstance(parsed_manifest, dict):
-                manifest_obj = parsed_manifest
-        except (OSError, json.JSONDecodeError):
-            manifest_obj = None
+            parsed_manifest = json.loads(manifest.read_text(encoding="utf-8"))
+            if not isinstance(parsed_manifest, dict):
+                raise ValueError("manifest must be a JSON object")
+            manifest_obj = parsed_manifest
+        except (OSError, ValueError) as exc:
+            _check(report, "manifest.readable", False, str(exc))
     market_required = (
         bool(require_market_candles)
         if require_market_candles is not None
@@ -1923,7 +2072,6 @@ def audit_derivatives_data(
         )
     )
 
-    report = DataAuditReport(passed=False)
     report.summary["now"] = moment.isoformat()
     report.summary["publication_now"] = publication_moment.isoformat()
     report.summary["required_leverage"] = float(required_leverage)
@@ -1948,6 +2096,15 @@ def audit_derivatives_data(
         cache=active_cache,
     )
 
+    ready_assets, traded_assets = _execution_assets(manifest, manifest_obj, report)
+    executable = set(ready_assets) | required_short_set | required_leverage_set | (required_funding_set or set())
+    price_panel = pd.DataFrame()
+    if executable:
+        try:
+            price_panel = pd.read_csv(panel_file, usecols=["coin_id", "price", "date"])
+            price_panel = price_panel.loc[price_panel["coin_id"].isin(executable)]
+        except (OSError, ValueError) as exc:
+            _check(report, "contracts.price_ratio", False, str(exc))
     mark_lasts: dict[str, pd.Timestamp] = {}
     market_lasts: dict[str, pd.Timestamp] = {}
     mark_paths: list[Path] = []
@@ -1963,6 +2120,8 @@ def audit_derivatives_data(
         normal_assets = {
             str(asset).strip().lower() for asset in normal["coin_id"].astype(str)
         }
+        for asset in sorted(ready_assets.keys() - normal_assets):
+            _check(report, f"contracts.{asset}.ready", False, "missing normal mapping for ready asset")
         missing_required_leverage = sorted(
             required_leverage_set.difference(normal_assets)
         )
@@ -1979,10 +2138,17 @@ def audit_derivatives_data(
         )
         for row in normal.to_dict("records"):
             asset = str(row["coin_id"])
-            if asset in uncovered_assets:
-                continue
             symbol = str(row["bitget_symbol"]).strip().upper()
             contract = contracts.get(symbol)
+            frozen = ready_assets.get(asset.lower())
+            if frozen and frozen != symbol:
+                _check(report, f"contracts.{asset}.ready", False,
+                       f"ready contract {frozen} disagrees with mapped contract {symbol}")
+            if is_rwa_contract(contract or {}) or is_rwa_contract(row):
+                _check(report, f"contracts.{asset}.crypto", False, f"{symbol} is an RWA contract",
+                       hard=asset.lower() in executable | traded_assets)
+            if asset in uncovered_assets:
+                continue
             _check(report, f"contracts.{asset}.exists", contract is not None, f"missing contract {symbol}")
             if contract is not None:
                 status = str(contract.get("symbolStatus") or "").lower()
@@ -2058,6 +2224,12 @@ def audit_derivatives_data(
                     )
             mark_path = raw / "candles" / f"{symbol}_mark.csv"
             mark_paths.append(mark_path)
+            if asset.lower() in executable:
+                try:
+                    check_mark_to_cmc(price_panel, asset, symbol, mark_path,
+                                      report.summary.get("panel_audited_day"), price_ratio_bounds)
+                except ValueError as exc:
+                    _check(report, f"contracts.{asset}.price_ratio", False, str(exc))
             if not mark_path.is_file():
                 _check(report, f"marks.{asset}.exists", False, f"missing {mark_path}")
             else:
@@ -2112,8 +2284,8 @@ def audit_derivatives_data(
             raw,
             symbol_map,
             report,
-            required_short_assets={str(asset) for asset in (required_short_assets or ())},
-            required_assets=required_funding_set,
+            required_short_assets=required_short_set,
+            required_assets=set(ready_assets).union(required_funding_set or ()),
             require_all_fresh=bool(require_all_funding_fresh),
             stale_hours=float(funding_stale_hours),
             now=required_moment,
@@ -2164,6 +2336,7 @@ def audit_derivatives_data(
             else None
         ),
     }
+    market_file_hashes: dict[str, str | None] = {}
     if market_paths or market_required:
         market_file_hashes = {
             _provenance_name(path, raw): _file_sha256(path, cache=active_cache)
@@ -2181,10 +2354,17 @@ def audit_derivatives_data(
             if market_payload
             else None
         )
-    if manifest_path is not None and Path(manifest_path).is_file():
-        report.provenance["manifest_sha256"] = _file_sha256(
-            Path(manifest_path), cache=active_cache
-        )
+    unhashed = [name for name, digest in {**file_hashes, **market_file_hashes}.items() if not digest]
+    if manifest is not None and manifest.is_file():
+        report.provenance["manifest_sha256"] = _file_sha256(manifest, cache=active_cache)
+        if not report.provenance["manifest_sha256"]:
+            unhashed.append(str(manifest))
+    if unhashed:
+        _check(report, "provenance.hashes", False, f"unreadable file(s): {sorted(unhashed)}")
+    after = _audit_input_state(raw, panel_file, symbol_file, manifest)
+    if before != after:
+        changed = sorted(str(path) for path in before.keys() | after.keys() if before.get(path) != after.get(path))
+        _check(report, "provenance.stable", False, f"input(s) changed during audit: {changed}")
     active_cache.save()
     report.passed = not report.hard_failures
     report.summary["checks"] = len(report.checks)

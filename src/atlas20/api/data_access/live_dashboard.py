@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 from collections import OrderedDict
+import copy
 import csv
-from dataclasses import dataclass
-from datetime import datetime, timezone
-import hashlib
+from datetime import datetime, timedelta, timezone
 import io
 import json
 import math
@@ -22,92 +21,61 @@ import pandas as pd
 
 from atlas20.api.settings import Settings
 from atlas20.config import ResearchConfig, load_config
+from atlas20.derivatives.capital_handoff import (
+    DEFAULT_ACTIVE_TRACK,
+    PREPARE_UTC,
+    PRIOR_TRACK,
+    Generation,
+    HandoffState,
+    position_side,
+    publication_generation,
+    publication_inputs,
+    publish_handoff_documents,
+    read_handoff_state,
+    resolve_profile,
+)
+from atlas20.derivatives.live_chain import LIVE_EXECUTION_UTC, LIVE_TRACK_PROFILES, LiveTrackProfile, utc_timestamp
 from atlas20.signals.risk import realized_volatility
 from atlas20.strategies.phase_momentum import (
     L106_SMOOTH_SPEC,
     btc_positive_vol_ramp,
     build_signal_panel,
     dispersion_exposure,
+    l106_signal_market,
     top20_breadth,
     top20_dispersion,
 )
 from atlas20.universe.builder import build_rebalance_universe, prepare_market_data
 
-FileSignature = tuple[str, int, int]
+FileSignature = tuple[str, int, int, int]
 
-DEFAULT_ACTIVE_TRACK = "l106-purelong-g125-m090"
 PREPARE_SCHEDULE_BJ = "08:18 北京 (00:18 UTC)"
 EXECUTE_SCHEDULE_BJ = "09:05 北京 (01:05 UTC)"
 MONITOR_SCHEDULE_BJ = "19:00 北京 (11:00 UTC)"
-PRE_CUTOVER_BADGE_ZH = "待 09:05 自动平空切换至 100% 现金"
+PRE_CUTOVER_BADGE_ZH = "显示 LS104 历史账户快照，等待 L106 切换核对"
 
-# ~8.5 MB tail of sorted panel_daily.csv covers ~540 calendar days (> 280D D1 + 95D history warmup).
-_PANEL_TAIL_BYTES = 9 * 1024 * 1024
+# Cover the 380-day warmup and the subsequent daily evaluation history.
+_PANEL_TAIL_BYTES = 14 * 1024 * 1024
 _MIN_TAIL_CALENDAR_DAYS = 390
 _CACHE_MAX_ENTRIES = 32
 
 
-@dataclass(frozen=True)
-class _TrackLayout:
-    profile: str
-    spec: str
-    signal_dir: str
-    live_dir: str
-    fallback_live_dir: str | None
-    max_gross: float
-    margin_ratio: float
-    max_margin_utilization: float
+def _utc_now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
-_TRACK_LAYOUTS: dict[str, _TrackLayout] = {
-    "l106-purelong-g125-m090": _TrackLayout(
-        profile="l106-purelong-g125-m090",
-        spec="PR2026-12-L106-PURELONG-SMOOTH-G125-M090",
-        signal_dir="l106_live_g125",
-        live_dir="l106_live_g125_live",
-        fallback_live_dir="ls45_live_g175_live",
-        max_gross=1.25,
-        margin_ratio=0.515,
-        max_margin_utilization=0.90,
-    ),
-    "ls104-g175-m090": _TrackLayout(
-        profile="ls104-g175-m090",
-        spec="PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090",
-        signal_dir="ls45_live_g175",
-        live_dir="ls45_live_g175_live",
-        fallback_live_dir=None,
-        max_gross=1.75,
-        margin_ratio=0.515,
-        max_margin_utilization=0.90,
-    ),
-    "ls45-g125": _TrackLayout(
-        profile="ls45-g125",
-        spec="PR2026-11-LS45-H5-LS23-PROFITLOCK-STRONGER21",
-        signal_dir="ls45_live_g125",
-        live_dir="ls45_live_g125_live",
-        fallback_live_dir=None,
-        max_gross=1.25,
-        margin_ratio=0.515,
-        max_margin_utilization=0.85,
-    ),
-}
-
-_JSON_CACHE: OrderedDict[Path, tuple[tuple[int, int], dict[str, Any] | None]] = OrderedDict()
-_CSV_CACHE: OrderedDict[Path, tuple[tuple[int, int], list[dict[str, str]]]] = OrderedDict()
-_SHA256_CACHE: OrderedDict[Path, tuple[tuple[int, int], str]] = OrderedDict()
-_CONFIG_CACHE: OrderedDict[Path, tuple[tuple[int, int], ResearchConfig]] = OrderedDict()
-_FUNNEL_CACHE: OrderedDict[tuple[FileSignature, ...], dict[str, Any]] = OrderedDict()
+_JSON_CACHE: OrderedDict[Path, tuple[tuple[int, int, int], dict[str, Any] | None]] = OrderedDict()
+_CSV_CACHE: OrderedDict[Path, tuple[tuple[int, int, int], list[dict[str, str]]]] = OrderedDict()
+_CONFIG_CACHE: OrderedDict[Path, tuple[tuple[int, int, int], ResearchConfig]] = OrderedDict()
+_FUNNEL_CACHE: OrderedDict[tuple[Any, ...], dict[str, Any]] = OrderedDict()
 _DASHBOARD_CACHE: OrderedDict[tuple[Any, ...], dict[str, Any]] = OrderedDict()
 _PEER_ARB_CACHE: dict[str, tuple[float, dict[str, Any] | None]] = {}
-
-WARMUP_DRAIN_THRESHOLD_PCT = -4.0
 
 
 def clear_live_dashboard_cache() -> None:
     """Clear in-memory mtime_ns caches (primarily for deterministic testing)."""
     _JSON_CACHE.clear()
     _CSV_CACHE.clear()
-    _SHA256_CACHE.clear()
     _CONFIG_CACHE.clear()
     _FUNNEL_CACHE.clear()
     _DASHBOARD_CACHE.clear()
@@ -125,8 +93,8 @@ def _file_sig(path: Path) -> FileSignature:
     try:
         st = path.stat()
     except OSError:
-        return (str(path), -1, -1)
-    return (str(path), st.st_mtime_ns, st.st_size)
+        return (str(path), -1, -1, -1)
+    return (str(path), st.st_mtime_ns, st.st_size, st.st_ctime_ns)
 
 
 def _read_json_cached(path: Path) -> dict[str, Any] | None:
@@ -134,14 +102,14 @@ def _read_json_cached(path: Path) -> dict[str, Any] | None:
         st = path.stat()
     except OSError:
         return None
-    stamp = (st.st_mtime_ns, st.st_size)
+    stamp = (st.st_mtime_ns, st.st_size, st.st_ctime_ns)
     cached = _JSON_CACHE.get(path)
     if cached is not None and cached[0] == stamp:
         _JSON_CACHE.move_to_end(path)
         return cached[1]
     try:
         parsed = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    except (OSError, UnicodeError, json.JSONDecodeError):
         return None
     result = parsed if isinstance(parsed, dict) else None
     _lru_put(_JSON_CACHE, path, (stamp, result))
@@ -151,9 +119,9 @@ def _read_json_cached(path: Path) -> dict[str, Any] | None:
 def _read_csv_rows_cached(path: Path) -> list[dict[str, str]]:
     try:
         st = path.stat()
-    except OSError:
+    except (OSError, UnicodeError, csv.Error):
         return []
-    stamp = (st.st_mtime_ns, st.st_size)
+    stamp = (st.st_mtime_ns, st.st_size, st.st_ctime_ns)
     cached = _CSV_CACHE.get(path)
     if cached is not None and cached[0] == stamp:
         _CSV_CACHE.move_to_end(path)
@@ -161,60 +129,15 @@ def _read_csv_rows_cached(path: Path) -> list[dict[str, str]]:
     try:
         with path.open("r", encoding="utf-8-sig", newline="") as handle:
             rows = [dict(row) for row in csv.DictReader(handle)]
-    except OSError:
+    except (OSError, UnicodeError, csv.Error):
         return []
     _lru_put(_CSV_CACHE, path, (stamp, rows))
     return rows
 
 
-def _file_sha256_cached(path: Path) -> str | None:
-    try:
-        st = path.stat()
-    except OSError:
-        return None
-    stamp = (st.st_mtime_ns, st.st_size)
-    cached = _SHA256_CACHE.get(path)
-    if cached is not None and cached[0] == stamp:
-        _SHA256_CACHE.move_to_end(path)
-        return cached[1]
-    try:
-        digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    except OSError:
-        return None
-    _lru_put(_SHA256_CACHE, path, (stamp, digest))
-    return digest
-
-
-def _check_prepared_manifest_ok(
-    prepared_doc: dict[str, Any] | None,
-    *,
-    active_track: str,
-    expected_spec: str,
-    manifest_path: Path,
-    targets_path: Path,
-) -> bool:
-    if not isinstance(prepared_doc, dict):
-        return False
-    if prepared_doc.get("status") != "prepared":
-        return False
-    prep_track = str(prepared_doc.get("track") or "").strip()
-    if prep_track and prep_track != active_track:
-        return False
-    prep_spec = str(prepared_doc.get("spec") or "").strip()
-    if prep_spec and prep_spec != expected_spec:
-        return False
-    expected_m_sha = str(prepared_doc.get("manifest_sha256") or "").strip()
-    if expected_m_sha and manifest_path.is_file():
-        if _file_sha256_cached(manifest_path) != expected_m_sha:
-            return False
-    expected_t_sha = str(prepared_doc.get("targets_sha256") or "").strip()
-    if expected_t_sha and targets_path.is_file():
-        if _file_sha256_cached(targets_path) != expected_t_sha:
-            return False
-    return True
-
-
-def _persist_capital_handoff_if_writable(live_dir: Path, handoff_payload: dict[str, Any]) -> None:
+def _persist_capital_handoff_if_writable(
+    live_dir: Path, handoff_payload: dict[str, Any], generation: Generation,
+) -> None:
     """Atomically write reports/<live_dir>/capital_handoff.json when directory exists and is writable."""
     if os.environ.get("ATLAS20_SKIP_HANDOFF_PERSIST") == "1":
         return
@@ -223,14 +146,11 @@ def _persist_capital_handoff_if_writable(live_dir: Path, handoff_payload: dict[s
     if not live_dir.is_dir() or not os.access(live_dir, os.W_OK):
         return
     out_path = live_dir / "capital_handoff.json"
-    rendered = json.dumps(handoff_payload, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
     try:
-        if out_path.is_file() and out_path.read_text(encoding="utf-8") == rendered:
-            return
-        tmp_path = live_dir / f".capital_handoff.{os.getpid()}.tmp"
-        tmp_path.write_text(rendered, encoding="utf-8")
-        os.replace(tmp_path, out_path)
+        if _read_json_cached(out_path) != handoff_payload:
+            publish_handoff_documents(generation, out_path, handoff_payload)
     except OSError:
+        # An intentionally read-only API can still serve the validated snapshot.
         return
 
 
@@ -343,62 +263,31 @@ def _iso_date_prefix(value: Any) -> str | None:
     return text or None
 
 
-def _resolve_active_track(settings: Settings) -> tuple[str, _TrackLayout, FileSignature]:
-    env_override = os.environ.get("ATLAS20_TRACK_PROFILE", "").strip()
+def resolve_active_track(settings: Settings) -> tuple[str, LiveTrackProfile, FileSignature]:
     track_env_path = settings.project_root / "config" / "track.env"
     sig = _file_sig(track_env_path)
-    profile = env_override
-    if not profile and track_env_path.is_file():
+    override = os.environ.get("ATLAS20_TRACK_PROFILE")
+    if override is not None:
+        profile = override.strip()
+    elif track_env_path.exists() or track_env_path.is_symlink():
         try:
-            for raw_line in track_env_path.read_text(encoding="utf-8").splitlines():
-                line = raw_line.strip()
-                if not line or line.startswith("#") or "=" not in line:
-                    continue
-                key, val = line.split("=", 1)
-                if key.strip() == "ATLAS20_TRACK_PROFILE":
-                    profile = val.strip().strip('"').strip("'")
-                    break
-        except OSError:
-            profile = ""
-    if not profile:
+            lines = track_env_path.read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeError) as exc:
+            raise ValueError(f"cannot read track configuration: {track_env_path}") from exc
+        names = [
+            val.strip().strip('"').strip("'")
+            for key, sep, val in (line.partition("=") for line in lines)
+            if sep and key.strip() == "ATLAS20_TRACK_PROFILE"
+        ]
+        if len(names) != 1:
+            raise ValueError(f"expected exactly one ATLAS20_TRACK_PROFILE in {track_env_path}")
+        profile = names[0]
+    else:
         profile = DEFAULT_ACTIVE_TRACK
-    layout = _TRACK_LAYOUTS.get(profile)
-    if layout is None:
-        layout = _TrackLayout(
-            profile=profile,
-            spec=profile,
-            signal_dir="l106_live_g125",
-            live_dir="l106_live_g125_live",
-            fallback_live_dir="ls45_live_g175_live",
-            max_gross=1.25,
-            margin_ratio=0.515,
-            max_margin_utilization=0.90,
-        )
+    if not profile:
+        raise ValueError("empty ATLAS20_TRACK_PROFILE")
+    _, layout = resolve_profile(profile, None)
     return profile, layout, sig
-
-
-def _reconstruct_target_book(
-    targets_rows: list[dict[str, str]],
-) -> tuple[dict[str, float], str | None]:
-    """Replay sparse event ledger to obtain current active target weights."""
-    book: dict[str, float] = {}
-    latest_event_date: str | None = None
-    for row in targets_rows:
-        sig_date = _iso_date_prefix(row.get("signal_date"))
-        if sig_date is not None:
-            latest_event_date = sig_date
-        asset = str(row.get("asset") or "").strip().lower()
-        if not asset:
-            continue
-        side = str(row.get("side") or "").strip().lower()
-        weight = _float_or_zero(row.get("target_weight"))
-        if side == "long" and weight > 1e-12:
-            book[asset] = abs(weight)
-        elif side == "short" and abs(weight) > 1e-12:
-            book[asset] = -abs(weight)
-        else:
-            book.pop(asset, None)
-    return book, latest_event_date
 
 
 def _load_panel_slice(panel_path: Path) -> pd.DataFrame:
@@ -419,7 +308,8 @@ def _load_panel_slice(panel_path: Path) -> pd.DataFrame:
             if dates.notna().all() and dates.is_monotonic_increasing:
                 span_days = int((dates.max() - dates.min()).days)
                 if span_days >= _MIN_TAIL_CALENDAR_DAYS:
-                    return frame
+                    # A byte seek can land anywhere inside the first date.
+                    return frame.loc[dates > dates.min()].copy()
     return pd.read_csv(panel_path, usecols=usecols)
 
 
@@ -466,7 +356,7 @@ def _load_research_config_cached(project_root: Path) -> ResearchConfig:
     if not candidate.is_file():
         candidate = Path(__file__).resolve().parents[4] / "config" / "base.yaml"
     st = candidate.stat()
-    stamp = (st.st_mtime_ns, st.st_size)
+    stamp = (st.st_mtime_ns, st.st_size, st.st_ctime_ns)
     cached = _CONFIG_CACHE.get(candidate)
     if cached is not None and cached[0] == stamp:
         _CONFIG_CACHE.move_to_end(candidate)
@@ -474,6 +364,21 @@ def _load_research_config_cached(project_root: Path) -> ResearchConfig:
     cfg = load_config(candidate)
     _lru_put(_CONFIG_CACHE, candidate, (stamp, cfg))
     return cfg.model_copy(deep=True)
+
+
+def handoff_funnel(
+    state: HandoffState, *, project_root: Path, panel_path: Path, metadata_path: Path,
+    manifest_path: Path, targets_path: Path,
+) -> dict[str, Any]:
+    """Use exactly the same point-in-time panel for disk publication and the API."""
+    try:
+        return _compute_l106_funnel_cached(
+            project_root=project_root, panel_path=panel_path, metadata_path=metadata_path,
+            manifest_path=manifest_path, targets_path=targets_path, manifest=state.manifest,
+            target_book=state.target_book, signal_date_hint=state.signal_day,
+        )
+    except (KeyError, ValueError, TypeError, IndexError, OSError, OverflowError):
+        return _empty_funnel(state.signal_day)
 
 
 def _compute_l106_funnel_cached(
@@ -488,6 +393,9 @@ def _compute_l106_funnel_cached(
     signal_date_hint: str | None,
 ) -> dict[str, Any]:
     cache_key = (
+        signal_date_hint,
+        tuple(sorted(target_book.items())),
+        _file_sig(project_root / "config/base.yaml"),
         _file_sig(panel_path),
         _file_sig(metadata_path),
         _file_sig(manifest_path),
@@ -523,53 +431,51 @@ def _compute_l106_funnel_cached(
         _lru_put(_FUNNEL_CACHE, cache_key, empty)
         return empty
 
+    if signal_date_hint is not None:
+        hint = pd.Timestamp(signal_date_hint).normalize()
+        dates = pd.to_datetime(panel["date"], errors="raise")
+        if not dates.eq(hint).any():
+            return _empty_funnel(signal_date_hint)
+        panel = panel.loc[dates <= hint].copy()
+    if panel.duplicated(["date", "coin_id"]).any():
+        return _empty_funnel(signal_date_hint)
+
     # Build wide market bundle with standard Top-20 universe exclusions & 90D min history
     is_full_panel = len(panel["date"].unique()) > 120
     cfg = _load_research_config_cached(project_root)
-    cfg.universe.universe_size = 60
-    if not is_full_panel:
-        cfg.universe.min_history_days = 5
-        cfg.universe.min_daily_dollar_volume = 0.0
-        cfg.universe.min_turnover_ratio = 0.0
+    history = (manifest or {}).get("executable_universe_history")
+    snapshots = history.get("snapshots", []) if isinstance(history, dict) else []
+    ranks = [int(m.get("original_rank") or 0) for snap in snapshots if isinstance(snap, dict)
+             for m in snap.get("members", []) if isinstance(m, dict)]
+    cfg.universe.universe_size = max([60, *ranks])
     min_hist = cfg.universe.min_history_days
-    market = prepare_market_data(panel, metadata, cfg)
+    market = l106_signal_market(prepare_market_data(panel, metadata, cfg))
     if market.price.empty:
         empty = _empty_funnel(signal_date_hint)
         _lru_put(_FUNNEL_CACHE, cache_key, empty)
         return empty
 
-    warmup_offset = min(max(95, min_hist + 5), max(0, len(market.price.index) - 1)) if is_full_panel else 0
+    latest_btc = _finite_float(market.raw_price["bitcoin"].iloc[-1]) if "bitcoin" in market.raw_price else None
+    if latest_btc is None or latest_btc <= 0:
+        return _empty_funnel(signal_date_hint)
+    warmup_offset = min(max(380, min_hist + 5), max(0, len(market.price.index) - 1)) if is_full_panel else 0
     eval_idx = market.price.index[warmup_offset:]
     if signal_date_hint is not None:
         hint_ts = pd.Timestamp(signal_date_hint).normalize()
         clipped = eval_idx[eval_idx <= hint_ts]
-        if not clipped.empty:
-            eval_idx = clipped
+        if clipped.empty or clipped[-1] != hint_ts:
+            return _empty_funnel(signal_date_hint)
+        eval_idx = clipped
 
+    universe_idx = market.price.index[max(0, warmup_offset - L106_SMOOTH_SPEC.dispersion_lookback):]
     try:
-        univ60 = build_rebalance_universe(market, list(eval_idx), cfg)
+        univ60 = build_rebalance_universe(market, list(universe_idx), cfg)
         univ20 = univ60[univ60["universe_rank"] <= 20][
             ["rebalance_date", "coin_id", "symbol", "universe_rank"]
         ].copy()
     except ValueError:
-        # Minimal synthetic test panels with <90 days or small caps: rank top 20 directly by market_cap
-        latest_caps = market.market_cap.reindex(eval_idx)
-        synth_rows: list[dict[str, Any]] = []
-        sym_lookup = (
-            panel.drop_duplicates("coin_id", keep="last").set_index("coin_id")["symbol"].to_dict()
-        )
-        for dt in eval_idx:
-            day_caps = latest_caps.loc[dt].dropna().sort_values(ascending=False).head(20)
-            for rk, (cid, _) in enumerate(day_caps.items(), start=1):
-                synth_rows.append(
-                    {
-                        "rebalance_date": dt,
-                        "coin_id": str(cid),
-                        "symbol": str(sym_lookup.get(cid, str(cid).upper())),
-                        "universe_rank": rk,
-                    }
-                )
-        univ20 = pd.DataFrame(synth_rows)
+        # A missing eligible universe must not silently become raw market-cap ranks.
+        univ20 = pd.DataFrame(columns=["rebalance_date", "coin_id", "symbol", "universe_rank"])
 
     bitget_symbol_map: dict[str, str] = {}
     if manifest is not None:
@@ -585,8 +491,8 @@ def _compute_l106_funnel_cached(
         for snap in snap_list:
             if not isinstance(snap, dict) or not snap.get("as_of"):
                 continue
-            dt = pd.Timestamp(str(snap["as_of"])).normalize()
-            if dt not in eval_idx:
+            dt = pd.to_datetime(str(snap["as_of"]), utc=True).tz_localize(None).normalize()
+            if dt not in universe_idx:
                 continue
             snap_dates.add(dt)
             for m in snap.get("members", []):
@@ -604,7 +510,7 @@ def _compute_l106_funnel_cached(
                         "universe_rank": int(m.get("final_rank") or 20),
                     }
                 )
-        if snap_rows and not univ20.empty:
+        if snap_dates:
             keep = univ20[~univ20["rebalance_date"].isin(snap_dates)]
             univ20 = pd.concat([keep, pd.DataFrame(snap_rows)], ignore_index=True)
 
@@ -631,11 +537,12 @@ def _compute_l106_funnel_cached(
     dist_wakeup_pct: float | None = None
     if "bitcoin" in market.price.columns:
         btc_series = pd.to_numeric(market.price["bitcoin"], errors="coerce")
+        btc_series = btc_series.where(btc_series.gt(0) & np.isfinite(btc_series)).asfreq("D")
         btc_close = _finite_float(btc_series.loc[last_ts])
-        s75 = btc_series.rolling(75, min_periods=min(75, len(btc_series))).mean()
-        s100 = btc_series.rolling(100, min_periods=min(100, len(btc_series))).mean()
-        s125 = btc_series.rolling(125, min_periods=min(125, len(btc_series))).mean()
-        dvol = btc_series.pct_change(fill_method=None).rolling(60, min_periods=min(60, len(btc_series) - 1)).std()
+        s75 = btc_series.rolling(75).mean()
+        s100 = btc_series.rolling(100).mean()
+        s125 = btc_series.rolling(125).mean()
+        dvol = btc_series.pct_change(fill_method=None).rolling(60).std()
         sma_75 = _finite_float(s75.loc[last_ts])
         sma_100 = _finite_float(s100.loc[last_ts])
         sma_125 = _finite_float(s125.loc[last_ts])
@@ -645,7 +552,7 @@ def _compute_l106_funnel_cached(
             for w, val in ((75, sma_75), (100, sma_100), (125, sma_125))
             if val is not None and val > 0.0
         ]
-        if sma_candidates:
+        if len(sma_candidates) == 3:
             wakeup_sma_window, wakeup_sma_price = min(
                 sma_candidates,
                 key=lambda item: (item[1], item[0]),
@@ -660,12 +567,12 @@ def _compute_l106_funnel_cached(
     b_mean: float | None = None
     book_b_ramp = 0.0
     if not univ20.empty and len(market.price.index) >= 5:
-        s_b40 = top20_breadth(market, univ20, eval_idx, ma_window=min(40, len(market.price.index)))
-        s_b50 = top20_breadth(market, univ20, eval_idx, ma_window=min(50, len(market.price.index)))
-        s_b60 = top20_breadth(market, univ20, eval_idx, ma_window=min(60, len(market.price.index)))
-        b40 = _finite_float(s_b40.loc[last_ts])
-        b50 = _finite_float(s_b50.loc[last_ts])
-        b60 = _finite_float(s_b60.loc[last_ts])
+        # Keep the same warm-up semantics as the engine, including on a short panel.
+        breadth = {
+            w: _finite_float(top20_breadth(market, univ20, eval_idx, ma_window=w).loc[last_ts])
+            for w in L106_SMOOTH_SPEC.breadth_windows
+        }
+        b40, b50, b60 = breadth[40], breadth[50], breadth[60]
         finite_b = [v for v in (b40, b50, b60) if v is not None]
         if finite_b:
             b_mean = float(sum(finite_b) / len(finite_b))
@@ -683,15 +590,13 @@ def _compute_l106_funnel_cached(
     if not univ20.empty and len(market.price.index) >= 15:
         d_series_map: dict[int, pd.Series] = {}
         for w in L106_SMOOTH_SPEC.dispersion_windows:
-            eff_w = min(int(w), max(2, len(market.price.index) - 1))
-            d_series_map[int(w)] = top20_dispersion(market, univ20, eval_idx, window=eff_w)
+            d_series_map[int(w)] = top20_dispersion(market, univ20, universe_idx, window=int(w))
         d14_raw = _finite_float(d_series_map[14].loc[last_ts])
         d21_raw = _finite_float(d_series_map[21].loc[last_ts])
         d28_raw = _finite_float(d_series_map[28].loc[last_ts])
         lb = int(L106_SMOOTH_SPEC.dispersion_lookback)
-        min_p = min(max(2, lb // 2), max(2, len(eval_idx) // 2))
         d_parts = [
-            dispersion_exposure(d_series_map[int(w)], percentile=float(p), lookback=lb, min_periods=min_p)
+            dispersion_exposure(d_series_map[int(w)], percentile=float(p), lookback=lb)
             for w in L106_SMOOTH_SPEC.dispersion_windows
             for p in L106_SMOOTH_SPEC.dispersion_percentiles
         ]
@@ -704,19 +609,21 @@ def _compute_l106_funnel_cached(
     btc_uni5: float | None = None
 
     if not univ20.empty:
+        # Match the live U_t union BTC ranking without changing B2 or D1 membership.
+        scoring_universe = pd.concat([
+            univ20[["rebalance_date", "coin_id"]],
+            univ20[["rebalance_date"]].drop_duplicates().assign(coin_id="bitcoin"),
+        ], ignore_index=True)
         sig_panel = build_signal_panel(
             market,
-            univ20,
+            scoring_universe,
             L106_SMOOTH_SPEC.signal_specs[0],
             include_btc=True,
         ).reindex(eval_idx)
-        vol_win = min(int(L106_SMOOTH_SPEC.vol_windows[0]), max(5, len(market.price.index) - 1))
+        vol_win = int(L106_SMOOTH_SPEC.vol_windows[0])
         vol_df = realized_volatility(market.price, window=vol_win).reindex(eval_idx)
 
         day_univ = univ20[univ20["rebalance_date"] == last_ts].sort_values("universe_rank")
-        if day_univ.empty:
-            latest_u_date = univ20["rebalance_date"].max()
-            day_univ = univ20[univ20["rebalance_date"] == latest_u_date].sort_values("universe_rank")
 
         day_scores = sig_panel.loc[last_ts] if last_ts in sig_panel.index else pd.Series(dtype=float)
         btc_uni5 = _finite_float(day_scores.get("bitcoin"))
@@ -747,11 +654,11 @@ def _compute_l106_funnel_cached(
 
         # Determine base-hurdle (0.00) eligible ranking for Top-3 frontier reference
         eligible_scores: list[tuple[str, float]] = []
-        for cid in day_univ["coin_id"].astype(str):
+        for cid in day_scores.index:
             sc = _finite_float(day_scores.get(cid))
             if sc is None or sc <= 0.0:
                 continue
-            if cid != "bitcoin" and btc_uni5 is not None and sc < btc_uni5:
+            if cid != "bitcoin" and (btc_uni5 is None or sc < btc_uni5):
                 continue
             eligible_scores.append((cid, sc))
         eligible_scores.sort(key=lambda item: (-item[1], item[0]))
@@ -780,7 +687,7 @@ def _compute_l106_funnel_cached(
             passed_cnt = 0
             if sc is not None and sc > 0.0:
                 for h in hurdles:
-                    if cid == "bitcoin" or btc_uni5 is None or sc >= btc_uni5 + float(h):
+                    if cid == "bitcoin" or (btc_uni5 is not None and sc >= btc_uni5 + float(h)):
                         passed_cnt += 1
 
             frontier_status: Literal[
@@ -807,7 +714,7 @@ def _compute_l106_funnel_cached(
                 else:
                     frontier_status = "BELOW_FRONTIER"
 
-            tgt_w = max(0.0, float(target_book.get(cid, 0.0)))
+            tgt_w = float(target_book.get(cid, 0.0))
             leaderboard.append(
                 {
                     "rank": rk,
@@ -880,20 +787,25 @@ def _parse_positions(latest_doc: dict[str, Any] | None) -> list[dict[str, Any]]:
     for item in raw_positions:
         if not isinstance(item, dict):
             continue
-        qty = abs(_float_or_zero(item.get("total") or item.get("qty")))
+        total = _float_or_zero(item.get("total", item.get("qty")))
+        qty = abs(total)
         if qty <= 1e-12:
             continue
         symbol = str(item.get("symbol") or "").upper()
         asset = str(item.get("asset") or symbol.removesuffix("USDT").lower())
-        raw_side = str(item.get("posSide") or item.get("side") or "long").lower()
+        raw_side = position_side(item, total)
+        if raw_side not in ("long", "short"):
+            continue
         side: Literal["long", "short"] = "short" if raw_side == "short" else "long"
         entry_px = _float_or_zero(item.get("avgPrice") or item.get("avg_price"))
-        mark_px = _float_or_zero(item.get("markPrice") or item.get("mark_price") or entry_px)
+        mark_px = _float_or_zero(item.get("markPrice", item.get("mark_price")))
         notional = qty * mark_px
-        iso_margin = _float_or_zero(item.get("positionBalance") or item.get("isolated_margin"))
+        iso_margin = _float_or_zero(item.get("positionBalance", item.get("isolated_margin")))
         margin_ratio_pct = (iso_margin / notional * 100.0) if notional > 0.0 else 0.0
         lev = _float_or_zero(item.get("leverage")) or 4.0
-        upnl = _float_or_zero(item.get("unrealisedPnl") or item.get("unrealised_pnl"))
+        upnl = _finite_float(item.get("unrealisedPnl", item.get("unrealised_pnl")))
+        if upnl is None:
+            upnl = (mark_px - entry_px) * qty * (1 if side == "long" else -1) if min(mark_px, entry_px) > 0 else 0.0
         liq_px = _finite_float(item.get("liquidationPrice"))
         if liq_px is not None and liq_px <= 0.0:
             liq_px = None
@@ -904,10 +816,10 @@ def _parse_positions(latest_doc: dict[str, Any] | None) -> list[dict[str, Any]]:
             else:
                 dist_liq_pct = round((liq_px - mark_px) / mark_px * 100.0, 2)
         stop_px = _finite_float(stops_map.get(symbol) if side == "short" else None)
-        margin_mode = str(item.get("marginMode") or report.get("margin_mode") or "isolated").lower()
+        margin_mode = str(item.get("marginMode") or report.get("margin_mode") or "").lower()
         buffer_ok = bool(
             margin_mode == "isolated"
-            and (dist_liq_pct is None or dist_liq_pct >= 40.0)
+            and dist_liq_pct is not None and dist_liq_pct >= 40.0 and entry_px > 0 and iso_margin > 0
         )
         out.append(
             {
@@ -1177,102 +1089,51 @@ def _build_equity_curve(
 
 def _build_gates(
     *,
-    active_prepared: dict[str, Any] | None,
-    fallback_prepared: dict[str, Any] | None,
-    active_latest: dict[str, Any] | None,
-    fallback_latest: dict[str, Any] | None,
-    health_doc: dict[str, Any] | None,
+    state: HandoffState,
     data_audit_doc: dict[str, Any] | None,
-    manifest_doc: dict[str, Any] | None,
     equiv_doc: dict[str, Any] | None,
-    audit_doc: dict[str, Any] | None,
-    using_pre_cutover_fallback: bool,
 ) -> list[dict[str, Any]]:
-    gates: list[dict[str, Any]] = []
+    def today(doc: dict[str, Any] | None) -> dict[str, Any] | None:
+        checked = utc_timestamp((doc or {}).get("checked_at"))
+        if checked and checked.date() == state.now.date() and checked <= state.now:
+            return doc
+        return None
 
-    # 1. 08:18 Prepare
-    prep = active_prepared or fallback_prepared
-    if active_prepared is not None and active_prepared.get("status") == "prepared":
-        gates.append(
-            {
-                "id": "prepare_0818",
-                "label": "08:18 盘前预备 (Prepare)",
-                "schedule": PREPARE_SCHEDULE_BJ,
-                "state": "ok",
-                "detail": f"L106 预备回执已就绪 · 执行日 {active_prepared.get('execution_day', '—')}",
-                "checked_at": str(active_prepared.get("prepared_at") or "") or None,
-            }
-        )
-    elif using_pre_cutover_fallback and prep is not None:
-        gates.append(
-            {
-                "id": "prepare_0818",
-                "label": "08:18 盘前预备 (Prepare)",
-                "schedule": PREPARE_SCHEDULE_BJ,
-                "state": "pending",
-                "detail": "待 08:18 生成首个 L106 盘前预备回执 (prepared.json)",
-                "checked_at": str(prep.get("prepared_at") or "") or None,
-            }
-        )
-    else:
-        gates.append(
-            {
-                "id": "prepare_0818",
-                "label": "08:18 盘前预备 (Prepare)",
-                "schedule": PREPARE_SCHEDULE_BJ,
-                "state": "pending",
-                "detail": "尚未生成今日 08:18 预备回执",
-                "checked_at": None,
-            }
-        )
-
-    # 2. 09:05 Execute
-    if active_latest is not None:
-        rep = active_latest.get("report") if isinstance(active_latest.get("report"), dict) else {}
-        failures = rep.get("failures", []) if isinstance(rep, dict) else []
-        ok_exec = active_latest.get("status") == "ok" and not failures
-        gates.append(
-            {
-                "id": "execute_0905",
-                "label": "09:05 统一执行 (Execute)",
-                "schedule": EXECUTE_SCHEDULE_BJ,
-                "state": "ok" if ok_exec else "error",
-                "detail": (
-                    f"执行正常 · 计划日 {_iso_date_prefix(active_latest.get('execution_hint')) or '—'}"
-                    if ok_exec
-                    else f"执行异常 ({len(failures)} 项失败)"
-                ),
-                "checked_at": str(active_latest.get("execution_hint") or "") or None,
-            }
-        )
-    elif using_pre_cutover_fallback and fallback_latest is not None:
-        gates.append(
-            {
-                "id": "execute_0905",
-                "label": "09:05 统一执行 (Execute)",
-                "schedule": EXECUTE_SCHEDULE_BJ,
-                "state": "pending",
-                "detail": PRE_CUTOVER_BADGE_ZH,
-                "checked_at": str(fallback_latest.get("execution_hint") or "") or None,
-            }
-        )
-    else:
-        gates.append(
-            {
-                "id": "execute_0905",
-                "label": "09:05 统一执行 (Execute)",
-                "schedule": EXECUTE_SCHEDULE_BJ,
-                "state": "pending",
-                "detail": "暂无实盘执行记录",
-                "checked_at": None,
-            }
-        )
+    manifest_doc = state.manifest
+    health_doc = today(state.health)
+    audit_doc = today(state.audit)
+    prepared = state.prepared or {}
+    today_prep = prepared.get("execution_day") == state.now.date().isoformat()
+    today_execution = state.execution_at and state.execution_at.date() == state.now.date()
+    gates: list[dict[str, Any]] = [
+        {
+            "id": "prepare_0818",
+            "label": "08:18 盘前预备 (Prepare)",
+            "schedule": PREPARE_SCHEDULE_BJ,
+            "state": "ok" if state.prepared_ok else "error" if today_prep else "pending",
+            "detail": (
+                f"预备回执已核验 · 执行日 {prepared['execution_day']}" if state.prepared_ok
+                else "当日预备回执校验失败" if today_prep else "等待今日 08:18 预备回执"
+            ),
+            "checked_at": str(prepared.get("prepared_at") or "") or None,
+        },
+        {
+            "id": "execute_0905",
+            "label": "09:05 统一执行 (Execute)",
+            "schedule": EXECUTE_SCHEDULE_BJ,
+            "state": "ok" if state.execution_ok else "error" if today_execution and not state.cutover else "pending",
+            "detail": (
+                f"执行正常 · {state.now.date()}" if state.execution_ok else PRE_CUTOVER_BADGE_ZH
+                if state.cutover else "当日执行记录异常" if today_execution else "等待当日成功执行记录"
+            ),
+            "checked_at": state.execution_at.isoformat() if state.execution_at and not state.cutover else None,
+        },
+    ]
 
     # 3. 19:00 Monitor
     if health_doc is not None:
-        issues = health_doc.get("issues", [])
         exit_code = _finite_float(health_doc.get("audit_exit"))
-        ok_mon = exit_code == 0 and isinstance(issues, list) and len(issues) == 0
+        ok_mon = bool(audit_doc and state.account_ok and health_doc.get("issues") == [] and exit_code == 0)
         gates.append(
             {
                 "id": "monitor_1900",
@@ -1296,8 +1157,13 @@ def _build_gates(
         )
 
     # 4. Data Audit
-    if manifest_doc is not None and "data_audit_passed" in manifest_doc:
-        passed = bool(manifest_doc.get("data_audit_passed"))
+    expected_day = (state.now.date() - timedelta(days=1)).isoformat()
+    if manifest_doc is not None and "data_audit_passed" in manifest_doc and state.signal_day == expected_day:
+        passed = (
+            manifest_doc.get("data_audit_passed") is True
+            and manifest_doc.get("tracked_spec") == state.profile.spec
+            and manifest_doc.get("index_end_date") == expected_day
+        )
         checks_cnt = (
             len(data_audit_doc.get("checks", []))
             if isinstance(data_audit_doc, dict) and isinstance(data_audit_doc.get("checks"), list)
@@ -1314,7 +1180,7 @@ def _build_gates(
                     if passed and checks_cnt
                     else ("数据指纹与完备性通过" if passed else "数据审计未通过")
                 ),
-                "checked_at": _iso_date_prefix(manifest_doc.get("end_date")),
+                "checked_at": state.signal_day,
             }
         )
     else:
@@ -1324,23 +1190,30 @@ def _build_gates(
                 "label": "数据完整性审计 (Data Audit)",
                 "schedule": "每次信号刷新强制门禁",
                 "state": "pending",
-                "detail": "未找到数据审计报告",
+                "detail": "等待当日数据审计报告",
                 "checked_at": None,
             }
         )
 
     # 5. Signal Equivalence
+    equiv_doc = today(equiv_doc)
     if equiv_doc is not None:
-        passed_eq = bool(equiv_doc.get("passed"))
-        ov_rows = int(_float_or_zero(equiv_doc.get("overlapping_rows") or equiv_doc.get("overlapping_event_days")))
-        diff_rows = int(_float_or_zero(equiv_doc.get("differing_rows") or equiv_doc.get("differing_event_days")))
+        ov_rows = equiv_doc.get("overlapping_rows")
+        diff_rows = equiv_doc.get("differing_rows")
+        passed_eq = (
+            equiv_doc.get("passed") is True
+            and equiv_doc.get("spec") == equiv_doc.get("expected_spec") == state.profile.spec
+            and equiv_doc.get("end_date") == state.signal_day == expected_day
+            and type(ov_rows) is int and ov_rows >= 0
+            and type(diff_rows) is int and diff_rows == 0
+        )
         gates.append(
             {
                 "id": "signal_equivalence",
                 "label": "回测-实盘信号等价 (Signal Equivalence)",
                 "schedule": "每次发单前强制校验",
-                "state": "ok" if passed_eq and diff_rows == 0 else "error",
-                "detail": f"{ov_rows} 条事件 100% 一致 · {diff_rows} 差异" if passed_eq else f"存在 {diff_rows} 处信号差异",
+                "state": "ok" if passed_eq else "error",
+                "detail": f"核对 {ov_rows} 条事件 · 0 差异" if passed_eq else "当日规格或信号等价性核对未通过",
                 "checked_at": str(equiv_doc.get("checked_at") or "") or None,
             }
         )
@@ -1351,14 +1224,14 @@ def _build_gates(
                 "label": "回测-实盘信号等价 (Signal Equivalence)",
                 "schedule": "每次发单前强制校验",
                 "state": "pending",
-                "detail": "未找到信号等价性报告",
+                "detail": "等待当日信号等价性报告",
                 "checked_at": None,
             }
         )
 
     # 6. Live Audit
     if audit_doc is not None:
-        hard_fails = int(_float_or_zero(audit_doc.get("hard_failures")))
+        hard_fails = audit_doc.get("hard_failures")
         checks = audit_doc.get("checks", [])
         total_c = len(checks) if isinstance(checks, list) else 0
         ok_c = sum(1 for c in checks if isinstance(c, dict) and c.get("ok")) if isinstance(checks, list) else 0
@@ -1367,7 +1240,7 @@ def _build_gates(
                 "id": "live_audit",
                 "label": "实盘账本对账 (Live Audit)",
                 "schedule": "仓位 / 逐仓保证金 / 订单全量核对",
-                "state": "ok" if hard_fails == 0 else "error",
+                "state": "ok" if type(hard_fails) is int and hard_fails == 0 else "error",
                 "detail": f"{ok_c}/{total_c} 项核对通过 · {hard_fails} 硬失败",
                 "checked_at": str(audit_doc.get("checked_at") or "") or None,
             }
@@ -1388,63 +1261,46 @@ def _build_gates(
 
 
 def load_live_dashboard(settings: Settings) -> dict[str, Any]:
-    """Assemble the complete Live Command Center & Handoff payload with mtime_ns caching."""
+    """Read one consistent snapshot, retrying a concurrent refresh once."""
+    for _ in range(2):
+        payload = _load_live_dashboard_once(settings)
+        if payload is not None:
+            return copy.deepcopy(payload)
+        _FUNNEL_CACHE.clear()
+    raise RuntimeError("live dashboard sources changed during both snapshot attempts")
+
+
+def _load_live_dashboard_once(settings: Settings) -> dict[str, Any] | None:
     t_start = time.perf_counter()
-    active_track, layout, track_sig = _resolve_active_track(settings)
+    peer_arb = _probe_peer_arb_cached(settings)
+    active_track, layout, track_sig = resolve_active_track(settings)
 
     report_root = Path(settings.report_root)
     data_root = Path(settings.data_root)
 
-    sig_dir = report_root / layout.signal_dir
-    live_dir = report_root / layout.live_dir
-    fb_dir = (report_root / layout.fallback_live_dir) if layout.fallback_live_dir else None
-
+    sig_dir = report_root / layout.signal_dir.name
+    live_dir = report_root / layout.live_dir.name
+    prior_dir = report_root / LIVE_TRACK_PROFILES[PRIOR_TRACK].live_dir.name
     manifest_path = sig_dir / "manifest.json"
     targets_path = sig_dir / "oos_targets.csv"
     data_audit_path = sig_dir / "data_audit.json"
-
-    active_prepared_path = live_dir / "prepared.json"
-    active_latest_path = live_dir / "latest.json"
-    active_journal_path = live_dir / "journal.csv"
-    active_audit_path = live_dir / "audit.json"
-    active_health_path = live_dir / "health.json"
-    active_equiv_path = live_dir / "signal_equivalence.json"
-
-    fb_prepared_path = fb_dir / "prepared.json" if fb_dir else None
-    fb_latest_path = fb_dir / "latest.json" if fb_dir else None
-    fb_journal_path = fb_dir / "journal.csv" if fb_dir else None
-    fb_audit_path = fb_dir / "audit.json" if fb_dir else None
-    fb_health_path = fb_dir / "health.json" if fb_dir else None
-    fb_equiv_path = fb_dir / "signal_equivalence.json" if fb_dir else None
-
+    state_file = data_root / layout.state_path("execution_state.json").name
     panel_path = data_root / "processed" / "panel_daily.csv"
     metadata_path = data_root / "processed" / "metadata.csv"
+    watched_paths = publication_inputs(active_track, live_dir, settings.project_root, data_root)
+    generation = publication_generation(*watched_paths, live_dir / "capital_handoff.json")
 
-    watched_paths = [
-        manifest_path,
-        targets_path,
-        data_audit_path,
-        active_prepared_path,
-        active_latest_path,
-        active_journal_path,
-        active_audit_path,
-        active_health_path,
-        active_equiv_path,
-        panel_path,
-        metadata_path,
-    ]
-    if fb_dir is not None:
-        watched_paths.extend(
-            p
-            for p in (fb_prepared_path, fb_latest_path, fb_journal_path, fb_audit_path, fb_health_path, fb_equiv_path)
-            if p is not None
+    def snapshot_key(track: str, signature: FileSignature, stamp: datetime) -> tuple[Any, ...]:
+        return (
+            track, signature, stamp.date(), stamp.time() >= PREPARE_UTC, stamp.time() >= LIVE_EXECUTION_UTC,
+            *(_file_sig(path) for path in watched_paths),
         )
 
-    full_cache_key = (track_sig, *(tuple(_file_sig(p) for p in watched_paths)))
+    now = _utc_now()
+    full_cache_key = snapshot_key(active_track, track_sig, now)
     cached_payload = _DASHBOARD_CACHE.get(full_cache_key)
     if cached_payload is not None:
         _DASHBOARD_CACHE.move_to_end(full_cache_key)
-        peer_arb = _probe_peer_arb_cached(settings)
         elapsed_ms = round((time.perf_counter() - t_start) * 1000.0, 3)
         return {
             **cached_payload,
@@ -1453,107 +1309,29 @@ def load_live_dashboard(settings: Settings) -> dict[str, Any]:
             "cache_meta": {"cached": True, "compute_ms": elapsed_ms},
         }
 
-    manifest_doc = _read_json_cached(manifest_path)
-    targets_rows = _read_csv_rows_cached(targets_path)
-    data_audit_doc = _read_json_cached(data_audit_path)
-
-    active_prepared = _read_json_cached(active_prepared_path)
-    active_latest = _read_json_cached(active_latest_path)
-    active_journal = _read_csv_rows_cached(active_journal_path)
-    active_audit = _read_json_cached(active_audit_path)
-    active_health = _read_json_cached(active_health_path)
-    active_equiv = _read_json_cached(active_equiv_path)
-
-    fb_prepared = _read_json_cached(fb_prepared_path) if fb_prepared_path else None
-    fb_latest = _read_json_cached(fb_latest_path) if fb_latest_path else None
-    fb_journal = _read_csv_rows_cached(fb_journal_path) if fb_journal_path else []
-    fb_audit = _read_json_cached(fb_audit_path) if fb_audit_path else None
-    fb_health = _read_json_cached(fb_health_path) if fb_health_path else None
-    fb_equiv = _read_json_cached(fb_equiv_path) if fb_equiv_path else None
-
-    using_pre_cutover_fallback = active_latest is None and fb_latest is not None
-    effective_latest = active_latest if active_latest is not None else fb_latest
-    effective_journal = active_journal if active_journal else fb_journal
-    effective_audit = active_audit if active_audit is not None else fb_audit
-    effective_health = active_health if active_health is not None else fb_health
-    effective_equiv = active_equiv if active_equiv is not None else fb_equiv
-
-    target_book, latest_event_date = _reconstruct_target_book(targets_rows)
-    raw_long_gross = sum(w for w in target_book.values() if w > 0.0)
-    target_long_gross = round(min(layout.max_gross, max(0.0, raw_long_gross)), 6)
-
-    signal_date = (
-        _iso_date_prefix(active_prepared.get("signal_end_date"))
-        if isinstance(active_prepared, dict) and active_prepared.get("signal_end_date")
-        else _iso_date_prefix(manifest_doc.get("signal_end_date") or manifest_doc.get("end_date"))
-        if isinstance(manifest_doc, dict)
-        else None
+    state = read_handoff_state(
+        now=now, track=active_track, live_dir=live_dir, manifest_path=manifest_path, targets_path=targets_path,
+        state_file=state_file,
     )
-
-    funnel = _compute_l106_funnel_cached(
-        project_root=settings.project_root,
-        panel_path=panel_path,
-        metadata_path=metadata_path,
-        manifest_path=manifest_path,
-        targets_path=targets_path,
-        manifest=manifest_doc,
-        target_book=target_book,
-        signal_date_hint=signal_date,
+    funnel = handoff_funnel(
+        state, project_root=settings.project_root, panel_path=panel_path, metadata_path=metadata_path,
+        manifest_path=manifest_path, targets_path=targets_path,
     )
-    if signal_date is None:
-        signal_date = funnel.get("signal_date")
-
+    handoff_payload = state.payload(funnel)
+    effective_latest = state.latest
+    journal_dir = prior_dir if state.cutover else live_dir
+    effective_journal = _read_csv_rows_cached(journal_dir / "journal.csv")
     positions = _parse_positions(effective_latest)
     recent_fills = _extract_recent_fills(effective_journal, effective_latest)
-
-    report_raw = effective_latest.get("report") if isinstance(effective_latest, dict) else None
-    report_block: dict[str, Any] = report_raw if isinstance(report_raw, dict) else {}
-    plan_raw = effective_latest.get("plan") if isinstance(effective_latest, dict) else None
-    plan_block: dict[str, Any] = plan_raw if isinstance(plan_raw, dict) else {}
-
-    latest_equity = _finite_float(report_block.get("equity_after")) or _finite_float(plan_block.get("equity")) or 0.0
-    audit_equity = _finite_float(effective_audit.get("equity")) if isinstance(effective_audit, dict) else None
-    health_equity = _finite_float(effective_health.get("equity")) if isinstance(effective_health, dict) else None
-    audit_checked_at = str(effective_audit.get("checked_at") or "") if isinstance(effective_audit, dict) else ""
-    health_checked_at = str(effective_health.get("checked_at") or "") if isinstance(effective_health, dict) else ""
-    latest_exec_at = str(effective_latest.get("execution_hint") or "") if isinstance(effective_latest, dict) else ""
-
-    # Prefer freshest live mark-to-market equity when audit/health ran after latest execution
-    equity_usdt = latest_equity
-    as_of_candidates = [ts for ts in (audit_checked_at, health_checked_at, latest_exec_at) if ts]
-    as_of_utc = max(as_of_candidates) if as_of_candidates else datetime.now(timezone.utc).isoformat()
-    if audit_equity is not None and audit_checked_at >= latest_exec_at:
-        equity_usdt = audit_equity
-    elif health_equity is not None and health_checked_at >= latest_exec_at:
-        equity_usdt = health_equity
-
-    available_usdt = _finite_float(report_block.get("available_after"))
-    if available_usdt is None:
-        available_usdt = _finite_float(report_block.get("balance_after"))
-    if available_usdt is None and effective_journal:
-        available_usdt = _finite_float(effective_journal[-1].get("cash"))
-    available_usdt = max(0.0, available_usdt or 0.0)
-
-    locked_margin_usdt = sum(float(p["isolated_margin_usdt"]) for p in positions)
-    gross_notional_usdt = (
-        (_finite_float(effective_audit.get("position_value")) if isinstance(effective_audit, dict) and audit_checked_at >= latest_exec_at else None)
-        or sum(float(p["notional_usdt"]) for p in positions)
-        or _float_or_zero(report_block.get("position_value"))
-    )
-
-    if positions:
-        # Derive current uPnL from equity identity when fresh audit equity is available
-        if equity_usdt > 0.0 and available_usdt > 0.0:
-            unrealised_pnl_usdt = equity_usdt - available_usdt - locked_margin_usdt
-        else:
-            unrealised_pnl_usdt = sum(float(p["unrealised_pnl_usdt"]) for p in positions)
-    else:
-        unrealised_pnl_usdt = 0.0
-
+    equity_usdt, available_usdt = state.equity, state.available
+    locked_margin_usdt = state.positions.locked
+    gross_notional_usdt = state.positions.notional
+    gross_mult = gross_notional_usdt / equity_usdt if equity_usdt > 0.0 else 0.0
+    margin_util = locked_margin_usdt / equity_usdt if equity_usdt > 0.0 else 0.0
+    unrealised_pnl_usdt = sum(float(p["unrealised_pnl_usdt"]) for p in positions)
+    as_of_utc = state.account_at.isoformat() if state.account_at else handoff_payload["as_of_utc"]
     live_eq_override = (
-        (_iso_date_prefix(as_of_utc) or "", equity_usdt)
-        if equity_usdt > 0.0 and _iso_date_prefix(as_of_utc)
-        else None
+        (state.account_at.date().isoformat(), equity_usdt) if equity_usdt > 0 and state.account_at else None
     )
     equity_curve, cum_ret_pct, max_dd_pct = _build_equity_curve(effective_journal, live_eq_override)
 
@@ -1568,141 +1346,6 @@ def load_live_dashboard(settings: Settings) -> dict[str, Any]:
         day_pnl_usdt = _finite_float(effective_journal[-1].get("day_pnl"))
         raw_dr = _finite_float(effective_journal[-1].get("day_return"))
         day_return_pct = round(raw_dr * 100.0, 4) if raw_dr is not None else None
-
-    has_legacy_shorts = any(p["side"] == "short" and float(p["qty"]) > 0.0 for p in positions)
-    cutover_pending = bool(using_pre_cutover_fallback and has_legacy_shorts)
-    prepared_manifest_ok = _check_prepared_manifest_ok(
-        active_prepared,
-        active_track=active_track,
-        expected_spec=layout.spec,
-        manifest_path=manifest_path,
-        targets_path=targets_path,
-    )
-    prepared_exec_day = (
-        _iso_date_prefix(active_prepared.get("execution_day"))
-        if isinstance(active_prepared, dict)
-        else None
-    )
-    active_latest_exec_day = (
-        _iso_date_prefix(active_latest.get("execution_hint"))
-        if isinstance(active_latest, dict)
-        else None
-    )
-    is_pending_0905 = bool(
-        prepared_manifest_ok
-        and (
-            active_latest is None
-            or (
-                prepared_exec_day is not None
-                and (active_latest_exec_day is None or prepared_exec_day > active_latest_exec_day)
-            )
-        )
-    )
-
-    l1 = funnel["layer1_g4p"]
-    l2 = funnel["layer2_b2"]
-    l3 = funnel["layer3_d1"]
-    dist_wakeup_pct: float | None = l1["distance_to_wakeup_pct"]
-
-    gross_mult = (gross_notional_usdt / equity_usdt) if equity_usdt > 0.0 else 0.0
-    current_gross_exposure = round(gross_mult, 6)
-    effective_current_trend_gross = 0.0 if cutover_pending else current_gross_exposure
-
-    regime_state: Literal[
-        "IDLE_CASH_READY",
-        "WARMUP_DRAIN",
-        "PRE_OPEN_RECLAIM_WARNING",
-        "ACTIVE_TREND",
-    ]
-    if is_pending_0905 and target_long_gross > effective_current_trend_gross + 1e-6:
-        regime_state = "PRE_OPEN_RECLAIM_WARNING"
-        handoff_reason_zh = (
-            f"08:18 盘前预备已锁定今日多头加仓信号（目标敞口 {target_long_gross * 100:.1f}%）！"
-            "请于 09:05 前从资金费套利策略撤回所需保证金。"
-        )
-    elif target_long_gross > 1e-6:
-        regime_state = "ACTIVE_TREND"
-        handoff_reason_zh = (
-            f"L106 纯多头趋势运行中（目标总敞口 {target_long_gross * 100:.1f}%），"
-            "已优先锁定趋势保证金与 10% 安全储备，仅剩余闲置额度可供套利。"
-        )
-    elif dist_wakeup_pct is not None and dist_wakeup_pct >= WARMUP_DRAIN_THRESHOLD_PCT:
-        regime_state = "WARMUP_DRAIN"
-        handoff_reason_zh = (
-            f"BTC 现价距趋势唤醒均线已缩窄至 {dist_wakeup_pct:+.2f}%（>= -4.0% 预警线），"
-            "套利侧建议进入 DRAIN_ONLY（只平不开），提前为趋势唤醒腾出流动性！"
-        )
-    else:
-        regime_state = "IDLE_CASH_READY"
-        if cutover_pending:
-            handoff_reason_zh = (
-                "L106 目标为 100% 空仓（G4p 关闭）；当前账户尚有 4 笔切换前旧 LS104 空单，"
-                "09:05 自动平空切换后将释放全部权益供资金费率套利全额运行！"
-            )
-        else:
-            handoff_reason_zh = (
-                "Atlas20 当前 100% 空仓待命（G4p 宏观门控关闭且远离唤醒线），"
-                "闲置 USDT 可全额调配至资金费率套利策略运行！"
-            )
-
-    req_margin_frac = round(
-        min(layout.max_margin_utilization, layout.margin_ratio * target_long_gross),
-        6,
-    )
-    safety_reserve_frac = 0.0 if target_long_gross <= 1e-9 else 0.10
-    idle_allocatable_frac = round(
-        max(0.0, 1.0 - req_margin_frac - safety_reserve_frac),
-        6,
-    )
-    margin_util = (locked_margin_usdt / equity_usdt) if equity_usdt > 0.0 else 0.0
-    current_locked_frac = 0.0 if cutover_pending else margin_util
-    incremental_reclaim_frac = round(max(0.0, req_margin_frac - current_locked_frac), 6)
-
-    target_idle_usdt = equity_usdt * idle_allocatable_frac
-    idle_allocatable_usdt = (
-        round(min(available_usdt, target_idle_usdt), 4)
-        if cutover_pending
-        else round(target_idle_usdt, 4)
-    )
-
-    handoff_payload: dict[str, Any] = {
-        "schema_version": "1.0",
-        "active_track": active_track,
-        "tracked_spec": layout.spec,
-        "venue": "bitget_uta_v3",
-        "as_of_utc": as_of_utc,
-        "signal_date": signal_date,
-        "latest_event_date": latest_event_date,
-        "regime_state": regime_state,
-        "cutover_pending": cutover_pending,
-        "handoff_reason_zh": handoff_reason_zh,
-        "wakeup_sma_price": l1["wakeup_sma_price"],
-        "wakeup_sma_window": l1["wakeup_sma_window"],
-        "btc_distance_to_wakeup_pct": dist_wakeup_pct,
-        "warmup_drain_threshold_pct": WARMUP_DRAIN_THRESHOLD_PCT,
-        "target_gross_exposure": target_long_gross,
-        "current_gross_exposure": current_gross_exposure,
-        "required_margin_fraction": req_margin_frac,
-        "safety_reserve_fraction": safety_reserve_frac,
-        "idle_allocatable_fraction": idle_allocatable_frac,
-        "incremental_reclaim_fraction": incremental_reclaim_frac,
-        "account_equity_usdt": round(equity_usdt, 4),
-        "available_usdt": round(available_usdt, 4),
-        "locked_margin_usdt": round(locked_margin_usdt, 4),
-        "idle_allocatable_usdt": idle_allocatable_usdt,
-        "btc_price": l1["btc_price"],
-        "btc_sma_75": l1["sma_75"],
-        "btc_sma_100": l1["sma_100"],
-        "btc_sma_125": l1["sma_125"],
-        "g4p_btc_ramp": l1["ramp_value"],
-        "b2_breadth_ramp": l2["book_b_ramp"],
-        "b2_breadth_mean": l2["breadth_mean"],
-        "d1_dispersion_scalar": l3["scalar"],
-        "next_prepare_utc": "00:18:00Z",
-        "next_execute_utc": "01:05:00Z",
-        "prepared_manifest_ok": prepared_manifest_ok,
-    }
-    _persist_capital_handoff_if_writable(live_dir, handoff_payload)
 
     snapshot_spec = str(effective_latest.get("spec") or "") if isinstance(effective_latest, dict) else None
 
@@ -1722,22 +1365,23 @@ def load_live_dashboard(settings: Settings) -> dict[str, Any]:
         "tracked_spec": layout.spec,
         "snapshot_spec": snapshot_spec or None,
         "as_of_utc": as_of_utc,
-        "pre_cutover_fallback_notice": PRE_CUTOVER_BADGE_ZH if using_pre_cutover_fallback else None,
+        "pre_cutover_fallback_notice": PRE_CUTOVER_BADGE_ZH if state.cutover else None,
     }
 
     gates = _build_gates(
-        active_prepared=active_prepared,
-        fallback_prepared=fb_prepared,
-        active_latest=active_latest,
-        fallback_latest=fb_latest,
-        health_doc=effective_health,
-        data_audit_doc=data_audit_doc,
-        manifest_doc=manifest_doc,
-        equiv_doc=effective_equiv,
-        audit_doc=effective_audit,
-        using_pre_cutover_fallback=using_pre_cutover_fallback,
+        state=state, data_audit_doc=_read_json_cached(data_audit_path),
+        equiv_doc=_read_json_cached(live_dir / "signal_equivalence.json"),
     )
 
+    # A new report or clock boundary can arrive during the cold panel read.
+    # Discard this version before it can overwrite a newer balance on disk.
+    current_track, _, current_sig = resolve_active_track(settings)
+    if snapshot_key(current_track, current_sig, _utc_now()) != full_cache_key:
+        return None
+    try:
+        _persist_capital_handoff_if_writable(live_dir, handoff_payload, generation)
+    except RuntimeError:
+        return None
     elapsed_ms = round((time.perf_counter() - t_start) * 1000.0, 3)
     base_payload: dict[str, Any] = {
         "account": account_summary,
@@ -1750,7 +1394,6 @@ def load_live_dashboard(settings: Settings) -> dict[str, Any]:
         "cache_meta": {"cached": False, "compute_ms": elapsed_ms},
     }
     _lru_put(_DASHBOARD_CACHE, full_cache_key, base_payload)
-    peer_arb = _probe_peer_arb_cached(settings)
     return {
         **base_payload,
         "peer_arb_url": settings.peer_arb_url.strip() or "http://127.0.0.1:8787",
@@ -1761,5 +1404,5 @@ def load_live_dashboard(settings: Settings) -> dict[str, Any]:
 def load_live_handoff(settings: Settings) -> dict[str, Any]:
     """Return the machine-readable Idle-Cash Arbitrage Handoff contract."""
     dashboard = load_live_dashboard(settings)
-    handoff = dashboard["handoff"]
-    return dict(handoff)
+    handoff: dict[str, Any] = dashboard["handoff"]
+    return copy.deepcopy(handoff)

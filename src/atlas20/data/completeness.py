@@ -37,6 +37,7 @@ guard against a uniformly unfinished day, not proof that a day is final.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 
 import pandas as pd
 
@@ -102,17 +103,28 @@ def assess_last_day(
     A scored asset that is missing on the last day counts as zero volume and
     no market cap, so a vanished row cannot make the day look healthier.
     """
+    if trailing_days < 1 or min_assets < 1:
+        raise ValueError("trailing_days and min_assets must both be positive")
     if panel.empty:
         return _incomplete(None, "cannot assess: the panel is empty")
     frame = panel[["date", "coin_id", "volume_usd", "market_cap"]].copy()
-    frame["date"] = pd.to_datetime(frame["date"]).dt.normalize()
-    frame["volume_usd"] = pd.to_numeric(frame["volume_usd"], errors="coerce")
-    frame["market_cap"] = pd.to_numeric(frame["market_cap"], errors="coerce")
+    frame["date"] = (
+        pd.to_datetime(frame["date"], utc=True, format="mixed", errors="coerce")
+        .dt.tz_convert(None).dt.normalize()
+    )
+    if frame["date"].isna().any():
+        return _incomplete(None, "cannot assess: invalid panel date")
     last_day = pd.Timestamp(frame["date"].max())
     floor = weekend_volume_floor if last_day.day_of_week >= 5 else weekday_volume_floor
 
     window = pd.date_range(end=last_day, periods=trailing_days + 1, freq="D")
-    frame = frame[frame["date"].isin(window)].drop_duplicates(["date", "coin_id"], keep="last")
+    frame = frame.loc[frame["date"].isin(window)].copy()
+    if frame.duplicated(["date", "coin_id"]).any():
+        return _incomplete(last_day, "cannot assess: duplicate panel (date, coin_id)", floor)
+    for column in ("volume_usd", "market_cap"):
+        frame[column] = pd.to_numeric(frame[column], errors="coerce").replace(
+            [float("inf"), float("-inf")], float("nan")
+        )
     volume = frame.pivot(index="date", columns="coin_id", values="volume_usd").reindex(window)
     market_cap = frame.pivot(index="date", columns="coin_id", values="market_cap").reindex(window)
 
@@ -132,6 +144,8 @@ def assess_last_day(
     last_volume = volume.iloc[-1][live].fillna(0.0).clip(lower=0.0)
     ratio = last_volume / baseline
     median_ratio = float(ratio.median())
+    if not math.isfinite(median_ratio):
+        return _incomplete(last_day, "cannot assess: non-finite median volume ratio", floor)
     low = ratio[ratio < LOW_VOLUME_RATIO].sort_values()
     coverage = float((market_cap.iloc[-1][live] > 0).mean())
 

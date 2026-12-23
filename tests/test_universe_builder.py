@@ -170,6 +170,28 @@ def test_volume_is_not_carried_past_the_price_carry_limit() -> None:
     assert market.price["alpha"].isna().tolist() == [False, False, False, False, True, False]
 
 
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("price", float("nan")), ("volume_usd", float("nan")), ("volume_usd", float("inf"))],
+)
+def test_eligible_market_cap_cannot_hide_a_stale_price_or_volume(field, value) -> None:
+    panel = _panel({"alpha": [2.0, 2.0], "beta": [1.0, 1.0]}, {"alpha": 2e9, "beta": 1e9}, set())
+    day = panel["date"].max()
+    panel.loc[(panel["coin_id"] == "alpha") & (panel["date"] == day), field] = value
+    config = load_config("config/base.yaml")
+    config.universe.min_history_days = 1
+    market = prepare_market_data(panel, _metadata(["alpha", "beta"]), config)
+    assert build_rebalance_universe(market, [day], config)["coin_id"].tolist() == ["beta"]
+
+
+def test_market_panel_dates_use_the_same_utc_day_as_the_audit() -> None:
+    panel = _panel({"alpha": [2.0, 3.0]}, {"alpha": 2e9}, set())
+    panel["date"] = ["2022-07-27", "2022-07-29T00:30:00+08:00"]
+    market = prepare_market_data(panel, _metadata(["alpha"]), load_config("config/base.yaml"))
+    assert market.price.index[-1].date().isoformat() == "2022-07-28"
+    assert market.price["alpha"].tolist() == [2.0, 3.0]
+
+
 def test_a_provider_gap_inside_a_live_series_is_a_missing_return_not_a_flat_day(caplog) -> None:
     """Gap days have no return; the next print is measured from the last print.
 

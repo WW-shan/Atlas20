@@ -18,7 +18,10 @@ import pandas as pd
 import requests
 
 from atlas20.config import GateIOConfig
-from atlas20.data.cache_merge import describe_conflicts, fetch_ordered, merge_by_fetch_order
+from atlas20.data.cache_merge import FetchOrderMerge, describe_conflicts
+from atlas20.data.raw_windows import (
+    CacheDir, WindowRows, cached_daily_rows, candle_rows, daily_frame, merge_windows, window_index,
+)
 from atlas20.logging_utils import get_logger
 
 GATE_COLUMNS = ["date", "gate_price", "gate_volume_usd"]
@@ -27,11 +30,12 @@ GATE_COLUMNS = ["date", "gate_price", "gate_volume_usd"]
 class GateIOClient:
     """Cache-aware client for Gate.io spot daily candles."""
 
-    def __init__(self, config: GateIOConfig, raw_dir: Path) -> None:
+    def __init__(self, config: GateIOConfig, raw_dir: Path, *, cache_dir: CacheDir = None) -> None:
         self.config = config
         self.base_url = config.base_url.rstrip("/")
         self.raw_dir = raw_dir / "gateio"
-        self.raw_dir.mkdir(parents=True, exist_ok=True)
+        self._index = window_index(self.raw_dir / "candles")
+        self._cache_dir = cache_dir
         self.logger = get_logger(self.__class__.__name__)
         self.session = requests.Session()
         # Conflicting duplicate dates found by the latest cache merge per pair.
@@ -67,21 +71,11 @@ class GateIOClient:
         return f"{upper}_{self.config.quote_currency.upper()}"
 
     def _request_json(self, endpoint: str, params: dict[str, Any], cache_path: Path, *, force: bool = False) -> Any:
-        if cache_path.exists() and not force:
-            try:
-                cached = json.loads(cache_path.read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, OSError):
-                cached = None
-            if isinstance(cached, list):
-                if cached:
-                    return cached
-                # An empty list is not evidence of covered history. It is
-                # common before a continuation pair's listing date, and caching
-                # it makes an otherwise valid provider look like a broken feed.
-                try:
-                    cache_path.unlink()
-                except OSError:
-                    pass
+        if not force:
+            end = pd.Timestamp(params["to"], unit="s") if "to" in params else None
+            cached = cached_daily_rows(cache_path, end, units_per_day=86_400)
+            if cached is not None:
+                return cached
 
         url = f"{self.base_url}/{endpoint.lstrip('/')}"
         last_error: Exception | None = None
@@ -113,8 +107,7 @@ class GateIOClient:
                 if isinstance(payload, dict) and (payload.get("label") or payload.get("message")):
                     raise ValueError(f"Gate.io pair unavailable: {payload}")
                 if payload:
-                    cache_path.parent.mkdir(parents=True, exist_ok=True)
-                    cache_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+                    self._index.write(cache_path, json.dumps(payload, indent=2))
                 if self.config.rate_limit_seconds > 0:
                     time.sleep(self.config.rate_limit_seconds)
                 return payload
@@ -140,35 +133,13 @@ class GateIOClient:
         raise RuntimeError(f"Gate.io request failed unexpectedly for {endpoint}")
 
     @staticmethod
+    def _rows(payload: list[Any]) -> WindowRows:
+        return candle_rows(payload, price=2, volume=1, units_per_day=86_400)
+
+    @staticmethod
     def _frame_from_payload(payload: object) -> pd.DataFrame:
-        if not isinstance(payload, list) or not payload:
-            return pd.DataFrame(columns=GATE_COLUMNS)
-        rows: list[dict[str, Any]] = []
-        for row in payload:
-            if not isinstance(row, (list, tuple)) or len(row) < 3:
-                continue
-            rows.append(
-                {
-                    "date": pd.to_datetime(int(row[0]), unit="s", utc=True).tz_localize(None).normalize(),
-                    "gate_price": row[2],
-                    "gate_volume_usd": row[1],
-                }
-            )
-        if not rows:
-            return pd.DataFrame(columns=GATE_COLUMNS)
-        frame = pd.DataFrame(rows)
-        frame["gate_price"] = pd.to_numeric(frame["gate_price"], errors="coerce")
-        frame["gate_volume_usd"] = pd.to_numeric(frame["gate_volume_usd"], errors="coerce")
-        frame = frame.dropna(subset=["date", "gate_price"])
-        frame = frame[frame["gate_price"] > 0]
-        # Stable sort: a date repeated inside one payload resolves to its later
-        # row deterministically instead of to whatever quicksort leaves last.
-        return (
-            frame[GATE_COLUMNS]
-            .sort_values("date", kind="mergesort")
-            .drop_duplicates("date", keep="last")
-            .reset_index(drop=True)
-        )
+        rows = GateIOClient._rows(payload).rows if isinstance(payload, list) else []
+        return daily_frame(sorted(rows), GATE_COLUMNS)
 
     def fetch_daily_candles(
         self,
@@ -273,31 +244,26 @@ class GateIOClient:
             .reset_index(drop=True)
         )
 
+    def _load(self, pair: str) -> FetchOrderMerge:
+        return merge_windows(
+            self._index, pair, GATE_COLUMNS, self._rows, cache_dir=self._cache_dir,
+        ).result
+
+    def cached_candles_for_refresh(self, symbol: str) -> tuple[pd.DataFrame, pd.DatetimeIndex]:
+        """Return screening prices and download coverage without reporting conflicts twice."""
+        frame = self._load(self.resolve_pair(symbol)).frame
+        return frame, pd.DatetimeIndex(frame["date"])
+
     def load_daily_candles(self, symbol: str) -> pd.DataFrame:
         """Load every cached Gate.io candle window for a symbol.
 
-        The processor caches a fresh 400-day window every day, so a date sits
-        in many files. The newest fetch wins (files are merged in fetch order,
+        Restatements overlap earlier backfills. The newest fetch wins (files are merged in fetch order,
         see ``fetch_ordered``): a window fetched while a day was still trading
         carries a provisional candle that a later window replaces. Copies that
         disagree are logged and counted in ``duplicate_conflicts``.
         """
         pair = self.resolve_pair(symbol)
-        directory = self.raw_dir / "candles"
-        if not directory.exists():
-            return pd.DataFrame(columns=GATE_COLUMNS)
-        frames: list[pd.DataFrame] = []
-        for path in fetch_ordered(directory.glob(f"{pair}_*.json")):
-            try:
-                payload = json.loads(path.read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, OSError):
-                continue
-            frame = self._frame_from_payload(payload)
-            if not frame.empty:
-                frames.append(frame)
-        result = merge_by_fetch_order(
-            frames, value_columns=["gate_price", "gate_volume_usd"], columns=GATE_COLUMNS
-        )
+        result = self._load(pair)
         self.duplicate_conflicts[pair] = result.conflicting_dates
         if result.conflicting_dates:
             self.logger.warning("Gate.io %s: %s", pair, describe_conflicts(result))

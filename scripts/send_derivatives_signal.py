@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import argparse
 from datetime import datetime, timezone
-import io
 import json
 from math import isfinite
 import os
@@ -35,12 +34,19 @@ for path in (PROJECT_ROOT, SRC_DIR):
         sys.path.insert(0, str(path))
 
 from atlas20.derivatives.live_chain import (  # noqa: E402
+    L106_PURELONG_G125_M090_SPEC,
     execution_state_track_issue,
     live_execution_hint_for_signal,
     live_track_profile,
 )
+from atlas20.derivatives.live_targets import (
+    load_latest_targets as load_latest_targets,
+    require_target_direction as require_target_direction,
+)
 from atlas20.derivatives.margin import initial_margin_ratio  # noqa: E402
+from atlas20.derivatives.mapping import LiveSymbolMap
 from atlas20.logging_utils import atomic_write_text  # noqa: E402
+from scripts.plan_live_execution import DEFAULT_SYMBOL_MAP, load_symbol_map, target_weights_from_book
 from scripts.send_telegram_signal import (  # noqa: E402
     _chat_ids,
     _read_state,
@@ -59,112 +65,13 @@ DEFAULT_STATE_FILE = Path("data/ls45_g125_telegram_state.json")
 CAPITAL_SCALE = 1000.0
 
 
-def load_latest_targets(
-    path: Path,
-    *,
-    content: bytes | None = None,
-    fallback_signal_date: object | None = None,
-) -> tuple[pd.Timestamp, pd.Timestamp, pd.DataFrame]:
-    """Latest signal row-set from the OOS target ledger."""
-
-    try:
-        frame = pd.read_csv(io.BytesIO(content) if content is not None else path)
-    except FileNotFoundError as exc:
-        raise SystemExit(f"targets file not found: {path}") from exc
-    required = {
-        "signal_date",
-        "execution_hint",
-        "asset",
-        "target_weight",
-        "change_weight",
-        "action",
-    }
-    missing = sorted(required.difference(frame.columns))
-    if missing:
-        raise SystemExit(f"targets file {path} is missing columns: {missing}")
-    if frame.empty:
-        raw_fallback = fallback_signal_date
-        if raw_fallback in (None, ""):
-            sibling_manifest = Path(path).with_name("manifest.json")
-            if sibling_manifest.is_file():
-                try:
-                    manifest_payload = json.loads(
-                        sibling_manifest.read_text(encoding="utf-8")
-                    )
-                except (OSError, json.JSONDecodeError) as exc:
-                    raise SystemExit(
-                        f"manifest {sibling_manifest} could not be read: {exc}"
-                    ) from exc
-                if isinstance(manifest_payload, dict):
-                    raw_fallback = manifest_payload.get("signal_end_date")
-        if raw_fallback in (None, ""):
-            latest = (pd.Timestamp.now(tz="UTC") - pd.Timedelta(days=1)).normalize()
-        else:
-            try:
-                parsed_fallback = pd.Timestamp(raw_fallback)
-            except (TypeError, ValueError) as exc:
-                raise SystemExit(
-                    f"targets file {path} has invalid fallback signal date: {raw_fallback!r}"
-                ) from exc
-            if pd.isna(parsed_fallback):
-                raise SystemExit(
-                    f"targets file {path} has invalid fallback signal date: {raw_fallback!r}"
-                )
-            latest = (
-                parsed_fallback.tz_localize("UTC")
-                if parsed_fallback.tzinfo is None
-                else parsed_fallback.tz_convert("UTC")
-            ).normalize()
-        expected_hint = pd.Timestamp(live_execution_hint_for_signal(latest))
-        empty_book = frame.copy()
-        empty_book["asset"] = empty_book["asset"].astype(str)
-        empty_book["target_weight"] = empty_book["target_weight"].astype(float)
-        empty_book["change_weight"] = empty_book["change_weight"].astype(float)
-        return latest, expected_hint, empty_book
-    frame["signal_date"] = pd.to_datetime(
-        frame["signal_date"], utc=True, format="mixed", errors="coerce"
-    )
-    frame["execution_hint"] = pd.to_datetime(
-        frame["execution_hint"], utc=True, format="mixed", errors="coerce"
-    )
-    if frame["signal_date"].isna().any() or frame["execution_hint"].isna().any():
-        raise SystemExit(f"targets file {path} contains an invalid signal_date or execution_hint")
-    latest = frame["signal_date"].max()
-    book = frame.loc[frame["signal_date"] == latest].copy()
-    hints = book["execution_hint"].drop_duplicates()
-    if len(hints) != 1:
-        raise SystemExit(
-            f"targets file {path} has inconsistent execution_hint values on {latest.date()}"
-        )
-    execution_hint = pd.Timestamp(hints.iloc[0])
-    expected_hint = pd.Timestamp(live_execution_hint_for_signal(latest))
-    if execution_hint != expected_hint:
-        raise SystemExit(
-            f"targets file {path} must use the single T+1 01:05 UTC execution_hint "
-            f"{expected_hint.isoformat()}, got {execution_hint.isoformat()}"
-        )
-    assets = book["asset"].astype(str).str.strip().str.lower()
-    if (assets == "").any() or assets.duplicated().any():
-        raise SystemExit(f"targets file {path} has an empty or duplicate asset on {latest.date()}")
-    book["asset"] = assets
-    for column in ("target_weight", "change_weight"):
-        parsed = pd.to_numeric(book[column], errors="coerce")
-        invalid = parsed.isna() | ~parsed.map(isfinite)
-        if invalid.any():
-            rows = ", ".join(book.loc[invalid, "asset"].astype(str).tolist())
-            raise SystemExit(
-                f"targets file {path} has a non-finite {column} for: {rows}"
-            )
-        book[column] = parsed.astype(float)
-    return latest, execution_hint, book
-
-
 def _active_event_capital(
     path: Path | None,
     *,
     spec: str,
     signal_date: pd.Timestamp,
     book: pd.DataFrame,
+    symbols_by_asset: LiveSymbolMap | None = None,
 ) -> float | None:
     """Return the equity frozen with the current live event, when available.
 
@@ -210,7 +117,7 @@ def _active_event_capital(
         equity = float(raw_equity)
     except (TypeError, ValueError) as exc:
         raise SystemExit("execution state active_event equity_at_execution is invalid") from exc
-    if not isfinite(equity) or equity <= 0.0:
+    if isinstance(raw_equity, bool) or not isfinite(equity) or equity <= 0.0:
         raise SystemExit("execution state active_event equity_at_execution must be positive")
     if event_day < target_day:
         # Pre-execution window (e.g. 08:18 preparation before 09:05 execution):
@@ -219,19 +126,30 @@ def _active_event_capital(
         return equity
     try:
         event_weights = {str(asset): float(weight) for asset, weight in raw_weights.items()}
-        book_weights = {
-            str(record["asset"]): float(record["target_weight"])
-            for record in book.to_dict("records")
-            if abs(float(record["target_weight"])) > 1e-15
-        }
-    except (KeyError, TypeError, ValueError) as exc:
+        book_weights = target_weights_from_book(book, symbols_by_asset or {}, spec=spec)
+    except (KeyError, TypeError, ValueError, OverflowError) as exc:
         raise SystemExit("execution state active_event target_weights is invalid") from exc
+    if any(isinstance(v, bool) for v in raw_weights.values()) or not all(map(isfinite, event_weights.values())):
+        raise SystemExit("execution state active_event target_weights is invalid")
     if event_weights.keys() != book_weights.keys() or any(
         abs(event_weights[asset] - book_weights[asset]) > 1e-12
         for asset in event_weights
     ):
         raise SystemExit("execution state active_event target_weights differ from the target book")
     return equity
+
+
+def _notification_book(book: pd.DataFrame, symbols: LiveSymbolMap | None) -> pd.DataFrame:
+    """Show a single net order per contract when a coin has been renamed."""
+
+    if symbols is None or book.empty:
+        return book
+    assets = book["asset"].map(symbols.canonical_asset)
+    if assets.equals(book["asset"]):
+        return book
+    return book.assign(asset=assets).groupby("asset", as_index=False, sort=False)[
+        ["target_weight", "change_weight"]
+    ].sum()
 
 
 def _executor_already_notified(
@@ -305,7 +223,7 @@ def format_derivatives_message(
 ) -> str:
     """Format one Telegram message from the derivatives target book."""
 
-    if capital <= 0.0:
+    if not isfinite(capital) or capital <= 0.0:
         raise ValueError("capital must be positive")
     scale = capital / CAPITAL_SCALE
     # The engine assigns margin = notional x (buffer + maintenance + fee buffer),
@@ -417,8 +335,9 @@ def _mark_sent(path: Path, chat_id: str, *, spec: str, signal_date: pd.Timestamp
 
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--targets-file", type=Path, default=DEFAULT_TARGETS_FILE)
-    parser.add_argument("--state-file", type=Path, default=DEFAULT_STATE_FILE)
+    parser.add_argument("--targets-file", type=Path, default=None)
+    parser.add_argument("--symbol-map", type=Path, help="contract map used by the live executor")
+    parser.add_argument("--state-file", type=Path, default=None)
     parser.add_argument(
         "--execution-state-file",
         type=Path,
@@ -428,10 +347,7 @@ def main(argv: list[str] | None = None) -> None:
     parser.add_argument(
         "--spec",
         default=None,
-        help=(
-            "frozen track spec to report on; required so an unspecified run "
-            "cannot silently fall back to the LS45 rollback book"
-        ),
+        help=f"required frozen track spec, for example {L106_PURELONG_G125_M090_SPEC}",
     )
     parser.add_argument("--force", action="store_true", help="send even if this signal date was already sent")
     parser.add_argument("--dry-run", action="store_true", help="print the message without sending")
@@ -456,27 +372,38 @@ def main(argv: list[str] | None = None) -> None:
 
     if args.spec is None or not str(args.spec).strip():
         raise SystemExit(
-            "refusing to send without an explicit track: pass --spec with the "
-            "frozen live spec (for example the LS104 spec) or the LS45 rollback "
-            "spec. The previous default silently reported the LS45 book."
+            "refusing to send without an explicit track. "
+            f"For the L106 live track use --spec {L106_PURELONG_G125_M090_SPEC}"
         )
 
     try:
         profile = live_track_profile(str(args.spec))
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
+    args.targets_file = args.targets_file or profile.signal_dir / "oos_targets.csv"
+    args.state_file = args.state_file or profile.state_path("telegram_state.json")
     signal_date, ledger_execution_hint, book = load_latest_targets(args.targets_file)
+    require_target_direction(book, profile.spec)
     execution_hint = pd.Timestamp(live_execution_hint_for_signal(signal_date))
     if ledger_execution_hint != execution_hint:
         raise SystemExit(
             f"target ledger execution_hint {ledger_execution_hint} does not match "
             f"the live execution clock {execution_hint}"
         )
+    symbols = None
+    if not book.empty and (
+        args.symbol_map is not None or (args.execution_state_file is not None and DEFAULT_SYMBOL_MAP.is_file())
+    ):
+        try:
+            symbols = load_symbol_map(args.symbol_map or DEFAULT_SYMBOL_MAP)
+        except (OSError, ValueError) as exc:
+            raise SystemExit(f"cannot read contract map: {exc}") from exc
     active_event_capital = _active_event_capital(
         args.execution_state_file,
         spec=profile.spec,
         signal_date=signal_date,
         book=book,
+        symbols_by_asset=symbols,
     )
     if (
         not args.dry_run
@@ -503,13 +430,13 @@ def main(argv: list[str] | None = None) -> None:
         capital = float(raw_capital)
     except (TypeError, ValueError) as exc:
         raise SystemExit("ATLAS20_TELEGRAM_CAPITAL/--capital must be a number") from exc
-    if capital <= 0.0:
+    if not isfinite(capital) or capital <= 0.0:
         raise SystemExit("ATLAS20_TELEGRAM_CAPITAL/--capital must be positive")
 
     raw_short_buf = profile.frozen_config.get("short_buffer")
     raw_short_stop = profile.frozen_config.get("short_stop_loss_pct")
     message = format_derivatives_message(
-        book,
+        _notification_book(book, symbols),
         signal_date=signal_date,
         execution_hint=execution_hint,
         research_execution_hint=None,

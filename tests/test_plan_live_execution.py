@@ -328,6 +328,7 @@ def test_live_plan_parses_targets_from_the_manifest_bound_snapshot(
         "argv",
         [
             "plan_live_execution.py",
+            "--spec", plan_live_execution.live_track_profile("ls45-g125").spec,
             "--live",
             "--targets-file",
             str(targets),
@@ -391,6 +392,7 @@ def test_live_plan_requires_execution_state_when_latest_event_is_not_fresh(
         "argv",
         [
             "plan_live_execution.py",
+            "--spec", plan_live_execution.live_track_profile("ls45-g125").spec,
             "--live",
             "--targets-file",
             str(targets),
@@ -529,8 +531,8 @@ def test_dry_run_plan_uses_only_the_single_execution_clock() -> None:
     assert "研究回测成交口径" not in message
 
 
-def test_execute_cli_defaults_to_the_ls45_short_stop() -> None:
-    args = execute_live_plan.parse_args([])
+def test_legacy_profile_keeps_its_frozen_parameters() -> None:
+    args = execute_live_plan.parse_args(["--spec", plan_live_execution.live_track_profile("ls45-g125").spec])
 
     assert args.short_stop_loss_pct == 0.20
 
@@ -900,3 +902,183 @@ def test_live_plan_rejects_restated_target_before_loading_market_files(
 
     with pytest.raises(SystemExit, match="stale target event"):
         plan_live_execution.main()
+
+
+def test_pure_long_rejects_short_leg_before_alias_netting() -> None:
+    from atlas20.derivatives.live_chain import L106_PURELONG_G125_M090_SPEC
+    from scripts.plan_live_execution import target_weights_from_book
+
+    book = pd.DataFrame({"asset": ["bitcoin", "btc"], "target_weight": [0.5, -0.2]})
+    with pytest.raises(SystemExit, match="long-only"):
+        target_weights_from_book(
+            book, {"bitcoin": "BTCUSDT", "btc": "BTCUSDT"}, spec=L106_PURELONG_G125_M090_SPEC
+        )
+
+
+def test_ambiguous_instrument_row_is_not_eligible() -> None:
+    row = {"symbol": "XUSDT", "status": "online", "type": "perpetual", "quantityMultiplier": "1",
+           "minOrderQty": "1", "quantityPrecision": "0", "pricePlace": "1", "priceEndStep": "1",
+           "minOrderAmount": "5"}
+    assert not plan_live_execution.specs_from_instruments(
+        [row, {**row, "quantityMultiplier": "2"}], {"x": "XUSDT"}
+    )
+
+
+@pytest.mark.parametrize("bad", ["duplicate", "boolean"])
+def test_ambiguous_account_payload_rejected_before_sizing(bad) -> None:
+    class Client:
+        def account_assets(self):
+            return {"usdtEquity": True if bad == "boolean" else "10",
+                    "assets": [{"coin": "USDT", "available": "10"}] * (2 if bad == "duplicate" else 1)}
+
+        def current_positions(self):
+            return []
+
+    with pytest.raises(ValueError):
+        plan_live_execution.account_state_from_bitget(Client(), {})
+
+
+@pytest.mark.parametrize('case', ['duplicate', 'nan', 'boolean', 'bad_date'])
+def test_offline_snapshot_refuses_ambiguous_legs_or_balance(tmp_path, case) -> None:
+    leg = dict(asset='near', symbol='NEARUSDT', side='long', size=1,
+               entry_price=5, mark_price=5, margin=3)
+    snapshot = dict(equity='nan' if case == 'nan' else 100,
+                    available_margin=True if case == 'boolean' else 90,
+                    as_of='NaT' if case == 'bad_date' else '2026-12-21T00:00:00Z',
+                    positions=[leg, leg] if case == 'duplicate' else [leg])
+    file = tmp_path / 'account.json'
+    file.write_text(json.dumps(snapshot), encoding='utf-8')
+    with pytest.raises(ValueError):
+        plan_live_execution.load_account_file(file)
+
+
+@pytest.mark.parametrize('status,equity,expected', [('partial', 200, [5]), ('ok', 200, []), ('partial', 19, [])])
+def test_preview_honors_same_day_frozen_event_and_equity_floor(
+    tmp_path, monkeypatch, status, equity, expected
+) -> None:
+    from atlas20.derivatives.live_chain import file_sha256
+
+    profile = plan_live_execution.live_track_profile('l106-purelong-g125-m090')
+    targets = tmp_path / 'oos_targets.csv'
+    targets.write_text('signal_date,execution_hint,asset,target_weight,change_weight,action\n'
+                       '2026-12-21,2026-12-22T01:05:00Z,near,0.5,0.5,OPEN\n', encoding='utf-8')
+    identity = file_sha256(targets)
+    paths = {'--targets-file': targets}
+    for flag, payload in {
+        '--manifest-file': {'tracked_spec': profile.spec, 'frozen_config': profile.frozen_config,
+                            **profile.manifest_top_level, 'signal_end_date': '2026-12-21',
+                            'index_end_date': '2026-12-21', 'targets_file': targets.name,
+                            'targets_sha256': identity},
+        '--execution-state-file': {
+            'last_key': f'{profile.spec}|2026-12-21|{identity}|2026-12-22', 'runs': [],
+            'active_event': {'track_spec': profile.spec, 'signal_date': '2026-12-21',
+                             'targets_sha256': identity, 'position_status': status,
+                             'target_weights': {'near': .5}, 'target_quantities': {'NEARUSDT': 5},
+                             'stopped_symbols': {}}},
+        '--instruments-file': [{'symbol': 'NEARUSDT', 'status': 'online', 'type': 'perpetual',
+                                'quantityMultiplier': '1', 'minOrderQty': '1', 'quantityPrecision': '0',
+                                'pricePlace': '1', 'priceEndStep': '1', 'minOrderAmount': '5'}],
+        '--prices-file': {'NEARUSDT': 2},
+    }.items():
+        path = tmp_path / (flag[2:] + '.json')
+        path.write_text(json.dumps(payload), encoding='utf-8')
+        paths[flag] = path
+    monkeypatch.setattr(plan_live_execution, 'load_symbol_map', lambda path: {'near': 'NEARUSDT'})
+    out = tmp_path / 'plan.json'
+    monkeypatch.setattr(sys, 'argv', ['plan_live_execution.py', '--spec', profile.spec,
+                        '--equity', str(equity), '--json-out', str(out),
+                        *(part for flag, path in paths.items() for part in (flag, str(path)))])
+    plan_live_execution.main()
+    plan = json.loads(out.read_text(encoding='utf-8'))['plan']
+    assert plan['leverage'] == 4.0
+    assert [order['size'] for order in plan['orders']] == expected
+
+
+def _preview_with_tickers(tmp_path, monkeypatch, *, target=True, held=False):
+    from atlas20.derivatives.live_chain import file_sha256
+    from atlas20.derivatives.execution import PositionState
+    from tests.test_live_quotes import _Session, _payload
+
+    profile = plan_live_execution.live_track_profile("l106-purelong-g125-m090")
+    targets = tmp_path / "oos_targets.csv"
+    targets.write_text("signal_date,execution_hint,asset,target_weight,change_weight,action\n" + (
+        "2026-12-21,2026-12-22T01:05:00Z,bitcoin,1.25,1.25,OPEN\n" if target else ""
+    ))
+    manifest = tmp_path / "manifest.json"
+    manifest.write_text(json.dumps({
+        "tracked_spec": profile.spec, "frozen_config": profile.frozen_config, **profile.manifest_top_level,
+        "signal_end_date": "2026-12-21", "index_end_date": "2026-12-21", "targets_file": targets.name,
+        "targets_sha256": file_sha256(targets),
+    }))
+    symbol_map = tmp_path / "map.csv"
+    symbol_map.write_text("coin_id,bitget_symbol,reason\nbitcoin,BTCUSDT,direct\nnear,NEARUSDT,direct\n")
+    out = tmp_path / "plan.json"
+    monkeypatch.setattr(sys, "argv", [
+        "plan_live_execution.py", "--live", "--spec", profile.spec, "--targets-file", str(targets),
+        "--symbol-map", str(symbol_map), "--manifest-file", str(manifest), "--json-out", str(out),
+    ])
+    session = _Session(_payload(request_time=int(pd.Timestamp.now(tz="UTC").timestamp() * 1000)))
+    monkeypatch.setattr(plan_live_execution.requests, "Session", lambda: session)
+    monkeypatch.setattr(plan_live_execution, "fetch_public_instruments", lambda _: [
+        {"symbol": symbol, "status": "online", "type": "perpetual", "quantityMultiplier": "0.01",
+         "minOrderQty": "0.01", "quantityPrecision": "2", "pricePlace": "2", "priceEndStep": "1",
+         "minOrderAmount": "5"} for symbol in ("BTCUSDT", "NEARUSDT")
+    ])
+    monkeypatch.setattr(plan_live_execution.BitgetCredentials, "from_env", lambda: None)
+    monkeypatch.setattr(plan_live_execution, "BitgetPrivateClient", lambda _: None)
+    account = AccountState(equity=1000, available_margin=950, positions=(
+        {"near": PositionState("near", "NEARUSDT", "long", 10, 5, 5.25, 30)} if held else {}
+    ))
+    monkeypatch.setattr(plan_live_execution, "account_state_from_bitget", lambda *_: account)
+    return session, out
+
+
+def test_live_preview_sizes_with_fresh_mark_and_displays_the_same_market_warnings(tmp_path, monkeypatch, capsys):
+    session, out = _preview_with_tickers(tmp_path, monkeypatch, held=True)
+    session.payload["data"][0].update(markPrice="125", ask1Price="101")
+    session.payload["data"][1]["ts"] = str(session.payload["requestTime"] - 300_000)
+    plan_live_execution.main()
+    payload = json.loads(out.read_text())
+    orders = {o["symbol"]: o for o in payload["plan"]["orders"]}
+    assert len(session.calls) == 1
+    assert orders["BTCUSDT"]["price"] == 100
+    assert orders["BTCUSDT"]["size"] <= 10  # 1.25 x 1,000 / 125 mark
+    assert orders["NEARUSDT"]["action"] == "CLOSE"
+    assert orders["NEARUSDT"]["price"] == 5.25
+    assert payload["quotes"]["bitcoin"]["mark_price"] == 125
+    text = capsys.readouterr().out
+    for warning in ("spread", "last/mark deviation", "NEARUSDT: stale", "top-of-book"):
+        assert warning in text
+        assert any(warning in line for line in payload["plan"]["warnings"])
+
+
+@pytest.mark.parametrize("bad", ["old_response", "stale", "missing_mark", "duplicate", "crossed"])
+def test_live_preview_refuses_unusable_target_quotes(tmp_path, monkeypatch, bad):
+    session, out = _preview_with_tickers(tmp_path, monkeypatch)
+    row = session.payload["data"][0]
+    if bad == "old_response":
+        session.payload["requestTime"] -= 300_000
+        row["ts"] = str(session.payload["requestTime"])
+    elif bad == "stale":
+        row["ts"] = str(session.payload["requestTime"] - 300_000)
+    elif bad == "missing_mark":
+        del row["markPrice"]
+    elif bad == "duplicate":
+        session.payload["data"].append(row)
+    else:
+        row["ask1Price"] = "90"
+    with pytest.raises(SystemExit, match="live quote check failed.*BTCUSDT"):
+        plan_live_execution.main()
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_live_preview_all_cash_can_exit_without_public_tickers(tmp_path, monkeypatch, held):
+    session, out = _preview_with_tickers(tmp_path, monkeypatch, held=held, target=False)
+    session.payload["code"] = "error"
+    plan_live_execution.main()
+    orders = json.loads(out.read_text())["plan"]["orders"]
+    assert session.calls == []
+    assert len(orders) == int(held)
+    if held:
+        assert orders[0]["price"] == 5.25 and orders[0]["reduce_only"]

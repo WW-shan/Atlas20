@@ -106,7 +106,9 @@ class MarketDataBundle:
 def prepare_market_data(panel: pd.DataFrame, metadata: pd.DataFrame, config: ResearchConfig) -> MarketDataBundle:
     """Transform the long panel into aligned wide matrices."""
     panel = panel.copy()
-    panel["date"] = pd.to_datetime(panel["date"]).dt.normalize()
+    dates = pd.to_datetime(panel["date"], format="mixed", utc=True).dt.normalize()
+    # CSV dates and naive daily indices use UTC calendar days without a zone.
+    panel["date"] = dates if isinstance(panel["date"].dtype, pd.DatetimeTZDtype) else dates.dt.tz_convert(None)
     panel = panel.sort_values(["date", "coin_id"])
 
     raw_price = panel.pivot(index="date", columns="coin_id", values="price").sort_index()
@@ -249,18 +251,13 @@ def build_rebalance_universe(
     # -market_cap breaks exact market_cap ties deterministically by coin_id ascending.
     ordered_coins = sorted((c for c in market.price.columns if c in eligible_coins_set), key=str)
 
-    # CMC is the ranking authority. On a day it has no market cap for a coin
-    # the builder carries the last one (so prices and signals stay defined),
-    # but ranking on it would rank on stale data: AGENTS.md makes an asset
-    # absent from CMC ineligible, and the data-chain audit checks that no rank
-    # leans on a carried cap. The coin sits out that day and is ranked again
-    # as soon as CMC prints (2022-07-31: chainlink, then back on 08-01).
-    carried_caps: dict[pd.Timestamp, set[str]] = {}
+    # The ranking and liquidity filters need same-day CMC prints for every
+    # input, even when only the price or volume had to be carried forward.
+    carried_inputs: dict[pd.Timestamp, set[str]] = {}
     cells = market.carried_cells
     if not cells.empty:
-        capped = cells[cells["market_cap"].astype(bool)]
-        for date, coin in zip(pd.to_datetime(capped["date"]), capped["coin_id"].astype(str)):
-            carried_caps.setdefault(pd.Timestamp(date), set()).add(coin)
+        for date, coin in zip(pd.to_datetime(cells["date"]), cells["coin_id"].astype(str)):
+            carried_inputs.setdefault(pd.Timestamp(date), set()).add(coin)
 
     if not ordered_coins:
         for rebalance_date in rebalance_dates:
@@ -279,10 +276,10 @@ def build_rebalance_universe(
     coin_pos = {str(c): j for j, c in enumerate(ordered_coins)}
     eligible_str_set = set(coin_pos)
     for i, rebalance_date in enumerate(rebalance_dates):
-        stale = carried_caps.get(pd.Timestamp(rebalance_date), set()) & eligible_str_set
+        stale = carried_inputs.get(pd.Timestamp(rebalance_date), set()) & eligible_str_set
         if stale:
             LOGGER.warning(
-                "Not ranking %s on %s: no same-day market cap from CMC (carried from an earlier print)",
+                "Not ranking %s on %s: no same-day market cap, price or volume from CMC (carried from an earlier print)",
                 ", ".join(sorted(stale)),
                 pd.Timestamp(rebalance_date).date(),
             )
@@ -300,6 +297,7 @@ def build_rebalance_universe(
         & np.isfinite(m_mat)
         & (m_mat > 0.0)
         & (p_mat >= config.universe.min_price)
+        & np.isfinite(v_mat)
         & (v_mat >= config.universe.min_daily_dollar_volume)
         & np.isfinite(h_mat)
         & (h_mat >= config.universe.min_history_days)

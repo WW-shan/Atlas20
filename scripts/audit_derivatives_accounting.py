@@ -30,6 +30,7 @@ for _path in (PROJECT_ROOT, SRC_DIR):
     if str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
+from atlas20.derivatives.gross import passive_drift_cap  # noqa: E402
 from atlas20.derivatives.margin import liquidation_price  # noqa: E402
 
 DEFAULT_COST_BPS = 20.0
@@ -497,6 +498,45 @@ def _metrics_from_daily(daily: pd.DataFrame, initial_capital: float) -> dict[str
     }
 
 
+def _gross_checks(
+    gross: pd.Series, manifest: dict[str, Any], max_gross: float,
+    *, risk_increases: pd.DatetimeIndex | None = None,
+) -> list[Check]:
+    """Apply the hard execution limit separately from passive mark drift."""
+    schedule = manifest.get("gross_guard_schedule") or "hourly"
+
+    def bound(label: str, values: pd.Series, cap: float) -> Check:
+        valid = values.between(0.0, cap + 1e-12) & np.isfinite(values)
+        return Check(
+            f"{label} gross observations <= {cap:.4f}x",
+            bool(math.isfinite(cap) and cap > 0 and valid.all()),
+            f"{len(values)} hour(s), {int((~valid).sum())} breaches",
+        )
+
+    if schedule == "hourly":
+        return [bound("all hourly", gross, max_gross)]
+    hour = manifest.get("execution_hour_utc", 1)
+    if schedule != "execution_hour_only" or str(hour) not in {str(i) for i in range(24)}:
+        return [Check("valid gross guard schedule", False, f"schedule={schedule!r}, hour={hour!r}")]
+    stamps = gross.index
+    if not isinstance(stamps, pd.DatetimeIndex) or stamps.empty or stamps.hasnans:
+        return [Check("valid hourly gross clock", False, "missing or invalid hourly timestamps")]
+    clock = stamps.tz_convert("UTC") if stamps.tz is not None else stamps.tz_localize("UTC")
+    # A gap could hide an excessive mark or the whole execution interval.
+    if not clock.equals(clock.floor("h")) or not ((clock[1:] - clock[:-1]) == pd.Timedelta(hours=1)).all():
+        return [Check("valid hourly gross clock", False, "missing, duplicate or unordered gross hours")]
+    execution = clock.hour == int(hour)
+    # An off-clock opening trade is never passive, even below the emergency cap.
+    unscheduled = risk_increases.difference(clock[execution]) if risk_increases is not None else []
+    return [
+        Check("gross guard covers every execution and risk increase",
+              bool(execution.any() and not len(unscheduled)),
+              f"{int(execution.sum())} execution hour(s), {len(unscheduled)} unscheduled increase(s)"),
+        bound("execution-hour", gross.loc[execution], max_gross),
+        bound("off-hour passive", gross.loc[~execution], passive_drift_cap(max_gross)),
+    ]
+
+
 def audit_artifacts(
     *,
     output_dir: Path,
@@ -880,15 +920,14 @@ def audit_artifacts(
         if pd.notna(row.bitget_symbol) and str(row.bitget_symbol).strip()
     }
     mark_series = _load_mark_series(Path(raw_dir), symbols)
+    timestamp_col = next((c for c in ("Unnamed: 0", "timestamp", "open_time") if c in gross), None)
     gross_index = (
-        pd.DatetimeIndex(
-            pd.to_datetime(
-                gross["Unnamed: 0"], utc=True, format="mixed", errors="coerce"
-            )
-        )
-        if "Unnamed: 0" in gross.columns
-        else pd.RangeIndex(len(gross))
+        pd.DatetimeIndex(pd.to_datetime(gross[timestamp_col], utc=True, format="mixed", errors="coerce"))
+        if timestamp_col is not None else pd.RangeIndex(len(gross))
     )
+    if isinstance(gross_index, pd.DatetimeIndex) and gross_index.hasnans:
+        check("valid hourly gross timestamps", False, "unparseable timestamp")
+        gross_index = pd.RangeIndex(len(gross))
     hourly_cutoffs = (
         [pd.Timestamp(value) for value in gross_index]
         if isinstance(gross_index, pd.DatetimeIndex)
@@ -1126,9 +1165,7 @@ def audit_artifacts(
     )
     gross_series = pd.Series(
         pd.to_numeric(gross["gross_exposure"], errors="coerce").to_numpy(dtype=float),
-        index=pd.to_datetime(gross["Unnamed: 0"], utc=True, format="mixed", errors="coerce")
-        if "Unnamed: 0" in gross.columns
-        else pd.RangeIndex(len(gross)),
+        index=gross_index,
     )
     # The engine writes the hourly gross series with its timestamp index.  The
     # daily frame stores the same last-of-day value; compare when both align.
@@ -1177,11 +1214,19 @@ def audit_artifacts(
                         f"{reported_gross[worst_gross]:.10f}"
                     ),
                 )
-    check(
-        f"all hourly gross observations <= {max_gross:.4f}x",
-        bool((pd.to_numeric(gross["gross_exposure"], errors="coerce") <= max_gross + 1e-12).all()),
-        f"{len(gross)} hour(s)",
-    )
+    manifest_path = output_dir / "manifest.json"
+    try:
+        manifest = json.loads(manifest_path.read_bytes()) if manifest_path.exists() else {}
+        if not isinstance(manifest, dict):
+            raise ValueError("expected a manifest object")
+    except (OSError, ValueError) as exc:
+        check("readable gross guard manifest", False, str(exc))
+        manifest = {}
+    increases = trades["action"].str.lower().isin(["open", "increase"])
+    checks.extend(_gross_checks(
+        gross_series, manifest, max_gross,
+        risk_increases=pd.DatetimeIndex(trades.loc[increases, "timestamp"]),
+    ))
 
     hard_failures = [item for item in checks if not item.passed and item.hard]
     return {

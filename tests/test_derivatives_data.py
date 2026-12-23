@@ -21,6 +21,73 @@ def _symbol_map() -> pd.DataFrame:
     )
 
 
+def _market_rows(tmp_path: Path) -> tuple[Path, pd.DataFrame]:
+    path = tmp_path / "candles" / "BTCUSDT_market.csv"
+    path.parent.mkdir()
+    return path, pd.DataFrame({
+        "open_time": ["2026-01-01T00:00:00Z", "2026-01-01T09:00:00+08:00"],
+        "open": [100.0, 100.0], "high": [105.0, 105.0],
+        "low": [99.0, 99.0], "close": [104.0, 104.0],
+        "quote_volume": [0.0, 150.25],
+    })
+
+
+def test_market_loader_includes_quote_volume_only_when_requested(tmp_path: Path) -> None:
+    path, rows = _market_rows(tmp_path)
+    rows.to_csv(path, index=False)
+    market = load_mark_candles(
+        tmp_path, _symbol_map(), candle_type="market", include_quote_volume=True
+    )["bitcoin"]
+    assert market["quote_volume"].tolist() == [0.0, 150.25]
+    assert market.index[1] == pd.Timestamp("2026-01-01T01:00Z")
+    default = load_mark_candles(tmp_path, _symbol_map(), candle_type="market")["bitcoin"]
+    pd.testing.assert_frame_equal(default, market.drop(columns="quote_volume"))
+
+
+@pytest.mark.parametrize("bad", [-1.0, float("nan"), float("inf"), "conflict", "missing"])
+def test_market_loader_rejects_bad_requested_quote_volume(tmp_path: Path, bad: object) -> None:
+    path, rows = _market_rows(tmp_path)
+    if bad == "conflict":
+        rows.loc[1, "open_time"] = "2026-01-01T08:00:00+08:00"
+    elif bad == "missing":
+        rows = rows.drop(columns="quote_volume")
+    else:
+        rows.loc[1, "quote_volume"] = bad
+    rows.to_csv(path, index=False)
+    with pytest.raises(ValueError, match="quote_volume|conflicting duplicate|non-finite"):
+        load_mark_candles(tmp_path, _symbol_map(), candle_type="market", include_quote_volume=True)
+
+
+@pytest.mark.parametrize(("column", "bad"), [("open_time", ""), ("high", 101), ("low", -1)])
+def test_warmup_loader_rejects_invalid_timestamp_or_prices(
+    tmp_path: Path, column: str, bad: object
+) -> None:
+    path, rows = _market_rows(tmp_path)
+    rows.loc[0, column] = bad
+    rows.to_csv(path, index=False)
+    with pytest.raises(ValueError, match="open_time|OHLC"):
+        load_mark_candles(tmp_path, _symbol_map(), candle_type="market")
+
+
+@pytest.mark.parametrize(
+    ("column", "bad"), [("funding_time", "bad-time"), ("funding_time", ""), ("symbol", "ETHUSDT")]
+)
+def test_bitget_funding_loader_rejects_invalid_timestamp_or_contract(
+    tmp_path: Path, column: str, bad: str
+) -> None:
+    path = tmp_path / "funding" / "bitcoin.csv"
+    path.parent.mkdir()
+    rows = pd.DataFrame({
+        "symbol": ["BTCUSDT", "BTCUSDT"],
+        "funding_time": ["2026-01-01T00:00Z", "2026-01-01T08:00Z"],
+        "funding_rate": [0.0001, -0.0001],
+    })
+    rows.loc[0, column] = bad
+    rows.to_csv(path, index=False)
+    with pytest.raises(ValueError, match="funding_time|symbol"):
+        load_bitget_funding(tmp_path, _symbol_map())
+
+
 def test_load_mark_candles_maps_symbol_files_to_coin_ids(tmp_path: Path) -> None:
     candles = tmp_path / "candles"
     candles.mkdir()

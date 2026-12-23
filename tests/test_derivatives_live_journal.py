@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import datetime, timezone
+import json
 from pathlib import Path
 
 import pandas as pd
@@ -9,6 +12,7 @@ from atlas20.derivatives.live_journal import (
     JOURNAL_COLUMNS,
     JournalEntry,
     append_capital_flow,
+    latest_position_quantities,
     latest_row,
     load_capital_flows,
     load_journal,
@@ -32,8 +36,14 @@ def _entry(date: str, equity: float, day_pnl: float | None, **kwargs) -> Journal
         funding_total=0.0,
         unrealised_pnl=0.23,
         capital_flow=kwargs.get("capital_flow", 0.0),
-        positions=kwargs.get("positions", [{"asset": "near", "qty": 14.0}]),
-        trades=kwargs.get("trades", [{"side": "buy", "qty": 14.0}]),
+        positions=kwargs.get("positions", [{
+            "asset": "near", "symbol": "NEARUSDT", "side": "long", "qty": 15.0,
+            "mark_price": 5.0, "notional": 75.0,
+        }]),
+        trades=kwargs.get("trades", [{
+            "order_id": f"buy-{date}", "symbol": "NEARUSDT", "side": "buy", "action": "OPEN",
+            "qty": 15.0, "status": "filled", "fee": 0.045,
+        }]),
         notes=kwargs.get("notes", []),
     )
 
@@ -78,8 +88,6 @@ def test_positions_and_trades_round_trip_as_json(tmp_path: Path) -> None:
     upsert_entry(path, entry)
 
     frame = load_journal(path)
-    import json
-
     positions = json.loads(frame.iloc[0]["positions"])
     trades = json.loads(frame.iloc[0]["trades"])
     notes = json.loads(frame.iloc[0]["notes"])
@@ -248,3 +256,201 @@ def test_journal_rejects_duplicate_dates(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="duplicate date"):
         load_journal(path)
+
+
+@pytest.mark.parametrize(("column", "value"), [
+    ("date", "2026-02-30"), ("date", "2026-10-31 "), ("signal_date", "today"),
+    ("run_at_utc", "2026-10-30T03:05:00+00:00"), ("run_at_utc", "NaT"),
+    ("run_at_utc", "2026-10-31"), ("run_at_utc", "2026-10-31T03:05:00"),
+    ("run_at_utc", "2026-10-31T03:05:01+00:67"),
+    ("day_return", "NaN"), ("day_pnl", "null"), ("equity", "True"),
+    ("positions", "[]"), ("positions", "null"), ("positions", ""),
+    ("positions", "[{}]"), ("positions", "{}"), ("positions", "[null]"),
+    ("trades", "[{}]"), ("trades", "not JSON"), ("trades", "{}"), ("trades", ""),
+    ("notes", "[1]"), ("notes", "{}"), ("position_value", "-1"),
+])
+def test_broken_journal_row_is_never_an_empty_book_or_valid_ledger(
+    tmp_path: Path, column: str, value: str,
+) -> None:
+    row = _entry("2026-10-31", 100.0, None).as_row()
+    row[column] = value
+    path = tmp_path / "journal.csv"
+    pd.DataFrame([row]).to_csv(path, index=False)
+    with pytest.raises(ValueError):
+        load_journal(path)
+
+
+@pytest.mark.parametrize("damage", ["missing_column", "duplicate_column", "shifted", "no_rows"])
+def test_damaged_csv_shape_must_not_be_interpreted_as_a_flat_account(
+    tmp_path: Path, damage: str,
+) -> None:
+    path = tmp_path / "journal.csv"
+    row = _entry("2026-10-31", 100.0, None).as_row()
+    frame = pd.DataFrame([row])
+    if damage == "missing_column":
+        frame = frame.drop(columns="positions")
+    elif damage == "duplicate_column":
+        frame = frame[[*frame.columns, "positions"]]
+    elif damage == "no_rows":
+        frame = frame.iloc[:0]
+    data = frame.to_csv(index=False)
+    if damage == "shifted":
+        data = data.replace("\n2026-10-31,", "\nextra,2026-10-31,")
+    path.write_text(data, encoding="utf-8")
+    with pytest.raises(ValueError):
+        load_journal(path)
+
+
+@pytest.mark.parametrize("positions", [
+    "[]", "", "[null]", "{", "NaN", "{}", '[{"symbol":"X","side":"long","qty":1,"qty":2}]',
+    *[json.dumps([{"symbol": "X", "side": "long", "qty": value}])
+      for value in (0, -1, float("nan"), float("inf"), "NaN", True, "", None)],
+    '[{"symbol":"X","side":"long","qty":1},{"symbol":"x","side":"short","qty":2}]',
+    '[{"symbol":"X","side":"net","qty":1}]', '[{"symbol":" ","side":"long","qty":1}]',
+    '[{"symbol":"X","side":"long","qty":1,"mark_price":1e400}]',
+])
+def test_corrupt_position_data_is_rejected_even_for_already_loaded_frames(positions: str) -> None:
+    row = _entry("2026-10-31", 100.0, None).as_row()
+    row["positions"] = positions
+    frame = pd.DataFrame([row])
+    with pytest.raises(ValueError):
+        latest_position_quantities(frame)
+
+
+@pytest.mark.parametrize("bad", [
+    {"qty": "nan"}, {"qty": -1}, {"qty": True}, {"qty": 0}, {"qty": None},
+    {"qty": 1, "filled_size": 2}, {"side": "invalid"}, {"symbol": " "},
+    {"position_side": "short"}, {"status": "bogus"}, {"action": "exploit"},
+    {"fee": "-inf"}, {"fee": float("nan")}, {"avg_price": -1}, {"notional": "nan"},
+    {"triggered_at": "NaT"}, {"order_id": ""}, {"child_order_ids": "x"},
+    {"child_fills": [None]}, {"child_fills": [{"qty": "nan"}]},
+])
+def test_invalid_trades_are_rejected_before_changing_the_journal(
+    tmp_path: Path, bad: dict[str, object],
+) -> None:
+    path = tmp_path / "journal.csv"
+    entry = _entry("2026-10-31", 100.0, None)
+    upsert_entry(path, entry)
+    before = path.read_bytes()
+    bad_entry = replace(entry, trades=[{**entry.trades[0], **bad}])
+    with pytest.raises(ValueError):
+        upsert_entry(path, bad_entry)
+    assert path.read_bytes() == before
+    pd.DataFrame([bad_entry.as_row()]).to_csv(path, index=False)
+    with pytest.raises(ValueError):
+        load_journal(path)
+
+
+def test_journal_rejects_duplicate_fills_and_a_stale_same_day_retry(tmp_path: Path) -> None:
+    path = tmp_path / "journal.csv"
+    entry = _entry("2026-10-31", 100.0, None)
+    upsert_entry(path, entry)
+    before = path.read_bytes()
+    for bad in (replace(entry, trades=2 * entry.trades),
+                replace(entry, run_at_utc="2026-10-31T01:00:00Z"),
+                replace(entry, day_return=float("nan")), replace(entry, equity=float("inf"))):
+        with pytest.raises(ValueError):
+            upsert_entry(path, bad)
+        assert path.read_bytes() == before
+
+
+def test_manual_long_open_round_trips_from_venue_history(tmp_path: Path) -> None:
+    from atlas20.derivatives.live_executor import ExecutionReport
+    from scripts.execute_live_plan import _external_order_fills, _journal_entry
+
+    errors: list[dict] = []
+    fills = _external_order_fills(
+        [{"orderId": "manual-open", "symbol": "NEARUSDT", "side": "buy", "posSide": "long",
+          "orderStatus": "filled", "cumExecQty": "15", "avgPrice": "5", "fee": "0.045",
+          "feeCoin": "USDT"}],
+        known_order_ids=set(), matched_order_ids=set(), symbol_assets={"NEARUSDT": "near"},
+        errors=errors,
+    )
+    assert not errors and [fill.action for fill in fills] == ["EXTERNAL_OPEN"]
+    report = ExecutionReport(
+        signal_date="2026-10-30", equity_after=100, balance_after=100, fills=fills,
+        positions_after=[{"symbol": "NEARUSDT", "posSide": "long", "total": "15",
+                          "markPrice": "5", "avgPrice": "5", "totalFunding": "0"}],
+    )
+    entry = _journal_entry(
+        report, signal_date=report.signal_date, run_at=datetime(2026, 10, 31, tzinfo=timezone.utc),
+        prev_equity=None, capital_flow=0, warnings=[],
+    )
+    path = tmp_path / "journal.csv"
+    upsert_entry(path, entry)
+    frame = load_journal(path)
+    assert json.loads(frame.iloc[0]["trades"]) == entry.trades
+    assert latest_position_quantities(frame) == {"NEARUSDT": ("long", 15)}
+    wrong = {**entry.trades[0], "position_side": "short"}
+    with pytest.raises(ValueError, match="direction"):
+        upsert_entry(path, replace(entry, trades=[wrong]))
+
+
+def test_capital_flow_retry_does_not_duplicate_transfers_or_drop_a_literal_note(tmp_path: Path) -> None:
+    path = tmp_path / "flows.csv"
+    append_capital_flow(path, timestamp_utc="2026-10-31T00:00:00Z", amount_usdt=20, note="NA")
+    before = path.read_bytes()
+    append_capital_flow(path, timestamp_utc="2026-10-31T08:00:00+08:00", amount_usdt=20, note="NA")
+    assert path.read_bytes() == before
+    assert load_capital_flows(path)["note"].tolist() == ["NA"]
+    with path.open("a", encoding="utf-8") as stream:
+        stream.write("2026-10-31T08:00:00+08:00,20,NA\n")
+    with pytest.raises(ValueError, match="duplicate"):
+        net_capital_flow(path)
+
+
+@pytest.mark.parametrize("stamp,amount", [("now", "10"), ("2026-10-31", "0"), ("2026-10-31", "True")])
+def test_invalid_capital_flow_text_rejected(tmp_path: Path, stamp: str, amount: str) -> None:
+    path = tmp_path / "flows.csv"
+    path.write_text(f"timestamp_utc,amount_usdt,note\n{stamp},{amount},deposit\n", encoding="utf-8")
+    with pytest.raises(ValueError):
+        net_capital_flow(path)
+
+
+def test_invalid_interval_does_not_silently_return_zero_for_empty_cash_ledger(tmp_path: Path) -> None:
+    path = tmp_path / "flows.csv"
+    with pytest.raises(ValueError):
+        net_capital_flow(path, after="NaT")
+    with pytest.raises(ValueError):
+        net_capital_flow(path, after="2026-11-02", through="2026-11-01")
+
+
+def test_duplicate_venue_fill_across_two_days_is_rejected_before_publication(tmp_path: Path) -> None:
+    path = tmp_path / 'journal.csv'
+    first = _entry('2026-12-21', 100, None)
+    second = _entry('2026-12-22', 101, 1, trades=first.trades)
+    upsert_entry(path, first)
+    before = path.read_bytes()
+    with pytest.raises(ValueError, match='duplicate.*order_id'):
+        upsert_entry(path, second)
+    assert path.read_bytes() == before
+    pd.DataFrame([first.as_row(), second.as_row()]).to_csv(path, index=False)
+    with pytest.raises(ValueError, match='duplicate.*order_id'):
+        load_journal(path)
+
+
+def test_last_known_long_cannot_disappear_without_a_recorded_sale() -> None:
+    from atlas20.derivatives.live_journal import long_position_shortfalls
+
+    first = _entry('2026-12-21', 100, None)
+    history = pd.DataFrame([first.as_row()])
+    assert long_position_shortfalls(history, {}, []) == {'NEARUSDT': (15, 0)}
+    assert not long_position_shortfalls(history, {'NEARUSDT': 15}, [])
+    sold = {'symbol': 'NEARUSDT', 'order_id': 'sale', 'qty': 7, 'side': 'sell', 'action': 'EXTERNAL_CLOSE'}
+    assert not long_position_shortfalls(history, {'NEARUSDT': 8}, [sold])
+    assert long_position_shortfalls(history, {}, [sold]) == {'NEARUSDT': (8, 0)}
+    stale = replace(_entry('2026-12-22', 101, 1), position_value=0, positions=[], trades=[sold])
+    later = pd.DataFrame([first.as_row(), stale.as_row()])
+    assert long_position_shortfalls(later, {}, []) == {'NEARUSDT': (8, 0)}
+    # A cumulative correction replaces the partial fill, instead of adding 10 to 7.
+    assert not long_position_shortfalls(later, {'NEARUSDT': 5}, [{**sold, 'qty': 10}])
+    assert long_position_shortfalls(later, {}, [{**sold, 'qty': 10}]) == {'NEARUSDT': (5, 0)}
+
+
+def test_a_delayed_purchase_already_in_the_position_snapshot_is_not_counted_twice() -> None:
+    from atlas20.derivatives.live_journal import long_position_shortfalls
+
+    before = pd.DataFrame([_entry('2026-12-21', 100, None, trades=[]).as_row()])
+    buy = {'symbol': 'NEARUSDT', 'order_id': 'purchase', 'filled_size': 15, 'side': 'buy', 'action': 'OPEN'}
+    assert not long_position_shortfalls(before, {'NEARUSDT': 15}, [buy])
+    assert long_position_shortfalls(pd.DataFrame(), {}, [buy]) == {'NEARUSDT': (15, 0)}

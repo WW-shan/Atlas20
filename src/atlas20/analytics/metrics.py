@@ -70,8 +70,7 @@ def summarize_backtests(results: dict[str, BacktestResult], annualization_days: 
     rows = []
     for name, result in results.items():
         metrics = compute_summary_metrics(result, annualization_days)
-        metrics["strategy"] = name
-        rows.append(metrics)
+        rows.append({**metrics, "strategy": name})
     summary = pd.DataFrame(rows).set_index("strategy").sort_values(["sharpe", "cagr"], ascending=False)
     return summary
 

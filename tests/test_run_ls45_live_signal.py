@@ -27,7 +27,7 @@ def test_build_command_pins_ls45_and_g125() -> None:
 
 
 def test_build_command_pins_the_single_0105_execution_clock() -> None:
-    command = build_command(end_date="2026-11-13")
+    command = build_command(end_date="2026-11-13", track="ls45-g125")
 
     assert command[command.index("--execution-hour") + 1] == "1"
     assert command[command.index("--execution-minute") + 1] == "5"
@@ -36,6 +36,16 @@ def test_build_command_pins_the_single_0105_execution_clock() -> None:
     assert command[command.index("--min-rebalance-usdt") + 1] == "5"
     assert command[command.index("--engine-capital") + 1] == "500"
     assert "--contract-specs-from-symbol-map" in command
+    assert "--warmup-raw-dir" in command
+    assert "--market-raw-dir" not in command
+    assert "--warmup-market-raw-dir" not in command
+    assert "--require-market-fills" not in command
+
+
+@pytest.mark.parametrize("track", ["ls104-g175-m090", "l106-purelong-g125-m090"])
+def test_market_profiles_require_both_market_candle_trees(track: str) -> None:
+    command = build_command(track=track)
+    assert command[command.index("--execution-price-snap") + 1] == "floor"
     assert command[command.index("--market-raw-dir") + 1] == (
         "data/raw/bitget_derivatives/merged_oos_20261112"
     )
@@ -133,3 +143,28 @@ def test_build_command_requests_append_only_target_events() -> None:
     command = build_command(end_date="2026-11-13", track="ls104-g175-m090")
 
     assert "--preserve-existing-target-events" in command
+
+
+@pytest.mark.parametrize("track", ["ls45-g125", "ls104-g175-m090", "l106-purelong-g125-m090"])
+def test_command_fill_model_matches_executor_manifest_validation(track):
+    from atlas20.derivatives.live_chain import LIVE_TRACK_PROFILES
+    from scripts.run_derivatives_shadow import _execution_price_model
+    from scripts.execute_live_plan import _manifest_spec_issues, parse_args
+
+    profile = LIVE_TRACK_PROFILES[track]
+    command = build_command(track=track)
+
+    def option(flag):
+        return command[command.index(flag) + 1]
+
+    use_market = "--market-raw-dir" in command
+    assert command.count("--market-raw-dir") == int(track != "ls45-g125")
+    assert use_market == ("--require-market-fills" in command) == ("--warmup-market-raw-dir" in command)
+    manifest = dict(profile.manifest_top_level, tracked_spec=option("--tracked-spec"),
+                    frozen_config=profile.frozen_config,
+                    execution_price_model=("market_1h_open_" + option("--execution-price-snap")
+                                           if use_market else _execution_price_model(option("--execution-price-snap"))))
+    args = parse_args(["--spec", profile.spec, "--leverage", option("--venue-leverage"),
+                       "--max-margin-utilization", option("--max-margin-utilization"),
+                       "--max-gross-multiple", option("--max-total-gross")])
+    assert not _manifest_spec_issues(manifest, args)

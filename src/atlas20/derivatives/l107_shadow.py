@@ -7,22 +7,22 @@ with zero mutation of and zero coupling to the frozen live production track
 
 Architectural mechanisms (``0`` extra parameters):
 1. ``M23b`` cross-sectional path-quality tilt over native ``{14, 21, 28}D`` fast
-   windows: ``(1 + 0.25 * mean(2 * CLV - 1)) * (1 + 0.25 * mean(CMF))`` applied
+   windows: ``1 + 0.25 * mean(2 * CLV - 1) + 0.25 * mean(CMF)`` applied
    to positive ``Uni5`` momentum scores, with strict fail-closed ``NaN``
    propagation (zero ``NaN -> 0`` gifts) and neutral ``CLV = 0.5``
    (``2 * CLV - 1 = 0.0``, ``CMF = 0.0``) when ``High == Low > 0``.
 2. ``R4d`` ``BTC``-leg self-gate decoupling: when ``bitcoin`` is selected into
    an active sleeve (or via ``Smooth-A6`` fallback when no altcoin clears the
-   hurdle), ``bitcoin`` scales by ``G4p * max(B2_book * D1, G4p)`` (times
+   hurdle), ``bitcoin`` scales by ``G4p * max(B2_book * D1, self_fast_agree)`` (times
    ``vol_scale * self_fast_agree``), whereas altcoin legs continue scaling
    strictly by ``G4p * B2_book * D1`` (capped at ``1.25x`` portfolio gross).
 
 Dual causal OHLCV arms (strictly prior to ``T+1 01:05 UTC`` execution):
 - ``cmc_daily_ohlcv``: fetch-ordered causal ``data/raw/coinmarketcap/history/*.json``
-  daily ``open, high, low, close`` + strict raw ``panel_daily`` dollar volume.
+  daily ``open, high, low, close, volume`` from one observation.
 - ``bitget_1h_perp_ohlc``: venue-consistent causal ``00:00..23:00 UTC`` Bitget
   ``1h`` ``*_market.csv`` ``open, high, low, close`` (``>= 20`` hourly bars
-  required, else ``NaN``) + strict raw ``panel_daily`` dollar volume.
+  including both boundary hours) and native quote volume.
 - ``l106_smooth_live``: read-only frozen ``L106-Smooth`` control targets via
   :func:`atlas20.derivatives.signals.build_l106_derivative_targets`.
 """
@@ -32,18 +32,21 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence, Set
 from dataclasses import asdict, dataclass
 from datetime import date, datetime, timezone
+import hashlib
 import json
 import math
 import os
 from pathlib import Path
-from typing import Any
+from tempfile import NamedTemporaryFile
+from typing import Any, Literal
 import warnings
 
 import numpy as np
 import pandas as pd
 
-from atlas20.config import load_config
-from atlas20.data.cache_merge import fetch_ordered, merge_by_fetch_order
+from atlas20.config import ResearchConfig, load_config
+from atlas20.data.cmc_evidence import audit_cache_path, load_cmc_evidence
+from atlas20.data.raw_windows import window_index
 from atlas20.derivatives.data import (
     load_binance_funding,
     load_bitget_funding,
@@ -54,6 +57,7 @@ from atlas20.derivatives.engine import (
     DerivativeBacktestResult,
     _validate_candles,
     run_derivative_backtest,
+    targets_in_execution_window,
 )
 from atlas20.derivatives.execution import ContractSpec
 from atlas20.derivatives.signals import (
@@ -71,6 +75,7 @@ from atlas20.strategies.phase_momentum import (
     L106_SMOOTH_SPEC,
     btc_positive_vol_ramp,
     dispersion_exposure,
+    dispersion_universe,
     top20_breadth,
     top20_dispersion,
 )
@@ -116,14 +121,14 @@ def _as_utc_index(index: pd.Index) -> pd.DatetimeIndex:
         if str(index.tz) == "UTC":
             return index
         return index.tz_convert("UTC")
-    return pd.DatetimeIndex([_as_utc(v) for v in index])
+    return pd.DatetimeIndex([_as_utc(v) for v in index], tz="UTC")
 
 
 def _as_naive_day_index(index: pd.Index) -> pd.DatetimeIndex:
     if isinstance(index, pd.DatetimeIndex):
         base = index.tz_convert("UTC").tz_localize(None) if index.tz is not None else index
         return base.normalize()
-    return pd.DatetimeIndex([pd.Timestamp(str(v)).tz_localize(None).normalize() for v in index])
+    return _as_utc_index(index).tz_convert(None).normalize()
 
 
 @dataclass(frozen=True)
@@ -156,10 +161,10 @@ class L107ShadowSpec:
     weight_tolerance: float = 0.05
     leverage: float = 1.25
     max_gross: float = 1.25
-    # M23b native fast-window quality tilt: (1 + 0.25*(2*CLV - 1)) * (1 + 0.25*CMF)
+    # M23b native fast-window quality tilt: 1 + 0.25*(2*CLV - 1) + 0.25*CMF
     clv_tilt_scale: float = 0.25
     cmf_tilt_scale: float = 0.25
-    # R4d BTC-leg self-gate decoupling: G4p * max(B2_book * D1, G4p)
+    # R4d BTC-leg self-gate decoupling: G4p * max(B2_book * D1, self_fast_agree)
     btc_self_decouple: bool = True
 
     def __post_init__(self) -> None:
@@ -404,12 +409,12 @@ def build_cmc_daily_ohlcv(
     cmc_ids: Mapping[str, int] | None = None,
     symbol_aliases: Mapping[str, int] | None = None,
     index: pd.DatetimeIndex | None = None,
+    cache_path: Path | None = None,
 ) -> CausalDailyOHLCV:
-    """Build Arm A (``cmc_daily_ohlcv``) from fetch-ordered CMC history JSONs + strict panel volume.
+    """Build Arm A (``cmc_daily_ohlcv``) from fetch-ordered, native CMC daily OHLCV.
 
-    Every row stamped after ``cutoff`` (``max(index)`` or ``max(market.price.index)``)
-    is discarded *before* ``merge_by_fetch_order`` and ``ffill``, guaranteeing
-    exact zero-lookahead causality under truncation and future-shock audits.
+    Resolve each UTC day independently. Only panel keys through the requested
+    cutoff enter the output matrices. Missing candles stay missing.
     """
     price_idx = _as_naive_day_index(market.price.index)
     target_idx = price_idx if index is None else _as_naive_day_index(index)
@@ -426,139 +431,50 @@ def build_cmc_daily_ohlcv(
         )
 
     cutoff = pd.Timestamp(target_idx.max()).normalize()
-    full_causal_idx = price_idx[price_idx <= cutoff]
-    if full_causal_idx.empty:
-        full_causal_idx = target_idx
-
     resolved_ids = (
         {str(k): int(v) for k, v in cmc_ids.items()}
         if cmc_ids is not None
         else _resolve_cmc_ids_from_raw_dir(raw_dir, symbol_aliases=symbol_aliases)
     )
     cmc_dir = Path(raw_dir) / "coinmarketcap" / "history"
-    ohlc_cols = ["date", "open", "high", "low", "close", "volume_usd", "market_cap"]
-    val_cols = ohlc_cols[1:]
-
-    p_key = panel[["date", "coin_id", "price", "volume_usd"]].copy()
-    p_key["date"] = pd.to_datetime(p_key["date"], utc=True).dt.tz_convert(None).dt.normalize()
+    windows = window_index(cmc_dir)
+    val_cols = ["open", "high", "low", "close", "volume_usd"]
+    p_key = panel[["date", "coin_id"]].copy()
+    p_key["date"] = pd.to_datetime(p_key["date"], utc=True, format="mixed").dt.tz_convert(None).dt.normalize()
     p_key["coin_id"] = p_key["coin_id"].astype(str)
-    p_key = p_key.loc[p_key["date"] <= cutoff].drop_duplicates(["date", "coin_id"], keep="last")
-    panel_coins = sorted(set(p_key["coin_id"].unique()) | set(cols))
-
-    frames: list[pd.DataFrame] = []
-    for coin_id in panel_coins:
-        cid = resolved_ids.get(coin_id)
+    joined = p_key.loc[(p_key["date"] <= cutoff) & p_key["coin_id"].isin(cols)].drop_duplicates(
+        ["date", "coin_id"], keep="last",
+    )
+    # Project straight into the requested panel rows. No per-window frames,
+    # wide historical join, carry, or borrowing a field from an older candle.
+    days = joined["date"].to_numpy(dtype="datetime64[D]").astype(np.int64)
+    values = np.full((len(joined), len(val_cols)), np.nan)
+    missing = (np.nan,) * len(val_cols)
+    for coin_id, positions in joined.groupby("coin_id", sort=False).indices.items():
+        cid = resolved_ids.get(str(coin_id))
         if cid is None:
             continue
-        subs: list[pd.DataFrame] = []
-        for path in fetch_ordered(cmc_dir.glob(f"{int(cid)}_*.json")):
-            try:
-                payload = json.loads(path.read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, OSError):
-                continue
-            if not payload or not isinstance(payload, list):
-                continue
-            rows: list[dict[str, object]] = []
-            for row in payload:
-                if not isinstance(row, dict):
-                    continue
-                quote = row.get("quote")
-                if not isinstance(quote, dict):
-                    continue
-                opened = row.get("timeOpen")
-                if not opened:
-                    continue
-                ts = pd.Timestamp(str(opened))
-                ts_naive = ts.tz_convert("UTC").tz_localize(None) if ts.tzinfo is not None else ts
-                day_norm = ts_naive.normalize()
-                if day_norm > cutoff:
-                    continue
-                rows.append(
-                    {
-                        "date": day_norm,
-                        "open": quote.get("open"),
-                        "high": quote.get("high"),
-                        "low": quote.get("low"),
-                        "close": quote.get("close"),
-                        "volume_usd": quote.get("volume"),
-                        "market_cap": quote.get("marketCap"),
-                    }
-                )
-            if not rows:
-                continue
-            df = pd.DataFrame(rows, columns=ohlc_cols)
-            for col in val_cols:
-                df[col] = pd.to_numeric(df[col], errors="coerce").astype(float)
-            df.loc[df["market_cap"] <= 0.0, "market_cap"] = np.nan
-            df = df.dropna(subset=["close"])
-            df = df.loc[df["close"] > 0.0].reset_index(drop=True)
-            if not df.empty:
-                subs.append(df)
-        if not subs:
-            continue
-        merged = merge_by_fetch_order(subs, value_columns=val_cols, columns=ohlc_cols).frame
-        merged["coin_id"] = coin_id
-        frames.append(merged)
+        candles = load_cmc_evidence(windows.paths(str(cid)), cache_path=cache_path).candles
+        values[positions] = [candles.get(day, missing) for day in days[positions]]
+    joined[val_cols] = values
 
-    if frames:
-        cmc_all = pd.concat(frames, ignore_index=True)
-        joined = p_key.merge(
-            cmc_all[["date", "coin_id", "open", "high", "low"]],
-            on=["date", "coin_id"],
-            how="left",
-        )
-    else:
-        joined = p_key.assign(open=np.nan, high=np.nan, low=np.nan)
+    def _value(name: str) -> pd.DataFrame:
+        return joined.pivot(index="date", columns="coin_id", values=name).reindex(
+            index=target_idx, columns=cols
+        ).astype(float)
 
-    raw_o = joined.pivot(index="date", columns="coin_id", values="open").reindex(
-        index=full_causal_idx,
-        columns=cols,
+    opening, high, low, close, volume = map(_value, ("open", "high", "low", "close", "volume_usd"))
+    valid = (
+        np.isfinite(high) & (low > 0) & (opening >= low) & (opening <= high)
+        & (close >= low) & (close <= high) & np.isfinite(volume) & (volume > 0)
     )
-    raw_h = joined.pivot(index="date", columns="coin_id", values="high").reindex(
-        index=full_causal_idx,
-        columns=cols,
-    )
-    raw_l = joined.pivot(index="date", columns="coin_id", values="low").reindex(
-        index=full_causal_idx,
-        columns=cols,
-    )
-    valid_ohl = (
-        raw_o.notna()
-        & raw_h.notna()
-        & raw_l.notna()
-        & np.isfinite(raw_o)
-        & np.isfinite(raw_h)
-        & np.isfinite(raw_l)
-        & (raw_l > 0.0)
-        & (raw_h >= raw_l)
-    )
-
-    o_ff = raw_o.where(valid_ohl).ffill(limit=CARRY_LIMIT_DAYS).reindex(target_idx).astype(float)
-    h_ff = raw_h.where(valid_ohl).ffill(limit=CARRY_LIMIT_DAYS).reindex(target_idx).astype(float)
-    l_ff = raw_l.where(valid_ohl).ffill(limit=CARRY_LIMIT_DAYS).reindex(target_idx).astype(float)
-    v_ff = extract_strict_panel_volume(
-        p_key,
-        full_causal_idx,
-        cols,
-        carry_limit_days=CARRY_LIMIT_DAYS,
-    ).reindex(target_idx)
-
-    close_src = market.price.copy()
-    close_src.index = _as_naive_day_index(close_src.index)
-    c_ff = (
-        close_src.loc[close_src.index <= cutoff]
-        .reindex(index=target_idx, columns=cols)
-        .apply(pd.to_numeric, errors="coerce")
-        .astype(float)
-    )
-
     return CausalDailyOHLCV(
         source=ARM_CMC_DAILY_OHLCV,
-        open=o_ff,
-        high=h_ff,
-        low=l_ff,
-        close=c_ff,
-        volume=v_ff,
+        open=opening.where(valid),
+        high=high.where(valid),
+        low=low.where(valid),
+        close=close.where(valid),
+        volume=volume.where(valid),
     )
 
 
@@ -580,101 +496,51 @@ def aggregate_bitget_1h_daily_ohlc(
         raise ValueError("min_bars_per_day must be in [1, 24]")
     norm_idx = _as_naive_day_index(index)
     cols = [str(c) for c in columns]
-    col_map = {c: j for j, c in enumerate(cols)}
-    date_map = {pd.Timestamp(d).normalize(): i for i, d in enumerate(norm_idx)}
-    n_d, n_c = len(norm_idx), len(cols)
+    fields = ("open", "high", "low", "close", "volume")
+    out = {k: pd.DataFrame(np.nan, index=norm_idx, columns=cols) for k in fields}
+    out["n_bars"] = pd.DataFrame(0, index=norm_idx, columns=cols, dtype=np.int32)
+    if norm_idx.empty or not cols:
+        return out
 
-    o_mat = np.full((n_d, n_c), np.nan, dtype=np.float64)
-    h_mat = np.full((n_d, n_c), np.nan, dtype=np.float64)
-    l_mat = np.full((n_d, n_c), np.nan, dtype=np.float64)
-    c_mat = np.full((n_d, n_c), np.nan, dtype=np.float64)
-    nb_mat = np.zeros((n_d, n_c), dtype=np.int32)
-
-    if n_d == 0 or n_c == 0:
-        return {
-            "open": pd.DataFrame(o_mat, index=norm_idx, columns=cols),
-            "high": pd.DataFrame(h_mat, index=norm_idx, columns=cols),
-            "low": pd.DataFrame(l_mat, index=norm_idx, columns=cols),
-            "close": pd.DataFrame(c_mat, index=norm_idx, columns=cols),
-            "n_bars": pd.DataFrame(nb_mat, index=norm_idx, columns=cols),
-        }
-
-    # Strictly forbid any candle stamped at or after (max_day + 1 day) 00:00 UTC.
-    exclusive_utc_end = pd.Timestamp(norm_idx.max()).normalize().tz_localize("UTC") + pd.Timedelta(days=1)
-
-    for asset, raw_df in market_candles.items():
-        j = col_map.get(str(asset))
-        if j is None or raw_df.empty:
+    exclusive_end = norm_idx.max().tz_localize("UTC") + pd.Timedelta(days=1)
+    for asset, frame in market_candles.items():
+        if asset not in out["open"] or frame.empty:
             continue
-        ts_utc = _as_utc_index(raw_df.index)
-        order = np.argsort(ts_utc.asi8, kind="mergesort")
-        ts_sorted = ts_utc[order]
-        in_window = ts_sorted < exclusive_utc_end
-        if not bool(np.any(in_window)):
+        ts = _as_utc_index(frame.index)
+        keep = ts < exclusive_end
+        bars = frame.loc[keep].reindex(columns=["open", "high", "low", "close", "quote_volume"]).copy()
+        bars.index = ts[keep]
+        if bars.empty:
             continue
-        ts_kept = ts_sorted[in_window]
-        df_sorted = raw_df.iloc[order].loc[in_window]
-        # Keep only unique hourly timestamps (last print wins if duplicated).
-        dedup_mask = ~ts_kept.duplicated(keep="last")
-        ts_clean = ts_kept[dedup_mask]
-        df_clean = df_sorted.loc[dedup_mask]
-
-        o_vals = pd.to_numeric(df_clean["open"], errors="coerce").to_numpy(dtype=np.float64)
-        h_vals = pd.to_numeric(df_clean["high"], errors="coerce").to_numpy(dtype=np.float64)
-        l_vals = pd.to_numeric(df_clean["low"], errors="coerce").to_numpy(dtype=np.float64)
-        c_vals = pd.to_numeric(df_clean["close"], errors="coerce").to_numpy(dtype=np.float64)
-
-        valid_bar = (
-            np.isfinite(o_vals)
-            & np.isfinite(h_vals)
-            & np.isfinite(l_vals)
-            & np.isfinite(c_vals)
-            & (o_vals > 0.0)
-            & (l_vals > 0.0)
-            & (c_vals > 0.0)
-            & (h_vals >= l_vals)
+        if bars.index.has_duplicates or not bars.index.equals(bars.index.floor("h")):
+            raise ValueError(f"{asset}: Bitget candles must have unique hourly timestamps")
+        bars = bars.sort_index().apply(pd.to_numeric, errors="coerce")
+        valid = (
+            np.isfinite(bars.loc[:, ["open", "high", "low", "close"]]).all(axis=1)
+            & (bars.low > 0) & (bars.high >= bars.open) & (bars.low <= bars.open)
+            & (bars.high >= bars.close) & (bars.low <= bars.close)
         )
-        if not bool(np.any(valid_bar)):
-            continue
-
-        day_labels = ts_clean[valid_bar].tz_localize(None).floor("D")
-        tmp = pd.DataFrame(
-            {
-                "day": day_labels,
-                "open": o_vals[valid_bar],
-                "high": h_vals[valid_bar],
-                "low": l_vals[valid_bar],
-                "close": c_vals[valid_bar],
-            }
+        # A partial day cannot substitute an earlier close or a later open. A
+        # corrupt print must never disappear from the daily high, low or volume.
+        bars["invalid"] = ~valid
+        bars["bad_volume"] = ~np.isfinite(bars.quote_volume) | (bars.quote_volume < 0)
+        bars["hour"] = bars.index.hour
+        days = bars.groupby(bars.index.tz_localize(None).normalize()).agg(
+            open=("open", "first"), high=("high", "max"), low=("low", "min"),
+            close=("close", "last"), volume=("quote_volume", "sum"),
+            start=("hour", "first"), end=("hour", "last"), n_bars=("hour", "size"),
+            invalid=("invalid", "sum"), bad_volume=("bad_volume", "any"),
         )
-        grp = tmp.groupby("day", sort=False).agg(
-            open=("open", "first"),
-            high=("high", "max"),
-            low=("low", "min"),
-            close=("close", "last"),
-            n_bars=("close", "count"),
+        counts = days.n_bars - days.invalid
+        out["n_bars"][asset] = counts.reindex(norm_idx, fill_value=0).astype(np.int32)
+        valid_day = (
+            (counts >= min_bars_per_day) & (days.invalid == 0)
+            & (days.start == 0) & (days.end == 23)
         )
-        for d_val, row in grp.iterrows():
-            di = date_map.get(pd.Timestamp(str(d_val)).normalize())
-            if di is None:
-                continue
-            nb = int(row["n_bars"])
-            nb_mat[di, j] = nb
-            lo_v = float(row["low"])
-            hi_v = float(row["high"])
-            if nb >= min_bars_per_day and lo_v > 0.0 and hi_v >= lo_v:
-                o_mat[di, j] = float(row["open"])
-                h_mat[di, j] = hi_v
-                l_mat[di, j] = lo_v
-                c_mat[di, j] = float(row["close"])
-
-    return {
-        "open": pd.DataFrame(o_mat, index=norm_idx, columns=cols),
-        "high": pd.DataFrame(h_mat, index=norm_idx, columns=cols),
-        "low": pd.DataFrame(l_mat, index=norm_idx, columns=cols),
-        "close": pd.DataFrame(c_mat, index=norm_idx, columns=cols),
-        "n_bars": pd.DataFrame(nb_mat, index=norm_idx, columns=cols),
-    }
+        days["volume"] = days.volume.where(~days.bad_volume & (days.volume > 0))
+        for field in fields:
+            out[field][asset] = days[field].where(valid_day).reindex(norm_idx)
+    return out
 
 
 def build_bitget_1h_perp_ohlcv(
@@ -688,15 +554,9 @@ def build_bitget_1h_perp_ohlcv(
 ) -> CausalDailyOHLCV:
     """Build Arm B (``bitget_1h_perp_ohlc``) from causal ``00:00..23:00 UTC`` ``1h`` candles.
 
-    Uses strictly venue-consistent ``bg_open, bg_high, bg_low, bg_close`` so
-    spot closes are never mixed with perpetual highs/lows.  When
-    ``pre_listing_ohlc_fallback`` is ``None``, days with ``< min_bars_per_day``
-    hourly bars remain strictly ``NaN`` (fail-closed).  When
-    ``pre_listing_ohlc_fallback`` is supplied for historical multi-year runs
-    where Bitget ``1h`` ``*_market.csv`` starts ``2022-01-01`` and non-Bitget
-    Top-20 members have no perpetual stream, ``bg_*`` wins on every valid
-    ``>= 20``-bar day and falls back to ``pre_listing_ohlc_fallback`` only where
-    Bitget ``1h`` bars do not exist.
+    Only native hourly OHLC and USDT quote volume enter this arm. The legacy
+    panel and fallback arguments remain accepted for older callers, but cannot
+    supply missing venue data, even before a perpetual contract is listed.
     """
     price_idx = _as_naive_day_index(market.price.index)
     target_idx = price_idx if index is None else _as_naive_day_index(index)
@@ -708,56 +568,13 @@ def build_bitget_1h_perp_ohlcv(
         cols,
         min_bars_per_day=min_bars_per_day,
     )
-    bg_o, bg_h, bg_l, bg_c = agg["open"], agg["high"], agg["low"], agg["close"]
-    ok = (
-        bg_o.notna()
-        & bg_h.notna()
-        & bg_l.notna()
-        & bg_c.notna()
-        & (bg_l > 0.0)
-        & (bg_h >= bg_l)
-    )
-
-    if panel is not None:
-        cutoff = pd.Timestamp(target_idx.max()).normalize() if not target_idx.empty else pd.Timestamp.min
-        full_causal_idx = price_idx[price_idx <= cutoff] if not target_idx.empty else target_idx
-        vol_df = extract_strict_panel_volume(
-            panel,
-            full_causal_idx if not full_causal_idx.empty else target_idx,
-            cols,
-            carry_limit_days=CARRY_LIMIT_DAYS,
-        ).reindex(target_idx)
-    elif pre_listing_ohlc_fallback is not None:
-        vol_df = pre_listing_ohlc_fallback.volume.reindex(index=target_idx, columns=cols)
-    else:
-        mv = market.volume.copy()
-        mv.index = _as_naive_day_index(mv.index)
-        cutoff_v = pd.Timestamp(target_idx.max()).normalize() if not target_idx.empty else pd.Timestamp.min
-        mv_sub = mv.loc[mv.index <= cutoff_v].reindex(index=target_idx, columns=cols)
-        vol_df = mv_sub.where(np.isfinite(mv_sub) & (mv_sub > 0.0)).astype(float)
-
-    if pre_listing_ohlc_fallback is None:
-        return CausalDailyOHLCV(
-            source=ARM_BITGET_1H_PERP_OHLC,
-            open=bg_o.where(ok),
-            high=bg_h.where(ok),
-            low=bg_l.where(ok),
-            close=bg_c.where(ok),
-            volume=vol_df,
-            n_bars=agg["n_bars"],
-        )
-
-    fb_o = pre_listing_ohlc_fallback.open.reindex(index=target_idx, columns=cols)
-    fb_h = pre_listing_ohlc_fallback.high.reindex(index=target_idx, columns=cols)
-    fb_l = pre_listing_ohlc_fallback.low.reindex(index=target_idx, columns=cols)
-    fb_c = pre_listing_ohlc_fallback.close.reindex(index=target_idx, columns=cols)
     return CausalDailyOHLCV(
         source=ARM_BITGET_1H_PERP_OHLC,
-        open=bg_o.where(ok, fb_o),
-        high=bg_h.where(ok, fb_h),
-        low=bg_l.where(ok, fb_l),
-        close=bg_c.where(ok, fb_c),
-        volume=vol_df,
+        open=agg["open"],
+        high=agg["high"],
+        low=agg["low"],
+        close=agg["close"],
+        volume=agg["volume"],
         n_bars=agg["n_bars"],
     )
 
@@ -779,7 +596,7 @@ def compute_m23b_quality_multiplier(
     """Compute fail-closed ``M23b`` quality tilt over native ``{14, 21, 28}D`` windows.
 
     Formula:
-        ``M_M23b = (1 + clv_tilt_scale * mean_w(2 * CLV - 1)) * (1 + cmf_tilt_scale * mean_w(CMF_w))``
+        ``M_M23b = 1 + clv_tilt_scale * mean_w(2 * CLV - 1) + cmf_tilt_scale * mean_w(CMF_w)``
     with ``clv_tilt_scale = 0.25`` and ``cmf_tilt_scale = 0.25``.
 
     Fail-closed & degeneracy invariants:
@@ -803,6 +620,9 @@ def compute_m23b_quality_multiplier(
         return work.reindex(columns=cols).apply(pd.to_numeric, errors="coerce").astype(float)
 
     c_df = _prep(ohlcv.close)
+    if not c_df.empty:
+        c_df = c_df.reindex(pd.date_range(c_df.index.min(), cutoff, freq="D"))
+    o_df = _prep(ohlcv.open).reindex(c_df.index)
     h_df = _prep(ohlcv.high).reindex(c_df.index)
     l_df = _prep(ohlcv.low).reindex(c_df.index)
     v_df = _prep(ohlcv.volume).reindex(c_df.index)
@@ -817,7 +637,8 @@ def compute_m23b_quality_multiplier(
         & np.isfinite(l_df)
         & (hl_rng >= 0.0)
         & (l_df > 0.0)
-        & (c_df > 0.0)
+        & (c_df >= l_df) & (c_df <= h_df)
+        & (o_df >= l_df) & (o_df <= h_df)
     )
 
     # 1. CLV component: 1 + clv_tilt_scale * mean(2 * CLV - 1)
@@ -825,7 +646,7 @@ def compute_m23b_quality_multiplier(
         with np.errstate(divide="ignore", invalid="ignore"):
             clv_1d = np.where(
                 valid_ohlc,
-                np.where(hl_rng > 1e-12, np.clip((c_df - l_df) / hl_rng, 0.0, 1.0), 0.50),
+                np.where(hl_rng > 0.0, np.clip((c_df - l_df) / hl_rng, 0.0, 1.0), 0.50),
                 np.nan,
             )
         clv_frame = pd.DataFrame(clv_1d, index=c_df.index, columns=cols)
@@ -853,7 +674,7 @@ def compute_m23b_quality_multiplier(
             mfm_1d = np.where(
                 valid_cmf,
                 np.where(
-                    hl_rng > 1e-12,
+                    hl_rng > 0.0,
                     np.clip(((c_df - l_df) - (h_df - c_df)) / hl_rng, -1.0, 1.0),
                     0.0,
                 ),
@@ -879,7 +700,7 @@ def compute_m23b_quality_multiplier(
         cmf_mult_np = np.ones((len(norm_idx), len(cols)), dtype=np.float64)
 
     both_ok = np.isfinite(clv_mult_np) & np.isfinite(cmf_mult_np)
-    comb_np = np.where(both_ok, clv_mult_np * cmf_mult_np, np.nan)
+    comb_np = np.where(both_ok, clv_mult_np + cmf_mult_np - 1.0, np.nan)
 
     return QualityMultiplierDiagnostics(
         combined_multiplier=pd.DataFrame(comb_np, index=norm_idx, columns=cols),
@@ -911,6 +732,15 @@ def _in_universe_mask(
     return in_u
 
 
+def _dispersion_dates(
+    prices: pd.DataFrame, index: pd.DatetimeIndex, spec: L107ShadowSpec,
+) -> pd.DatetimeIndex:
+    # The earliest percentile sample itself needs a full trailing return.
+    days = spec.dispersion_lookback + max(spec.dispersion_windows)
+    start = index[0] - pd.Timedelta(days=days)
+    return prices.index[(prices.index >= start) & (prices.index <= index[-1])]
+
+
 def build_l107_mincore_targets(
     market: MarketDataBundle,
     universe: pd.DataFrame,
@@ -918,13 +748,16 @@ def build_l107_mincore_targets(
     ohlcv: CausalDailyOHLCV,
     *,
     spec: L107ShadowSpec = L107_MINCORE_SPEC,
+    config: ResearchConfig | None = None,
     available: Set[str] | None = None,
     mark_candles: Mapping[str, pd.DataFrame] | None = None,
 ) -> tuple[dict[pd.Timestamp, pd.Series], pd.DataFrame, QualityMultiplierDiagnostics]:
     """Build ``1.25x`` pure-long ``L107-Shadow`` (``Syn_MinCore_M23b_R4d``) derivative targets.
 
     Truncates all market and universe inputs strictly to ``<= max(index)`` before
-    computing moving averages, rolling quantiles, or momentum scores.
+    computing moving averages, rolling quantiles, or momentum scores. Supply
+    historical READY membership where applicable. Missing pre-start snapshots
+    are reconstructed with the supplied research config or config/base.yaml.
     """
     norm_idx = _as_naive_day_index(index)
     n_dates = len(norm_idx)
@@ -958,6 +791,11 @@ def build_l107_mincore_targets(
     raw_p_causal.index = _as_naive_day_index(raw_p_causal.index)
     raw_p_causal = raw_p_causal.loc[raw_p_causal.index <= cutoff]
 
+    btc_raw = pd.to_numeric(raw_p_causal.reindex(index=norm_idx, columns=["bitcoin"])["bitcoin"], errors="coerce")
+    btc_printed = np.isfinite(btc_raw) & btc_raw.gt(0)
+    if not btc_printed.iloc[-1]:
+        raise ValueError(f"L107 missing or invalid original BTC price on {cutoff.date()}")
+
     causal_market = MarketDataBundle(
         raw_price=raw_p_causal,
         price=price_causal,
@@ -966,11 +804,13 @@ def build_l107_mincore_targets(
         volume=vol_causal,
         history_count=hc_causal,
         metadata=market.metadata,
+        carried_cells=market.carried_cells,
     )
 
     u_causal = universe.copy()
     if not u_causal.empty:
         u_dates = pd.to_datetime(u_causal["rebalance_date"], utc=True).dt.tz_convert(None).dt.normalize()
+        u_causal["rebalance_date"] = u_dates
         u_causal = u_causal.loc[u_dates <= cutoff].copy()
 
     day_nums = (norm_idx - pd.Timestamp(norm_idx[0]).normalize()).days.to_numpy()
@@ -1019,16 +859,19 @@ def build_l107_mincore_targets(
     if spec.dispersion_mode == "none":
         disp_arr = np.ones(n_dates, dtype=np.float64)
     else:
-        d_parts = [
-            dispersion_exposure(
-                top20_dispersion(causal_market, u_causal, norm_idx, window=max(2, int(dw))),
-                percentile=min(0.99, max(0.05, float(pq))),
-                lookback=max(20, int(spec.dispersion_lookback)),
-            )
-            for dw in spec.dispersion_windows
-            for pq in spec.dispersion_percentiles
-        ]
-        disp_arr = (sum(d_parts[1:], d_parts[0].copy()) / float(len(d_parts))).to_numpy(
+        disp_idx = _dispersion_dates(price_causal, norm_idx, spec)
+        disp_universe = dispersion_universe(
+            causal_market, u_causal, disp_idx[disp_idx < norm_idx[0]], config,
+        )
+        d_parts = []
+        for dw in spec.dispersion_windows:
+            dispersion = top20_dispersion(causal_market, disp_universe, disp_idx, window=int(dw))
+            for pq in spec.dispersion_percentiles:
+                d_parts.append(dispersion_exposure(
+                    dispersion, percentile=min(0.99, max(0.05, float(pq))),
+                    lookback=int(spec.dispersion_lookback),
+                ))
+        disp_arr = (sum(d_parts[1:], d_parts[0].copy()) / float(len(d_parts))).reindex(norm_idx).to_numpy(
             dtype=np.float64
         )
     disp_safe = np.where(np.isfinite(disp_arr), disp_arr, 1.0)
@@ -1094,31 +937,21 @@ def build_l107_mincore_targets(
         clv_tilt_scale=spec.clv_tilt_scale,
         cmf_tilt_scale=spec.cmf_tilt_scale,
     )
-    clv_mult_mat = q_diag.clv_multiplier.to_numpy(dtype=np.float64)
-    cmf_mult_mat = q_diag.cmf_multiplier.to_numpy(dtype=np.float64)
-
-    # Apply sequentially to match floating-point association of clean-room referee:
-    # positive Uni5 scores scale by clv_mult * cmf_mult; any NaN in CLV/CMF disqualifies (NaN).
-    after_clv = np.where(
-        np.isfinite(raw_score_mat) & np.isfinite(clv_mult_mat),
-        np.where(raw_score_mat > 0.0, raw_score_mat * clv_mult_mat, raw_score_mat),
-        np.nan,
-    )
+    quality = q_diag.combined_multiplier.to_numpy(dtype=np.float64)
     score_mat = np.where(
-        np.isfinite(after_clv) & np.isfinite(cmf_mult_mat),
-        np.where(after_clv > 0.0, after_clv * cmf_mult_mat, after_clv),
+        np.isfinite(quality),
+        np.where(raw_score_mat > 0.0, raw_score_mat * quality, raw_score_mat),
         np.nan,
     )
+
+    if btc_j >= 0:
+        score_mat[~btc_printed.to_numpy(), btc_j] = np.nan
 
     # 6. Rankings & Sleeve State Machine with R4d BTC-leg self-gate decoupling
     rks: list[list[int]] = []
     for i in range(n_dates):
         fin_idx = np.flatnonzero(np.isfinite(score_mat[i]))
-        rks.append(
-            []
-            if fin_idx.size == 0
-            else [int(fin_idx[k]) for k in np.argsort(-score_mat[i, fin_idx], kind="mergesort")]
-        )
+        rks.append(sorted(fin_idx.tolist(), key=lambda j: (-float(score_mat[i, j]), cols[j])))
 
     with np.errstate(divide="ignore", invalid="ignore"):
         vol_scale = np.where(
@@ -1163,7 +996,7 @@ def build_l107_mincore_targets(
                 sc = float(score_mat[i, cj])
                 if spec.require_positive_score and (sc <= 0.0 or float(raw_score_mat[i, cj]) <= 0.0):
                     continue
-                if cj != btc_j and btc_fin and sc < sc_btc + h_val:
+                if cj != btc_j and (not btc_fin or sc < sc_btc + h_val):
                     continue
                 ep[cj] = len(el) + 1
                 el.append(cj)
@@ -1193,12 +1026,13 @@ def build_l107_mincore_targets(
                             ep = epos_i[i]
                             t1 = int(top1_arr[i])
                             if not alt_ro:
-                                if held != btc_j:
-                                    held = -1
-                                if held == btc_j and btc_j not in ep:
-                                    held = -1
-                                if held == -1 and t1 == btc_j:
-                                    held = btc_j
+                                # The fresh-entry rule must not re-admit an incumbent
+                                # that failed its own Top-3 threshold on this bar.
+                                if held == btc_j:
+                                    if btc_j not in ep or score_mat[i, btc_j] < rho * s_bar_arr[i]:
+                                        held = -1
+                                else:
+                                    held = btc_j if t1 == btc_j else -1
                             else:
                                 if held != -1 and held not in ep:
                                     held = -1
@@ -1213,8 +1047,11 @@ def build_l107_mincore_targets(
                         des_j, des_w = -1, 0.0
                         alt_sc = float(alt_tot_sc_arr[i])
                         btc_sc = (
-                            btc_g * max(float(book_br_mult_arr[i]) * float(disp_safe[i]), btc_g)
-                            if decouple_btc
+                            btc_g * max(
+                                float(book_br_mult_arr[i]) * float(disp_safe[i]),
+                                float(fast_np[i, btc_j]),
+                            )
+                            if decouple_btc and btc_j >= 0
                             else alt_sc
                         )
 
@@ -1367,6 +1204,7 @@ def evaluate_l107_promotion_gate(
     *,
     prospective_start: str = PROSPECTIVE_START_DEFAULT,
     min_prospective_days: int = MIN_PROSPECTIVE_DAYS_DEFAULT,
+    expected_end: str | pd.Timestamp | None = None,
     max_arm_multiple_gap: float = 0.08,
     stressed_cmc_returns: pd.Series | None = None,
     stressed_bitget_1h_returns: pd.Series | None = None,
@@ -1387,21 +1225,35 @@ def evaluate_l107_promotion_gate(
     """
     if min_prospective_days < 1:
         raise ValueError("min_prospective_days must be >= 1")
-    start_utc = _as_utc(pd.Timestamp(prospective_start))
+    start_utc = _as_utc(pd.Timestamp(prospective_start)).normalize()
+    reasons: list[str] = []
 
     def _align_prospective(series: pd.Series) -> pd.Series:
-        s = pd.to_numeric(series, errors="coerce").dropna()
-        s.index = _as_utc_index(s.index)
-        s = s[~s.index.duplicated(keep="last")].sort_index()
-        return s.loc[s.index >= start_utc]
+        s = pd.to_numeric(series, errors="coerce").astype(float)
+        s.index = _as_utc_index(s.index).normalize()
+        if s.index.hasnans:
+            reasons.append("invalid_prospective_timestamp")
+        s = s.loc[s.index >= start_utc].sort_index()
+        valid = np.isfinite(s) & (s >= -1.0) & ~s.index.duplicated(keep=False)
+        if not valid.all():
+            reasons.append("invalid_or_duplicate_prospective_day")
+        return s.loc[valid]
 
     cmc_p = _align_prospective(cmc_returns)
     bg_p = _align_prospective(bitget_1h_returns)
     ctrl_p = _align_prospective(control_returns)
     common_idx = cmc_p.index.intersection(bg_p.index).intersection(ctrl_p.index)
     n_obs = len(common_idx)
-
-    reasons: list[str] = []
+    if n_obs and common_idx[0] > start_utc:
+        reasons.append("missing_registered_prospective_start")
+    missing_tail = False
+    if expected_end is not None:
+        end_utc = _as_utc(pd.Timestamp(expected_end)).normalize()
+        missing_tail = common_idx[-1] < end_utc if n_obs else end_utc >= start_utc
+    if missing_tail or any(len(s) != n_obs for s in (cmc_p, bg_p, ctrl_p)) or (
+        n_obs and (common_idx[-1] - common_idx[0]).days + 1 != n_obs
+    ):
+        reasons.append("incomplete_prospective_daily_coverage")
     sufficient_days = n_obs >= int(min_prospective_days)
     if not sufficient_days:
         reasons.append(
@@ -1464,28 +1316,25 @@ def evaluate_l107_promotion_gate(
         and bg_sr >= ctrl_sr - 1e-6
     )
 
-    if (
-        stressed_cmc_returns is not None
-        and stressed_bitget_1h_returns is not None
-        and stressed_control_returns is not None
-    ):
-        s_cmc_p = _align_prospective(stressed_cmc_returns).reindex(common_idx).dropna()
-        s_bg_p = _align_prospective(stressed_bitget_1h_returns).reindex(common_idx).dropna()
-        s_ctrl_p = _align_prospective(stressed_control_returns).reindex(common_idx).dropna()
-        if len(s_cmc_p) == n_obs and len(s_bg_p) == n_obs and len(s_ctrl_p) == n_obs:
-            sm_c = compute_return_slice_metrics(s_cmc_p)
-            sm_b = compute_return_slice_metrics(s_bg_p)
-            sm_k = compute_return_slice_metrics(s_ctrl_p)
-            if sm_c["multiple"] < 1.0 - 1e-9 or sm_b["multiple"] < 1.0 - 1e-9:
-                non_losing = False
-            if (sm_c["multiple"] > 1.0 + 1e-6 and sm_b["multiple"] < 1.0 - 1e-6) or (
-                sm_c["multiple"] < 1.0 - 1e-6 and sm_b["multiple"] > 1.0 + 1e-6
-            ):
-                sign_flip = True
-            if sm_c["multiple"] < sm_k["multiple"] - 1e-9 or sm_b["multiple"] < sm_k["multiple"] - 1e-9:
-                beat_or_match = False
-
     rel_gap = abs(cmc_mult - bg_mult) / max(ctrl_mult, 1e-9)
+    stress = (stressed_cmc_returns, stressed_bitget_1h_returns, stressed_control_returns)
+    if any(s is not None for s in stress):
+        aligned = [_align_prospective(s) for s in stress if s is not None]
+        if len(aligned) != 3 or any(not s.index.equals(common_idx) for s in aligned):
+            reasons.append("incomplete_stressed_daily_coverage")
+        else:
+            stressed = evaluate_l107_promotion_gate(
+                aligned[0], aligned[1], aligned[2],
+                prospective_start=prospective_start,
+                min_prospective_days=min_prospective_days,
+                max_arm_multiple_gap=max_arm_multiple_gap,
+            )
+            non_losing &= stressed.both_arms_non_losing
+            sign_flip |= stressed.venue_wick_sign_flip_detected
+            beat_or_match &= stressed.both_arms_beat_or_match_control
+            rel_gap = max(rel_gap, stressed.max_arm_multiple_gap)
+            reasons.extend(f"stressed_{reason}" for reason in stressed.blocking_reasons)
+
     converged = (not sign_flip) and (rel_gap <= float(max_arm_multiple_gap))
 
     if not non_losing:
@@ -1705,7 +1554,7 @@ def build_wick_divergence_days_table(
             {
                 "signal_date": sig_utc.isoformat(),
                 "execution_hint": exec_hint.isoformat(),
-                "in_2026_oos_window": bool(exec_hint >= LIVE_OOS_2026_START),
+                "in_2026_oos_window": bool(LIVE_OOS_2026_START <= exec_hint and exec_hint.year == 2026),
                 "l1_weight_diff": round(float(l1_series.loc[d_naive]), 6),
                 "cmc_gross": round(float(w_cmc.loc[d_naive].sum()), 6),
                 "bitget_1h_gross": round(float(w_bg.loc[d_naive].sum()), 6),
@@ -1795,32 +1644,6 @@ def _contract_specs_from_symbol_map(
             except (OSError, json.JSONDecodeError):
                 contracts_by_symbol = {}
 
-    def _opt_float(row: Mapping[str, Any], *keys: str) -> float:
-        for key in keys:
-            val = row.get(key)
-            if val in (None, ""):
-                continue
-            try:
-                num = float(val)
-            except (TypeError, ValueError):
-                continue
-            if math.isfinite(num) and num > 0.0:
-                return num
-        return 0.0
-
-    def _opt_int(row: Mapping[str, Any], *keys: str) -> int | None:
-        for key in keys:
-            val = row.get(key)
-            if val in (None, ""):
-                continue
-            try:
-                parsed = int(val)
-            except (TypeError, ValueError):
-                continue
-            if parsed >= 0:
-                return parsed
-        return None
-
     specs: dict[str, ContractSpec] = {}
     for record in symbol_map.to_dict("records"):
         asset = str(record.get("coin_id") or "").strip()
@@ -1842,23 +1665,9 @@ def _contract_specs_from_symbol_map(
         if not math.isfinite(step) or step <= 0.0 or not math.isfinite(min_usdt) or min_usdt <= 0.0:
             continue
         raw_contract = contracts_by_symbol.get(symbol.upper(), {})
-        min_order_qty = _opt_float(raw_contract, "minTradeNum", "minOrderQty")
-        quantity_precision = _opt_int(raw_contract, "volumePlace", "quantityPrecision")
-        price_precision = _opt_int(raw_contract, "pricePlace", "pricePrecision")
-        end_step = _opt_float(raw_contract, "priceEndStep")
-        if end_step > 0.0 and price_precision is not None:
-            price_multiplier = end_step * (10.0 ** (-int(price_precision)))
-        else:
-            price_multiplier = _opt_float(raw_contract, "priceMultiplier")
-        specs[asset] = ContractSpec(
-            symbol=symbol,
-            min_order_qty=min_order_qty,
-            quantity_multiplier=step,
-            min_order_usdt=min_usdt,
-            quantity_precision=quantity_precision,
-            price_multiplier=price_multiplier,
-            price_precision=price_precision,
-        )
+        specs[asset] = ContractSpec.from_bitget_instrument({
+            **raw_contract, "symbol": symbol, "quantityMultiplier": step, "minOrderAmount": min_usdt,
+        })
     return specs
 
 
@@ -1890,27 +1699,19 @@ def _evaluate_arm_backtests(
     last_mark: pd.Timestamp,
     end_ts: pd.Timestamp,
     cost_tiers_bps: tuple[float, ...] = SHADOW_COST_GRID_BPS,
+    gross_guard_schedule: Literal["execution_hour_only", "hourly"] = "execution_hour_only",
     initial_capital: float = 500.0,
     max_gross: float = 1.25,
 ) -> tuple[dict[str, Any], dict[float, pd.Series]]:
-    eng_end = _as_utc(end_ts).normalize() + pd.Timedelta(days=1, hours=1, minutes=5, seconds=1)
+    # Only completed returns through T are measured. Orders for T+1 are
+    # not part of this return window, even if the next bar is available.
+    eng_end = _as_utc(end_ts).normalize() + pd.Timedelta(days=1)
     req_assets = {"bitcoin", "ethereum"} | {
         str(a) for s in targets.values() for a, w in s.items() if abs(float(w)) > 1e-15
     }
     mk_f = {a: marks_full[a] for a in req_assets if a in marks_full}
     fl_f = {a: fills_full[a] for a in req_assets if a in fills_full}
     fn_f = funding_spliced.loc[:, [c for c in funding_spliced.columns if str(c) in req_assets]]
-
-    latest_exec = (
-        _as_utc(max(targets)).normalize() + pd.Timedelta(days=1, hours=1, minutes=5)
-        if targets
-        else HISTORICAL_EVAL_START
-    )
-    lag_m = (
-        max(60.0, (latest_exec - last_mark).total_seconds() / 60.0 + 1.0)
-        if latest_exec > last_mark
-        else 60.0
-    )
 
     mk_o = {a: marks_oos[a] for a in req_assets if a in marks_oos}
     fl_o = {a: fills_oos[a] for a in req_assets if a in fills_oos}
@@ -1931,11 +1732,11 @@ def _evaluate_arm_backtests(
             short_stop_loss_pct=None,
             max_gross_exposure=float(max_gross),
             hard_gross_exposure=float(max_gross),
+            gross_guard_schedule=gross_guard_schedule,
             max_margin_utilization=0.90,
             execution_hour=1,
             execution_minute=5,
             execution_price_snap="floor",
-            execution_price_max_lag_minutes=lag_m,
             contract_specs=contract_specs,
             min_rebalance_usdt=5.0,
             normalize_isolated_margin="daily",
@@ -1946,7 +1747,7 @@ def _evaluate_arm_backtests(
         )
         res_f = run_derivative_backtest(
             mk_f,
-            targets,
+            targets_in_execution_window(targets, HISTORICAL_EVAL_START),
             market_candles=fl_f,
             funding_rates=fn_f,
             funding_intervals_hours=funding_intervals,
@@ -1960,7 +1761,6 @@ def _evaluate_arm_backtests(
             end_date=end_ts,
             last_mark=last_mark,
         )
-        daily_rets_by_cost[float(cbps)] = rets_f
         full_sm = compute_return_slice_metrics(rets_f)
         full_sm["trades_count"] = float(len(res_f.trades))
         full_sm["liquidations"] = float(len(res_f.liquidations))
@@ -1984,22 +1784,21 @@ def _evaluate_arm_backtests(
             short_stop_loss_pct=None,
             max_gross_exposure=float(max_gross),
             hard_gross_exposure=float(max_gross),
+            gross_guard_schedule=gross_guard_schedule,
             max_margin_utilization=0.90,
             execution_hour=1,
             execution_minute=5,
             execution_price_snap="floor",
-            execution_price_max_lag_minutes=lag_m,
             contract_specs=contract_specs,
             min_rebalance_usdt=5.0,
             normalize_isolated_margin="daily",
             funding_missing_policy="error",
             fill_missing_policy="error",
-            missing_mark_policy="carry",
-            missing_mark_max_carry_hours=3,
+            missing_mark_policy="error",
         )
         res_o = run_derivative_backtest(
             mk_o,
-            targets,
+            targets_in_execution_window(targets, LIVE_OOS_2026_START),
             market_candles=fl_o,
             funding_rates=fn_o,
             funding_intervals_hours=funding_intervals,
@@ -2013,15 +1812,117 @@ def _evaluate_arm_backtests(
             end_date=end_ts,
             last_mark=last_mark,
         )
-        oos_sm = compute_return_slice_metrics(rets_o)
+        daily_rets_by_cost[float(cbps)] = rets_o
+        oos_sm = compute_return_slice_metrics(rets_o.loc[rets_o.index.year == 2026])
         oos_sm["terminal_equity_usdt"] = float(initial_capital) * float(oos_sm["multiple"])
-        oos_sm["trades_count"] = float(len(res_o.trades))
-        oos_sm["liquidations"] = float(len(res_o.liquidations))
+        for name, times in (
+            ("trades_count", res_o.trades["timestamp"]),
+            ("liquidations", res_o.liquidations["trigger_timestamp"]),
+        ):
+            oos_sm[name] = float((pd.to_datetime(times, utc=True).dt.year == 2026).sum())
+        # The historical wick sign check consumes this multiple. Rounding a
+        # small gain or loss to 1.0000 would erase the direction of PnL.
         metrics["oos_500_2026"][key] = {
-            k: round(v, 4) if isinstance(v, float) else v for k, v in oos_sm.items()
+            k: round(v, 4) if k != "multiple" and isinstance(v, float) else v
+            for k, v in oos_sm.items()
         }
 
     return metrics, daily_rets_by_cost
+
+
+def _strategy_fingerprint(gross_guard_schedule: str, config: ResearchConfig | None = None) -> str:
+    settings = {
+        "candidate": asdict(L107_MINCORE_SPEC),
+        "control": asdict(L106_SMOOTH_SPEC),
+        "control_id": L106_LIVE_CONTROL_SPEC_ID,
+        "costs_bps": SHADOW_COST_GRID_BPS,
+        "gross_guard_schedule": gross_guard_schedule,
+        "research": config.model_dump(mode="json", exclude={"paths", "end_date"}) if config else None,
+    }
+    encoded = json.dumps(settings, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _record_prospective_returns(
+    returns: pd.DataFrame, *, directory: Path | None, now: pd.Timestamp,
+    strategy_fingerprint: str | None = None,
+    prospective_start: str = PROSPECTIVE_START_DEFAULT,
+    gross_guard_schedule: Literal["execution_hour_only", "hourly"] = "execution_hour_only",
+) -> pd.DataFrame:
+    """Freeze yesterday and up to three missed days. Never replace first observations."""
+    start = _as_utc(prospective_start).normalize()
+    now = _as_utc(now)
+    yesterday = now.normalize() - pd.Timedelta(days=1)
+    # Intraday guards are a research sensitivity. They must not consume or
+    # become first-observation evidence for the registered daily strategy.
+    if gross_guard_schedule != "execution_hour_only" or directory is None or yesterday < start:
+        return returns.iloc[:0].copy()
+    returns = returns.copy()
+    returns.index = _as_utc_index(returns.index)
+    if not returns.index.is_unique or not returns.index.equals(returns.index.normalize()):
+        raise ValueError("expected unique UTC daily L107 returns")
+    if strategy_fingerprint is None:
+        strategy_fingerprint = _strategy_fingerprint(gross_guard_schedule)
+    if not strategy_fingerprint.strip():
+        raise ValueError("empty strategy_fingerprint")
+    directory.mkdir(parents=True, exist_ok=True)
+
+    def read_record(path: Path, day: pd.Timestamp) -> dict[str, float]:
+        entry = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(entry, dict) or not isinstance(entry.get("observed_at_utc"), str):
+            raise ValueError(f"invalid prospective daily record {path.name}")
+        if entry.get("strategy_fingerprint") != strategy_fingerprint:
+            raise ValueError(f"incompatible strategy_fingerprint in {path.name}")
+        observed_at = _as_utc(entry["observed_at_utc"])
+        values = entry.get("returns")
+        if (
+            entry.get("spec_id") != L107_SHADOW_SPEC_ID
+            or not 1 <= (observed_at.normalize() - day).days <= 4
+            or entry.get("late_observed", False) is not bool((observed_at.normalize() - day).days > 1)
+            or observed_at > now
+            or not isinstance(values, dict)
+            or set(values) != set(returns.columns)
+            or any(type(v) not in (float, int) or not np.isfinite(v) or v < -1.0 for v in values.values())
+        ):
+            raise ValueError(f"invalid prospective daily record {path.name}")
+        return values
+
+    records: dict[pd.Timestamp, dict[str, float]] = {}
+    for path in sorted(directory.glob("prospective_????-??-??.json")):
+        day = _as_utc(path.stem.removeprefix("prospective_"))
+        if not start <= day <= yesterday:
+            continue
+        records[day] = read_record(path, day)
+
+    for day in pd.date_range(max(start, yesterday - pd.Timedelta(days=3)), yesterday):
+        path = directory / f"prospective_{day.date()}.json"
+        if day in records or day not in returns.index:
+            continue
+        row = returns.loc[day]
+        if not np.isfinite(row).all() or (row < -1.0).any():
+            raise ValueError(f"incomplete L107 prospective daily returns for {day.date()}")
+        payload = {
+            "spec_id": L107_SHADOW_SPEC_ID,
+            "strategy_fingerprint": strategy_fingerprint,
+            "observed_at_utc": now.isoformat(),
+            "late_observed": bool(day < yesterday),
+            "returns": row.to_dict(),
+        }
+        handle = NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, delete=False)
+        temp_path = Path(handle.name)
+        try:
+            with handle:
+                json.dump(payload, handle, sort_keys=True, allow_nan=False)
+            try:
+                os.link(temp_path, path)
+            except FileExistsError:
+                pass  # A concurrent first observation wins.
+        finally:
+            temp_path.unlink(missing_ok=True)
+        records[day] = read_record(path, day)
+    if not records:
+        return returns.iloc[:0].copy()
+    return pd.DataFrame.from_dict(records, orient="index", columns=returns.columns).sort_index().astype(float)
 
 
 def _validate_output_dir_pytest_guard(
@@ -2029,20 +1930,27 @@ def _validate_output_dir_pytest_guard(
     *,
     project_root: Path,
 ) -> Path | None:
-    """Enforce ``PYTEST_CURRENT_TEST`` isolation so tests never touch workspace ``reports/``."""
+    """Keep shadow writes out of live tracks. Only the CLI supplies a default path."""
     in_pytest = "PYTEST_CURRENT_TEST" in os.environ
     if output_dir is None:
-        if in_pytest:
-            return None
-        return (Path(project_root) / "reports" / "l107_shadow_mincore").resolve()
+        return None
 
     resolved_out = Path(output_dir).expanduser().resolve()
-    workspace_reports = (Path(project_root).expanduser().resolve() / "reports").resolve()
-    if in_pytest and resolved_out.is_relative_to(workspace_reports):
-        raise RuntimeError(
-            f"Refusing to write shadow artifacts inside workspace reports/ ({resolved_out}) "
-            "while PYTEST_CURRENT_TEST is active; pass a tmp_path output_dir or output_dir=None."
-        )
+    for root in {Path(project_root).expanduser().resolve(), Path(__file__).resolve().parents[3]}:
+        workspace_reports = (root / "reports").resolve()
+        if in_pytest and resolved_out.is_relative_to(workspace_reports):
+            raise RuntimeError(
+                f"Refusing to write shadow artifacts inside workspace reports/ ({resolved_out}) "
+                "while PYTEST_CURRENT_TEST is active; pass a tmp_path output_dir or output_dir=None."
+            )
+        for parent, prefixes in (
+            (workspace_reports, ("l106_live_g125", "ls45_live_g125", "ls45_live_g175")),
+            ((root / "data").resolve(), ("l106_g125", "ls45_g125", "ls45_g175")),
+        ):
+            if resolved_out.is_relative_to(parent):
+                parts = resolved_out.relative_to(parent).parts
+                if parts and parts[0].lower().startswith(prefixes):
+                    raise RuntimeError(f"Refusing to write shadow reports into a live track: {resolved_out}")
     return resolved_out
 
 
@@ -2059,8 +1967,14 @@ def run_l107_dual_ohlc_shadow(
     output_dir: Path | None = None,
     prospective_start: str = PROSPECTIVE_START_DEFAULT,
     min_prospective_days: int = MIN_PROSPECTIVE_DAYS_DEFAULT,
+    gross_guard_schedule: Literal["execution_hour_only", "hourly"] = "execution_hour_only",
 ) -> L107ShadowRunResult:
     """Execute the strictly isolated ``L107-Shadow`` dual-OHLC monitor and persist reports."""
+    if _as_utc(prospective_start) < _as_utc(PROSPECTIVE_START_DEFAULT) or (
+        min_prospective_days < MIN_PROSPECTIVE_DAYS_DEFAULT
+    ):
+        raise ValueError("L107 requires at least 180 prospective days starting no earlier than 2027-01-01")
+    now = pd.Timestamp.now(tz="UTC")
     root = Path(project_root).expanduser().resolve()
     live_profile = verify_live_track_frozen(root)
     resolved_out = _validate_output_dir_pytest_guard(output_dir, project_root=root)
@@ -2087,11 +2001,13 @@ def run_l107_dual_ohlc_shadow(
             load_mark_candles(Path(raw_dir), symbol_map),
         )
     )
-    fills_val = _validate_candles(
-        _merge_candle_maps(
-            load_mark_candles(Path(warmup_market_raw_dir), symbol_map, candle_type="market"),
-            load_mark_candles(Path(market_raw_dir), symbol_map, candle_type="market"),
-        )
+    fills_val = _merge_candle_maps(
+        load_mark_candles(
+            Path(warmup_market_raw_dir), symbol_map, candle_type="market", include_quote_volume=True
+        ),
+        load_mark_candles(
+            Path(market_raw_dir), symbol_map, candle_type="market", include_quote_volume=True
+        ),
     )
     last_mark = max(df.index.max() for df in marks_val.values())
 
@@ -2101,7 +2017,7 @@ def run_l107_dual_ohlc_shadow(
         panel_path=panel_path,
         metadata_path=metadata_path,
         symbol_map_path=symbol_map_path,
-        require_current_inputs=False,
+        require_current_inputs=True,
     )
 
     panel_max_day = pd.to_datetime(panel["date"], utc=True).dt.tz_convert(None).dt.normalize().max()
@@ -2111,10 +2027,11 @@ def run_l107_dual_ohlc_shadow(
         if last_mark.hour == 23
         else (last_mark.tz_convert("UTC").tz_localize(None).normalize() - pd.Timedelta(days=1))
     )
-    auto_end = min(panel_max_day, ready_max_day, mark_completed_day)
-    eval_end_naive = (
-        pd.Timestamp(end_date).tz_localize(None).normalize() if end_date else auto_end
-    )
+    last_complete_day = now.tz_localize(None).normalize() - pd.Timedelta(days=1)
+    auto_end = min(panel_max_day, ready_max_day, mark_completed_day, last_complete_day)
+    eval_end_naive = _as_utc(end_date).tz_localize(None).normalize() if end_date else auto_end
+    if eval_end_naive > auto_end:
+        raise ValueError(f"end date exceeds completed panel, READY or mark coverage through {auto_end.date()}")
     eval_end_date: date = eval_end_naive.date()
     cfg.end_date = str(eval_end_date)
 
@@ -2131,7 +2048,9 @@ def run_l107_dual_ohlc_shadow(
     index = market.price.index[
         (market.price.index >= pd.Timestamp("2021-01-01")) & (market.price.index <= eval_end_naive)
     ]
-    wide60_univ = build_rebalance_universe(market, list(index), cfg)
+    # Bind READY membership across the warmup too, before slicing to decisions.
+    history_index = _dispersion_dates(market.price, index, L107_MINCORE_SPEC)
+    wide60_univ = build_rebalance_universe(market, list(history_index), cfg)
     top20_univ = bind_executable_top20_history(wide60_univ, ready_filtered)
 
     # Strictly truncate 1h candles to <= eval_end_naive 23:00 UTC for signal generation!
@@ -2145,16 +2064,15 @@ def run_l107_dual_ohlc_shadow(
         market,
         panel_causal,
         raw_dir=cmc_raw_dir,
+        cache_path=audit_cache_path(),
         symbol_aliases=aliases,
         index=market.price.index,
     )
     bitget_1h_ohlcv = build_bitget_1h_perp_ohlcv(
         market,
         fills_for_sig,
-        panel=panel_causal,
         index=market.price.index,
         min_bars_per_day=20,
-        pre_listing_ohlc_fallback=cmc_ohlcv,
     )
 
     control_targets, _ = build_l106_control_targets(
@@ -2170,6 +2088,7 @@ def run_l107_dual_ohlc_shadow(
         index,
         cmc_ohlcv,
         spec=L107_MINCORE_SPEC,
+        config=cfg,
         available=available,
         mark_candles=marks_for_sig,
     )
@@ -2179,6 +2098,7 @@ def run_l107_dual_ohlc_shadow(
         index,
         bitget_1h_ohlcv,
         spec=L107_MINCORE_SPEC,
+        config=cfg,
         available=available,
         mark_candles=marks_for_sig,
     )
@@ -2230,6 +2150,7 @@ def run_l107_dual_ohlc_shadow(
         contract_specs=contract_specs,
         last_mark=last_mark,
         end_ts=eval_end_utc,
+        gross_guard_schedule=gross_guard_schedule,
     )
     cmc_metrics, cmc_rets = _evaluate_arm_backtests(
         cmc_targets,
@@ -2243,6 +2164,7 @@ def run_l107_dual_ohlc_shadow(
         contract_specs=contract_specs,
         last_mark=last_mark,
         end_ts=eval_end_utc,
+        gross_guard_schedule=gross_guard_schedule,
     )
     bg_metrics, bg_rets = _evaluate_arm_backtests(
         bitget_1h_targets,
@@ -2256,17 +2178,37 @@ def run_l107_dual_ohlc_shadow(
         contract_specs=contract_specs,
         last_mark=last_mark,
         end_ts=eval_end_utc,
+        gross_guard_schedule=gross_guard_schedule,
     )
 
+    # A flat result caused by missing benchmark evidence cannot count as
+    # prospective performance. Omit it so the continuity gate stays closed.
+    valid_btc = market.raw_price["bitcoin"].reindex(index)
+    valid = np.isfinite(valid_btc) & valid_btc.gt(0)
+    for diag in (cmc_diag, bg_diag):
+        valid &= np.isfinite(diag.combined_multiplier["bitcoin"].reindex(index))
+    invalid_days = _as_utc_index(index[~valid])
+    observed = _record_prospective_returns(
+        pd.DataFrame({
+            f"{arm}_{cost:g}bp": series[cost]
+            for arm, series in (("cmc", cmc_rets), ("bitget", bg_rets), ("control", ctrl_rets))
+            for cost in SHADOW_COST_GRID_BPS
+        }).drop(index=invalid_days, errors="ignore"),
+        directory=resolved_out,
+        strategy_fingerprint=_strategy_fingerprint(gross_guard_schedule, cfg),
+        gross_guard_schedule=gross_guard_schedule,
+        now=now,
+        prospective_start=prospective_start,
+    )
+    observed = observed.loc[observed.index <= eval_end_utc]
     gate_result = evaluate_l107_promotion_gate(
-        cmc_rets[3.5],
-        bg_rets[3.5],
-        ctrl_rets[3.5],
+        observed["cmc_3.5bp"], observed["bitget_3.5bp"], observed["control_3.5bp"],
         prospective_start=prospective_start,
         min_prospective_days=min_prospective_days,
-        stressed_cmc_returns=cmc_rets[20.0],
-        stressed_bitget_1h_returns=bg_rets[20.0],
-        stressed_control_returns=ctrl_rets[20.0],
+        expected_end=eval_end_utc,
+        stressed_cmc_returns=observed["cmc_20bp"],
+        stressed_bitget_1h_returns=observed["bitget_20bp"],
+        stressed_control_returns=observed["control_20bp"],
     )
 
     latest_sig_naive = pd.Timestamp(index[-1]).normalize()
@@ -2292,8 +2234,11 @@ def run_l107_dual_ohlc_shadow(
     oos_bg_3p5 = float(bg_metrics["oos_500_2026"]["3.5bp"]["multiple"])
     oos_cmc_20 = float(cmc_metrics["oos_500_2026"]["20bp"]["multiple"])
     oos_bg_20 = float(bg_metrics["oos_500_2026"]["20bp"]["multiple"])
-    oos_2026_sign_flip = bool(
-        (oos_cmc_3p5 > 1.0 and oos_bg_3p5 < 1.0) or (oos_cmc_20 > 1.0 and oos_bg_20 < 1.0)
+    oos_2026_sign_flip = any(
+        not math.isclose(cmc, 1.0, rel_tol=1e-12)
+        and not math.isclose(bg, 1.0, rel_tol=1e-12)
+        and (cmc < 1.0) != (bg < 1.0)
+        for cmc, bg in ((oos_cmc_3p5, oos_bg_3p5), (oos_cmc_20, oos_bg_20))
     )
 
     ctrl_latest = resolve_target_book_as_of(control_targets, latest_sig_naive)
@@ -2312,6 +2257,7 @@ def run_l107_dual_ohlc_shadow(
             "live_mutation_allowed": False,
         },
         "window": {
+            "gross_guard_schedule": gross_guard_schedule,
             "historical_start": "2022-01-01",
             "evaluated_signal_end": str(latest_sig_naive.date()),
             "latest_execution_hint_utc": (

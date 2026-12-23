@@ -62,3 +62,9 @@ def test_liquidation_price_rejects_invalid_inputs() -> None:
         liquidation_price(side="long", entry_price=100.0, margin_ratio=1.0, maintenance_margin_rate=0.01)
     with pytest.raises(ValueError, match="maintenance_margin_rate"):
         liquidation_price(side="long", entry_price=100.0, margin_ratio=0.3, maintenance_margin_rate=1.0)
+
+
+@pytest.mark.parametrize("fee", [float("inf"), float("nan")])
+def test_nonfinite_fee_cannot_poison_margin_cap(fee: float) -> None:
+    with pytest.raises(ValueError, match="fee_buffer"):
+        initial_margin_ratio("long", maintenance_margin_rate=0.01, fee_buffer=fee)

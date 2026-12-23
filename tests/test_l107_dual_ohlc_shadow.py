@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from atlas20.config import load_config
 from atlas20.derivatives.l107_shadow import (
     ARM_BITGET_1H_PERP_OHLC,
     ARM_CMC_DAILY_OHLCV,
@@ -40,7 +41,7 @@ from atlas20.derivatives.l107_shadow import (
 )
 from atlas20.derivatives.live_chain import L106_PURELONG_G125_M090_SPEC
 from atlas20.strategies.phase_momentum import btc_positive_vol_ramp, top20_breadth
-from atlas20.universe.builder import MarketDataBundle
+from atlas20.universe.builder import MarketDataBundle, build_rebalance_universe
 from scripts.run_l107_dual_ohlc_shadow import build_arg_parser
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -193,7 +194,8 @@ def _build_synthetic_fixture(
         h_high = np.maximum(h_open, h_close) * rng.uniform(1.001, 1.015, size=n_days * 24)
         h_low = np.minimum(h_open, h_close) * rng.uniform(0.985, 0.999, size=n_days * 24)
         candle_df = pd.DataFrame(
-            {"open": h_open, "high": h_high, "low": h_low, "close": h_close},
+            {"open": h_open, "high": h_high, "low": h_low, "close": h_close,
+             "quote_volume": np.repeat(volumes[coin].to_numpy() / 24, 24)},
             index=hourly_index,
         )
         market_candles[coin] = candle_df
@@ -525,7 +527,7 @@ def test_c_r4d_btc_only_decoupling_when_b2_zero_vs_altcoins_zero() -> None:
     book_frozen = resolve_target_book_as_of(t_frozen, last_utc)
     book_r4d = resolve_target_book_as_of(t_r4d, last_utc)
     assert book_frozen.empty  # Choked to 0.0 by B2 == 0
-    assert float(book_r4d.get("bitcoin", 0.0)) > 0.50  # Decoupled via G4p * max(0, G4p)!
+    assert float(book_r4d.get("bitcoin", 0.0)) > 0.50  # Decoupled via G4p * max(0, self_fast_agree).
     for alt in alts:
         assert float(book_r4d.get(alt, 0.0)) == 0.0
 
@@ -648,6 +650,8 @@ def test_e_live_freeze_guard_pytest_workspace_protection_and_control_equivalence
     cli_args = build_arg_parser().parse_args([])
     assert cli_args.prospective_start == "2027-01-01"
     assert cli_args.min_prospective_days == 180
+    assert cli_args.gross_guard_schedule == "execution_hour_only"
+    assert build_arg_parser().parse_args(["--gross-guard-schedule", "hourly"]).gross_guard_schedule == "hourly"
     make_dry = subprocess.check_output(
         ["make", "-n", "shadow-l107-mincore"],
         cwd=PROJECT_ROOT,
@@ -709,3 +713,380 @@ def test_e_live_freeze_guard_pytest_workspace_protection_and_control_equivalence
     assert len(cash_tbl) == 3
     assert bool(cash_tbl["is_100pct_cash"].all())
     assert set(cash_tbl["asset"]) == {"__cash__"}
+
+
+def test_shadow_no_write_remains_in_memory_outside_pytest(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    assert _validate_output_dir_pytest_guard(None, project_root=tmp_path) is None
+    destination = tmp_path / "reports" / "l107_shadow_mincore"
+    assert _validate_output_dir_pytest_guard(destination, project_root=tmp_path) == destination.resolve()
+
+
+@pytest.mark.parametrize(
+    "relative",
+    ["reports/l106_live_g125", "reports/l106_live_g125_live/state", "reports/ls45_live_g175",
+     "reports/ls45_live_g125_live", "data/l106_g125_execution_state.json"],
+)
+def test_shadow_never_writes_inside_live_tracks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, relative: str
+) -> None:
+    monkeypatch.delenv("PYTEST_CURRENT_TEST", raising=False)
+    output = tmp_path / relative
+    output.mkdir(parents=True)
+    alias = tmp_path / "shadow"
+    alias.symlink_to(output, target_is_directory=True)
+    with pytest.raises(RuntimeError, match="live"):
+        _validate_output_dir_pytest_guard(alias, project_root=tmp_path)
+
+
+def test_bitget_arm_uses_only_perp_quote_volume_and_never_splices_cmc_gaps(tmp_path: Path) -> None:
+    fx = _build_synthetic_fixture(tmp_path, n_days=5)
+    spot = build_cmc_daily_ohlcv(fx["market"], fx["panel"], raw_dir=fx["raw_dir"], cmc_ids=fx["cmc_ids"])
+    candles = fx["market_candles"]["bitcoin"].copy()
+    candles["quote_volume"] = 12.5
+    candles = candles.drop(candles.index[25:30]).drop(candles.index[71])
+    candles.loc[candles.index[-1], "quote_volume"] = np.nan
+    perp = build_bitget_1h_perp_ohlcv(
+        fx["market"], {"bitcoin": candles}, panel=fx["panel"], pre_listing_ohlc_fallback=spot
+    )
+    assert perp.volume["bitcoin"].iloc[0] == 300.0
+    assert perp.close["bitcoin"].iloc[0] == candles["close"].iloc[23]
+    assert perp.close["bitcoin"].iloc[1:3].isna().all()
+    assert perp.volume["bitcoin"].iloc[1:3].isna().all()
+    assert np.isnan(perp.volume["bitcoin"].iloc[-1])
+    assert perp.close["ethereum"].isna().all()
+
+
+def test_cmc_arm_does_not_mix_panel_close_or_forward_fill_missing_raw_day(tmp_path: Path) -> None:
+    fx = _build_synthetic_fixture(tmp_path, n_days=35)
+    hist = fx["raw_dir"] / "coinmarketcap" / "history"
+    for path in hist.glob("1_*.json"):
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data.pop(4)
+        path.write_text(json.dumps(data), encoding="utf-8")
+    raw_close = fx["market"].price["bitcoin"].iloc[-1]
+    fx["market"].price.loc[fx["dates"][-1], "bitcoin"] = 1.0
+    spot = build_cmc_daily_ohlcv(fx["market"], fx["panel"], raw_dir=fx["raw_dir"], cmc_ids=fx["cmc_ids"])
+    assert spot.close["bitcoin"].iloc[-1] == pytest.approx(raw_close)
+    for frame in spot.as_dict().values():
+        assert np.isnan(frame["bitcoin"].iloc[4])
+    quality = compute_m23b_quality_multiplier(spot, fx["dates"], ["bitcoin"])
+    assert np.isnan(quality.combined_multiplier["bitcoin"].iloc[31])
+    assert np.isfinite(quality.combined_multiplier["bitcoin"].iloc[32])
+
+
+def test_m23b_adds_half_clv_half_cmf_and_rejects_impossible_ohlc_and_daily_gaps() -> None:
+    dates = pd.date_range("2027-01-01", periods=32)
+    high = pd.DataFrame(120.0, index=dates, columns=["bitcoin"])
+    low = high - 20.0
+    bars = CausalDailyOHLCV("spot", low.copy(), high, low, high.copy(), high.copy())
+    diag = compute_m23b_quality_multiplier(bars, dates, ["bitcoin"])
+    assert diag.combined_multiplier.iloc[-1, 0] == pytest.approx(1.50)
+    bars.close.iloc[-1, 0] = 125.0
+    invalid = compute_m23b_quality_multiplier(bars, dates, ["bitcoin"])
+    assert np.isnan(invalid.combined_multiplier.iloc[-1, 0])
+    gapped = CausalDailyOHLCV("spot", **{k: v.drop(dates[9]) for k, v in bars.as_dict().items()})
+    missing = compute_m23b_quality_multiplier(gapped, dates, ["bitcoin"])
+    assert np.isnan(missing.combined_multiplier.iloc[-2, 0])
+
+
+@pytest.mark.parametrize("ratios,share", [((0.8, 0.95, 1.0), 1.0), ((0.8, 0.95, 1.1), 2 / 3)])
+def test_btc_self_gate_uses_fast_agreement_when_macro_is_partial(ratios, share) -> None:
+    dates = pd.date_range("2027-01-01", periods=140)
+    price = pd.DataFrame(index=dates, data={
+        "bitcoin": [100.0 + ((i % 5) - 2) * 0.6 for i in range(len(dates))],
+        "alt1": np.linspace(300.0, 100.0, len(dates)),
+        "alt2": np.linspace(200.0, 100.0, len(dates)),
+    })
+    price.loc[dates[-1], "bitcoin"] = 101.5
+    volume = price * 1000
+    market = MarketDataBundle(price, price, price.pct_change(fill_method=None), price * 1e6,
+                              volume, price.notna().cumsum(), pd.DataFrame(index=price.columns))
+    u = pd.MultiIndex.from_product([dates, price.columns], names=["rebalance_date", "coin_id"]).to_frame(index=False)
+    bars = CausalDailyOHLCV("spot", price, price, price, price, volume)
+    macro = float(btc_positive_vol_ramp(price, dates).iloc[-1])
+    assert 0 < macro < 1
+    targets, _, _ = build_l107_mincore_targets(
+        market, u, dates, bars, spec=L107ShadowSpec(
+            breadth_book_a_share=0.0, weight_tolerance=0.0, top3_mean_ratios=ratios,
+        ),
+    )
+    # BTC is the only eligible incumbent. Its score equals the frontier, so
+    # rho=1.10 exits. The remaining sleeves each apply the partial macro once.
+    assert resolve_target_book_as_of(targets, dates[-1]).to_dict() == pytest.approx({"bitcoin": 1.25 * macro * share})
+
+
+@pytest.mark.parametrize("failure", ["hourly", "gap", "invalid", "stress_missing", "stress_partial", "stress_sharpe", "stress_gap"])
+def test_gate_rejects_incomplete_or_inconsistent_daily_evidence(failure: str) -> None:
+    index = pd.date_range("2027-01-01", periods=200, freq="h" if failure == "hourly" else "D", tz="UTC")
+    returns = pd.Series(np.tile([0.003, -0.001], 100), index=index)
+    control = returns - 0.0005
+    stress = [returns.copy(), returns.copy(), control.copy()]
+    if failure == "gap":
+        returns = returns.drop(index[50])
+    if failure == "invalid":
+        returns.iloc[-1] = np.inf
+    if failure == "stress_missing":
+        stress[1] = stress[1].iloc[:-1]
+    if failure == "stress_partial":
+        stress[1] = None
+    if failure == "stress_sharpe":
+        stress[1] = pd.Series(np.tile([0.021, -0.018], 100), index=index)
+    if failure == "stress_gap":
+        stress[0] += 0.001
+    result = evaluate_l107_promotion_gate(
+        returns, returns, control,
+        stressed_cmc_returns=stress[0], stressed_bitget_1h_returns=stress[1],
+        stressed_control_returns=stress[2],
+    )
+    assert result.status == GATE_STATUS_HOLD
+    if failure == "hourly":
+        assert result.observed_prospective_days <= 9
+
+
+def test_prospective_record_backfills_only_three_missed_days(tmp_path: Path) -> None:
+    from atlas20.derivatives.l107_shadow import _record_prospective_returns
+
+    index = pd.date_range("2027-01-01", periods=200, tz="UTC")
+    returns = pd.DataFrame({"control": np.arange(200) * 1e-5}, index=index)
+    now = index[-1] + pd.Timedelta(days=1, minutes=18)
+    recorded = _record_prospective_returns(returns, directory=tmp_path, now=now)
+    assert recorded.index.tolist() == index[-4:].tolist()
+    for day in index[-4:]:
+        payload = json.loads((tmp_path / f"prospective_{day.date()}.json").read_text())
+        assert bool(payload.get("late_observed")) == (day != index[-1])
+    # A rerun with revised historical values must not rewrite observed returns.
+    updated = _record_prospective_returns(returns * 2.0, directory=tmp_path, now=now)
+    pd.testing.assert_frame_equal(recorded, updated)
+    assert _record_prospective_returns(returns, directory=None, now=now).empty
+    older = _record_prospective_returns(returns.iloc[:-1], directory=tmp_path, now=now)
+    pd.testing.assert_frame_equal(older, recorded)
+
+
+def test_daily_evidence_uses_strict_oos_path_and_freezes_2026_metrics() -> None:
+    from atlas20.derivatives.execution import ContractSpec
+    from atlas20.derivatives.l107_shadow import _evaluate_arm_backtests
+
+    idx = pd.date_range("2026-09-22", "2027-01-01 23:00", freq="h", tz="UTC")
+    prices = pd.Series(np.where(idx.year < 2027, 100.0, 105.0), index=idx)
+    bars = {"bitcoin": pd.DataFrame({k: prices for k in ("open", "high", "low", "close")})}
+    # Only the strict OOS funding stream charges 0.1% on the last day.
+    # Supplying a last-day target must not move an order back into Jan 1.
+    metrics, returns = _evaluate_arm_backtests(
+        {pd.Timestamp("2026-12-30", tz="UTC"): pd.Series({"bitcoin": 1.0}),
+         pd.Timestamp("2027-01-01", tz="UTC"): pd.Series(dtype=float)},
+        marks_full=bars, fills_full=bars, marks_oos=bars, fills_oos=bars,
+        funding_spliced=pd.DataFrame(),
+        funding_bitget=pd.DataFrame({"bitcoin": [0.001]}, index=idx[-1:]),
+        funding_intervals={}, contract_specs={"bitcoin": ContractSpec("BTCUSDT")},
+        last_mark=idx[-1], end_ts=idx[-1].normalize(), cost_tiers_bps=(3.5,),
+    )
+    assert metrics["oos_500_2026"]["3.5bp"]["days"] == 101
+    assert metrics["oos_500_2026"]["3.5bp"]["trades_count"] == 1
+    assert returns[3.5].iloc[-1] == pytest.approx((25 - 0.525) / (500 - 0.175))
+
+
+def test_promotion_cannot_omit_first_registered_month():
+    index = pd.date_range("2027-02-01", periods=200, tz="UTC")
+    r = pd.Series(np.tile([0.003, -0.001], 100), index=index)
+    assert evaluate_l107_promotion_gate(r, r, r - 0.0005).status == GATE_STATUS_HOLD
+    assert evaluate_l107_promotion_gate(r, r, r - 0.0005, prospective_start="2027-02-01").status == GATE_STATUS_ELIGIBLE
+
+
+def test_missing_btc_quality_or_raw_print_cannot_authorize_alt():
+    dates = pd.date_range("2027-01-01", periods=150)
+    x = np.arange(150)
+    p = pd.DataFrame({"bitcoin": np.cumprod(1.004 + .002 * np.cos(x)),
+                      "alt": np.cumprod(1.014 + .001 * np.cos(x))}, index=dates)
+    raw = p.copy()
+    m = MarketDataBundle(raw, p, p.pct_change(fill_method=None), p * 1e9, p * 1e8,
+                         p.notna().cumsum(), pd.DataFrame(index=p.columns))
+    u = pd.MultiIndex.from_product([dates, p.columns], names=["rebalance_date", "coin_id"]).to_frame(index=False)
+    high = p * 1.01
+    bars = CausalDailyOHLCV("spot", p, high, p * .99, p, p * 1000)
+    assert "alt" in resolve_target_book_as_of(build_l107_mincore_targets(m, u, dates, bars)[0], dates[-1])
+    high.loc[dates[-1], "bitcoin"] = np.nan
+    assert resolve_target_book_as_of(build_l107_mincore_targets(m, u, dates, bars)[0], dates[-1]).empty
+    raw.loc[dates[-1], "bitcoin"] = np.nan
+    with pytest.raises(ValueError, match="BTC"):
+        build_l107_mincore_targets(m, u, dates, bars)
+
+
+def test_hourly_diagnostic_cannot_consume_or_create_prospective_evidence(tmp_path: Path) -> None:
+    from atlas20.derivatives.l107_shadow import _record_prospective_returns
+
+    index = pd.date_range('2027-01-01', periods=2, tz='UTC')
+    returns = pd.DataFrame({'arm': [0.001, 0.002]}, index=index)
+    _record_prospective_returns(returns, directory=tmp_path, now=index[-1])
+    result = _record_prospective_returns(returns, directory=tmp_path,
+                                         now=index[-1] + pd.Timedelta(days=1), gross_guard_schedule='hourly')
+    assert result.empty
+    assert sorted(p.name for p in tmp_path.iterdir()) == ['prospective_2027-01-01.json']
+
+
+@pytest.mark.parametrize('invalid', [None, True, '0.2', -1.001, float('inf')])
+def test_invalid_frozen_prospective_value_is_never_coerced_or_rewritten(tmp_path: Path, invalid: object) -> None:
+    from atlas20.derivatives.l107_shadow import _record_prospective_returns
+
+    day = pd.Timestamp('2027-01-01', tz='UTC')
+    returns = pd.DataFrame({'arm': [0.001]}, index=[day])
+    now = day + pd.Timedelta(days=1)
+    _record_prospective_returns(returns, directory=tmp_path, now=now)
+    path = tmp_path / 'prospective_2027-01-01.json'
+    record = json.loads(path.read_text())
+    record['returns']['arm'] = invalid
+    path.write_text(json.dumps(record))
+    with pytest.raises(ValueError, match='invalid prospective daily record'):
+        _record_prospective_returns(returns, directory=tmp_path, now=now)
+    assert path.read_text() == json.dumps(record)
+
+
+def _shadow_inputs(prices: pd.DataFrame) -> tuple[MarketDataBundle, CausalDailyOHLCV]:
+    volumes = pd.DataFrame(1e9, index=prices.index, columns=prices.columns)
+    market = MarketDataBundle(
+        prices, prices, prices.pct_change(fill_method=None), prices * 1e9,
+        volumes, prices.notna().cumsum(), pd.DataFrame(index=prices.columns),
+    )
+    bars = CausalDailyOHLCV("spot", prices, prices * 1.01, prices * 0.99, prices, volumes)
+    return market, bars
+
+
+@pytest.mark.parametrize("explicit_config", [True, False])
+def test_l107_dispersion_rebuilds_only_missing_prior_snapshots(explicit_config: bool) -> None:
+    dates = pd.date_range("2021-01-01", periods=465)
+    x = np.arange(len(dates))
+    prices = pd.DataFrame({
+        "bitcoin": np.cumprod(1.003 + 0.001 * np.cos(x)),
+        **{f"asset{k}": np.cumprod(1.002 + 0.001 * k + 0.001 * np.sin(x)) for k in range(7)},
+    }, index=dates)
+    prices.loc[dates[-5]:, "asset6"] *= 1.6  # large increase in dispersion
+    market, bars = _shadow_inputs(prices)
+    cfg = load_config(PROJECT_ROOT / "config/base.yaml")
+    universe = build_rebalance_universe(market, list(dates[100:]), cfg)
+    spec = replace(L107_MINCORE_SPEC, weight_tolerance=0.0)
+    short = dates[-5:]
+    sliced = universe[universe["rebalance_date"] >= short[0]]
+    reference = build_l107_mincore_targets(market, universe, dates[100:], bars, spec=spec)[0]
+    rebuilt = build_l107_mincore_targets(
+        market, sliced, short, bars, spec=spec, config=cfg if explicit_config else None,
+    )[0]
+    assert _max_schedule_abs_diff(reference, rebuilt, short) == 0.0
+    assert 0 < resolve_target_book_as_of(rebuilt, short[0])["asset6"] < 0.5
+
+    # Authoritative historical snapshots with <5 usable names yield no D1 scalar.
+    supplied = universe[(universe["universe_rank"] <= 4) | (universe["rebalance_date"] >= short[0])].copy()
+    supplied["rebalance_date"] = supplied["rebalance_date"].dt.tz_localize("UTC")
+    preserved = build_l107_mincore_targets(market, supplied, short, bars, spec=spec, config=cfg)[0]
+    assert resolve_target_book_as_of(preserved, short[0])["asset6"] > 0.5
+
+
+@pytest.mark.parametrize("leaders", [("zeta", "alpha"), ("alpha", "zeta")])
+def test_l107_equal_score_leaders_use_canonical_id(leaders: tuple[str, str]) -> None:
+    dates = pd.date_range("2024-01-01", periods=180)
+    x = np.arange(len(dates))
+    leader = np.cumprod(1.01 + 0.001 * np.cos(x))
+    prices = pd.DataFrame({"bitcoin": np.cumprod(1.003 + 0.001 * np.sin(x)),
+                           **dict.fromkeys(leaders, leader)}, index=dates)
+    market, bars = _shadow_inputs(prices)
+    universe = pd.MultiIndex.from_product(
+        [dates, prices.columns], names=["rebalance_date", "coin_id"],
+    ).to_frame(index=False)
+    targets = build_l107_mincore_targets(market, universe, dates, bars)[0]
+    assert resolve_target_book_as_of(targets, dates[-1]).index.tolist() == ["alpha"]
+
+
+def test_l107_btc_incumbent_must_clear_frontier_when_book_b_breadth_closes() -> None:
+    dates = pd.date_range("2024-01-01", periods=180)
+    x = np.arange(len(dates))
+    prices = pd.DataFrame({
+        "bitcoin": np.cumprod(1.005 + 0.001 * np.cos(x)),
+        **{f"alt{k}": np.cumprod(1.002 + 0.001 * np.sin(x)) for k in range(10)},
+    }, index=dates)
+    prices.loc[dates[-1], "alt0":"alt2"] *= 1.5
+    prices.loc[dates[-1], "alt3":] *= 0.8
+    market, bars = _shadow_inputs(prices)
+    universe = pd.MultiIndex.from_product(
+        [dates, prices.columns], names=["rebalance_date", "coin_id"],
+    ).to_frame(index=False)
+    spec = replace(L107_MINCORE_SPEC, breadth_book_a_share=0.0, top3_mean_ratios=(0.8,))
+    targets = build_l107_mincore_targets(market, universe, dates, bars, spec=spec)[0]
+    assert resolve_target_book_as_of(targets, dates[-2])["bitcoin"] > 0.0
+    assert resolve_target_book_as_of(targets, dates[-1]).empty
+    retained = build_l107_mincore_targets(
+        market, universe, dates, bars, spec=replace(spec, top3_mean_ratios=(0.1,)),
+    )[0]
+    assert resolve_target_book_as_of(retained, dates[-1])["bitcoin"] > 0.0
+
+
+@pytest.mark.parametrize("rho,keep", [(1.0, True), (1.10, False)])
+def test_book_b_btc_incumbent_must_clear_threshold_even_as_sole_leader(rho, keep) -> None:
+    dates = pd.date_range("2024-01-01", periods=180)
+    x = np.arange(len(dates))
+    prices = pd.DataFrame({
+        "bitcoin": np.cumprod(1.005 + 0.001 * np.cos(x)),
+        **{f"alt{k}": np.cumprod(1.002 + 0.001 * np.sin(x)) for k in range(10)},
+    }, index=dates)
+    prices.loc[dates[-1], "alt0":] *= 0.8
+    market, bars = _shadow_inputs(prices)
+    universe = pd.MultiIndex.from_product(
+        [dates, prices.columns], names=["rebalance_date", "coin_id"],
+    ).to_frame(index=False)
+    spec = replace(L107_MINCORE_SPEC, breadth_book_a_share=0.0, top3_mean_ratios=(rho,))
+    targets = build_l107_mincore_targets(market, universe, dates, bars, spec=spec)[0]
+    assert resolve_target_book_as_of(targets, dates[-2])["bitcoin"] > 0.0
+    assert ("bitcoin" in resolve_target_book_as_of(targets, dates[-1])) == keep
+
+
+def test_gate_checks_tail_through_expected_utc_day() -> None:
+    index = pd.date_range("2027-01-01", periods=180, tz="UTC")
+    arm = pd.Series(np.linspace(0.001, 0.002, 180), index=index)
+    reason = "incomplete_prospective_daily_coverage"
+    result = evaluate_l107_promotion_gate(arm, arm, arm, expected_end="2027-07-01")
+    assert result.status == GATE_STATUS_HOLD
+    assert reason in result.blocking_reasons
+    exact = evaluate_l107_promotion_gate(arm, arm, arm, expected_end="2027-06-30T02:00:00+08:00")
+    assert reason not in exact.blocking_reasons
+    empty = arm.iloc[:0]
+    for day, missing in [("2026-12-31", False), ("2027-01-01", True)]:
+        gate = evaluate_l107_promotion_gate(empty, empty, empty, expected_end=day)
+        assert (reason in gate.blocking_reasons) == missing
+
+
+def test_prospective_fingerprint_is_checked_before_appending(tmp_path: Path) -> None:
+    from atlas20.derivatives.l107_shadow import _record_prospective_returns
+
+    days = pd.date_range("2027-01-01", periods=3, tz="UTC")
+    frame = pd.DataFrame({"arm": [0.01, 0.02, 0.03]}, index=days)
+    _record_prospective_returns(frame, directory=tmp_path, now=days[1], strategy_fingerprint="a")
+    with pytest.raises(ValueError, match="strategy_fingerprint"):
+        _record_prospective_returns(frame, directory=tmp_path, now=days[2], strategy_fingerprint="b")
+    assert [p.name for p in tmp_path.iterdir()] == ["prospective_2027-01-01.json"]
+
+
+def test_prospective_atomic_publish(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from atlas20.derivatives.l107_shadow import _record_prospective_returns
+
+    days = pd.date_range("2027-01-01", periods=2, tz="UTC")
+    frame = pd.DataFrame({"arm": [0.01, 0.02]}, index=days)
+
+    def interrupted(source: Path, target: Path) -> None:
+        assert not target.exists()
+        assert json.loads(source.read_text())["returns"] == {"arm": 0.01}
+        raise OSError("interrupted")
+
+    monkeypatch.setattr(os, "link", interrupted)
+    with pytest.raises(OSError, match="interrupted"):
+        _record_prospective_returns(frame, directory=tmp_path, now=days[1])
+    assert not list(tmp_path.iterdir())
+
+
+def test_hourly_cli_separates_explicit_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from scripts import run_l107_dual_ohlc_shadow as cli
+
+    monkeypatch.setattr(cli, "run_l107_dual_ohlc_shadow", lambda **kwargs: kwargs["output_dir"])
+    args = ["--project-root", str(tmp_path), "--quiet", "--gross-guard-schedule", "hourly"]
+    default = tmp_path / cli.DEFAULT_OUTPUT_DIR
+    assert cli.run_from_args([*args, "--output-dir", str(default)]) == default / "hourly"
+    assert cli.run_from_args([*args, "--output-dir", "custom"]) == tmp_path / "custom"

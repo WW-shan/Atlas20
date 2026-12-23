@@ -48,22 +48,47 @@ def _selected_map(symbol_map: pd.DataFrame, coins: Iterable[str] | None) -> pd.D
     return frame.sort_values("coin_id").reset_index(drop=True)
 
 
+def mapped_candle_files(
+    raw_dir: Path, symbol_map: pd.DataFrame, *, candle_type: str,
+) -> tuple[set[Path], set[str]]:
+    """Use the same file universe for building and checking the live manifest."""
+
+    missing_columns = {"coin_id", "bitget_symbol"}.difference(symbol_map.columns)
+    if missing_columns:
+        raise ValueError(f"symbol map missing columns {sorted(missing_columns)}")
+    paths: set[Path] = set()
+    missing_symbols: set[str] = set()
+    for raw_symbol in symbol_map["bitget_symbol"].dropna():
+        symbol = str(raw_symbol).strip()
+        if not symbol or symbol.lower() in {"nan", "none"}:
+            continue
+        path = raw_dir / "candles" / f"{symbol}_{candle_type}.csv"
+        if path.is_file():
+            paths.add(path)
+        else:
+            missing_symbols.add(symbol)
+    return paths, missing_symbols
+
+
 def load_mark_candles(
     raw_dir: Path,
     symbol_map: pd.DataFrame,
     *,
     coins: Iterable[str] | None = None,
     candle_type: str = "mark",
+    include_quote_volume: bool = False,
 ) -> dict[str, pd.DataFrame]:
     """Load ``<symbol>_<candle_type>.csv`` files keyed by point-in-time coin id.
 
     A contract without a downloaded file is omitted rather than replaced with
     another asset.  Callers can compare the returned keys with the symbol map
     to report unavailable weights.  ``candle_type="market"`` loads the
-    last-price candles used for execution-price sensitivity.
+    last-price candles used for execution-price sensitivity. Requesting
+    quote volume also checks that all values are finite and non-negative.
     """
     raw_dir = Path(raw_dir)
     selected = _selected_map(symbol_map, coins)
+    columns = [*_MARK_COLUMNS, "quote_volume"] if include_quote_volume else _MARK_COLUMNS
     loaded: dict[str, pd.DataFrame] = {}
     for record in selected.to_dict("records"):
         coin_id = str(record["coin_id"])
@@ -74,23 +99,32 @@ def load_mark_candles(
         frame = pd.read_csv(path)
         if frame.empty or "open_time" not in frame.columns:
             continue
-        missing = set(_MARK_COLUMNS).difference(frame.columns)
+        missing = set(columns).difference(frame.columns)
         if missing:
             raise ValueError(f"{path}: missing mark columns {sorted(missing)}")
         open_times = _as_utc_index(frame["open_time"])
-        if all(pd.api.types.is_numeric_dtype(frame[col]) for col in _MARK_COLUMNS):
-            frame = frame.loc[:, _MARK_COLUMNS].astype(float)
+        if open_times.isna().any():
+            raise ValueError(f"{path}: invalid open_time")
+        if all(pd.api.types.is_numeric_dtype(frame[col]) for col in columns):
+            frame = frame.loc[:, columns].astype(float)
         else:
-            frame = frame.loc[:, _MARK_COLUMNS].apply(pd.to_numeric, errors="coerce")
-        frame["_open_time"] = open_times
-        if not np.isfinite(frame.loc[:, _MARK_COLUMNS].to_numpy(dtype=float)).all():
+            frame = frame.loc[:, columns].apply(pd.to_numeric, errors="coerce")
+        values = frame.to_numpy(dtype=float)
+        if not np.isfinite(values).all():
             raise ValueError(
                 f"{path}: mark values contain a missing or non-finite value"
             )
+        opening, high, low, close = values[:, :4].T
+        if ((low <= 0.0) | (high < np.maximum(opening, close))
+                | (low > np.minimum(opening, close))).any():
+            raise ValueError(f"{path}: invalid OHLC row")
+        if include_quote_volume and (frame["quote_volume"] < 0.0).any():
+            raise ValueError(f"{path}: negative quote_volume")
+        frame["_open_time"] = open_times
         frame = deduplicate_by_keys_or_raise(
             frame,
             keys=["_open_time"],
-            values=_MARK_COLUMNS,
+            values=columns,
             label=str(path),
         )
         frame.index = pd.DatetimeIndex(frame.pop("_open_time"))
@@ -142,21 +176,20 @@ def load_bitget_funding(
     raw_dir = Path(raw_dir)
     selected = _selected_map(symbol_map, coins)
     series: dict[str, pd.Series] = {}
-    for coin_id in selected["coin_id"].astype(str):
+    for coin_id, symbol in selected.itertuples(index=False, name=None):
         path = raw_dir / "funding" / f"{coin_id}.csv"
         if not path.exists():
             continue
         frame = pd.read_csv(path)
         if frame.empty or not {"funding_time", "funding_rate"}.issubset(frame.columns):
             continue
-        try:
-            index = pd.to_datetime(
-                frame["funding_time"], utc=True, format="ISO8601"
-            )
-        except (TypeError, ValueError):
-            index = pd.to_datetime(
-                frame["funding_time"], utc=True, errors="coerce"
-            )
+        if "symbol" in frame.columns:
+            symbols = frame["symbol"].fillna("").astype(str).str.strip().str.upper()
+            if not symbols.eq(symbol.strip().upper()).all():
+                raise ValueError(f"{path}: funding symbol does not match {symbol}")
+        index = pd.to_datetime(frame["funding_time"], utc=True, format="mixed", errors="coerce")
+        if index.isna().any():
+            raise ValueError(f"{path}: invalid funding_time")
         rate = pd.to_numeric(frame["funding_rate"], errors="coerce")
         if not np.isfinite(rate.to_numpy(dtype=float)).all():
             raise ValueError(f"{path}: funding contains a missing or non-finite value")

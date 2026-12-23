@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 import pandas as pd
@@ -181,3 +182,53 @@ def test_orderbook_warnings_identifies_missing_quote_without_inventing_depth() -
     warnings = orderbook_warnings({quote.symbol: quote}, [("SOLUSDT", "buy", 10.0)])
 
     assert warnings == ["SOLUSDT: no live quote available for orderbook depth check"]
+
+
+@pytest.mark.parametrize("limit", [float("nan"), float("inf"), -1.0])
+def test_quote_guard_rejects_invalid_age_limits(limit: float) -> None:
+    quotes = fetch_execution_quotes(_Session(_payload()), {"BTCUSDT"})
+    with pytest.raises(QuoteError, match="max_age_seconds"):
+        require_fresh_quotes(quotes, quotes, max_age_seconds=limit, now=quotes["BTCUSDT"].received_at)
+
+
+@pytest.mark.parametrize(
+    "bad_field", [{"observed_at": pd.NaT}, {"received_at": pd.NaT}, {"symbol": "NEARUSDT"}]
+)
+def test_quote_guard_rejects_invalid_timestamps_and_symbol_substitution(
+    bad_field: dict[str, Any],
+) -> None:
+    quote = fetch_execution_quotes(_Session(_payload()), {"BTCUSDT"})["BTCUSDT"]
+    with pytest.raises(QuoteError, match="BTCUSDT"):
+        require_fresh_quotes(
+            {"BTCUSDT": replace(quote, **bad_field)}, {"BTCUSDT"}, now=quote.received_at
+        )
+
+
+def test_quote_guard_rejects_invalid_reference_time() -> None:
+    quotes = fetch_execution_quotes(_Session(_payload()), {"BTCUSDT"})
+    with pytest.raises(QuoteError, match="reference"):
+        require_fresh_quotes(quotes, quotes, now=pd.NaT)
+
+
+def test_conflicting_tickers_do_not_overwrite_the_first_quote() -> None:
+    payload = _payload()
+    payload["data"].append(dict(payload["data"][0], lastPrice="20"))
+    with pytest.raises(QuoteError, match="duplicate.*BTCUSDT"):
+        fetch_execution_quotes(_Session(payload), {"BTCUSDT"})
+
+
+@pytest.mark.parametrize("field", ["markPrice", "lastPrice", "bid1Price", "ask1Size"])
+def test_live_ticker_fields_must_be_numbers(field: str) -> None:
+    payload = _payload()
+    payload["data"][0][field] = True
+    assert not fetch_execution_quotes(_Session(payload), {"BTCUSDT"})
+
+
+def test_exit_price_never_uses_another_contracts_ticker() -> None:
+    from atlas20.derivatives.quotes import held_position_price
+
+    quote = fetch_execution_quotes(_Session(_payload()), {"BTCUSDT"})["BTCUSDT"]
+    price, warning = held_position_price(
+        "NEARUSDT", venue_mark=5, quotes={"NEARUSDT": quote}, max_age_seconds=120, now=quote.received_at,
+    )
+    assert price == 5 and warning and "NEARUSDT" in warning

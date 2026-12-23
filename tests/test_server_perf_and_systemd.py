@@ -13,6 +13,7 @@ import sys
 import time
 
 import pandas as pd
+import pytest
 
 from atlas20.data.fast_panel_cache import (
     clear_memory_panel_cache,
@@ -117,10 +118,9 @@ def test_relocated_ops_wrappers_auto_detect_project_root_and_support_linux_utc_a
         shutil.copy2(src, dst)
         dst.chmod(0o755)
 
-    shutil.copy2(
-        PROJECT_ROOT / "scripts" / "notify_live_failure.py",
-        relocated / "scripts" / "notify_live_failure.py",
-    )
+    (relocated / "scripts/notify_live_failure.py").touch()
+    (relocated / ".venv/bin").mkdir(parents=True)
+    (relocated / ".venv/bin/python").symlink_to(sys.executable)
     (relocated / "config" / "track.env").write_text(
         "ATLAS20_TRACK_PROFILE=l106-purelong-g125-m090\n",
         encoding="utf-8",
@@ -128,8 +128,10 @@ def test_relocated_ops_wrappers_auto_detect_project_root_and_support_linux_utc_a
     (relocated / "Makefile").write_text(
         "prepare-live-l106:\n"
         '\t@printf "PREPARE_PWD=%s\\n" "$$PWD"\n'
+        '\t@printf "PREPARE_LOCK=%s\\n" "$$ATLAS20_EXECUTION_LOCK_FILE"\n'
         "execute-live-plan-l106:\n"
-        '\t@printf "EXECUTE_PWD=%s\\n" "$$PWD"\n',
+        '\t@printf "EXECUTE_PWD=%s\\n" "$$PWD"\n'
+        '\t@printf "EXECUTE_LOCK=%s\\n" "$$ATLAS20_EXECUTION_LOCK_FILE"\n',
         encoding="utf-8",
     )
     (relocated / "scripts" / "monitor_live_track.py").write_text(
@@ -147,24 +149,7 @@ def test_relocated_ops_wrappers_auto_detect_project_root_and_support_linux_utc_a
     (cfg / "bitget.env").write_text("", encoding="utf-8")
     (cfg / "telegram.env").write_text("", encoding="utf-8")
 
-    base_env = {
-        k: v
-        for k, v in os.environ.items()
-        if k
-        not in {
-            "ATLAS20_PROJECT_ROOT",
-            "ATLAS20_TRACK_PROFILE",
-            "ATLAS20_ENFORCE_SHANGHAI_TZ",
-        }
-    }
-    base_env.update(
-        {
-            "ATLAS20_CONFIG_DIR": str(cfg),
-            "ATLAS20_MONITOR_PYTHON": sys.executable,
-            "ATLAS20_PYTHON_BIN": sys.executable,
-            "ATLAS20_EXECUTION_LOCK_FILE": str(tmp_path / "relocated.lock"),
-        }
-    )
+    base_env = {"PATH": os.defpath, "HOME": str(tmp_path), "ATLAS20_CONFIG_DIR": str(cfg)}
 
     resolved_relocated = str(relocated.resolve())
     for shell in _available_shells():
@@ -174,6 +159,10 @@ def test_relocated_ops_wrappers_auto_detect_project_root_and_support_linux_utc_a
                 "ATLAS20_HOST_OS": "Linux",
                 "TZ": tz_name,
             }
+            lock = relocated / "data/derivatives_execution.lock"
+            if tz_name == "UTC":
+                lock = tmp_path / "relocated.lock"
+                linux_env["ATLAS20_EXECUTION_LOCK_FILE"] = str(lock)
             prep = subprocess.run(
                 [shell, str(relocated / "ops" / "run_derivatives_prepare.sh")],
                 cwd=tmp_path,
@@ -184,6 +173,7 @@ def test_relocated_ops_wrappers_auto_detect_project_root_and_support_linux_utc_a
             )
             assert prep.returncode == 0, f"{shell} TZ={tz_name}: {prep.stderr}"
             assert f"PREPARE_PWD={resolved_relocated}" in prep.stdout
+            assert f"PREPARE_LOCK={lock}" in prep.stdout
 
             exe = subprocess.run(
                 [shell, str(relocated / "ops" / "run_derivatives_daily.sh")],
@@ -195,6 +185,7 @@ def test_relocated_ops_wrappers_auto_detect_project_root_and_support_linux_utc_a
             )
             assert exe.returncode == 0, f"{shell} TZ={tz_name}: {exe.stderr}"
             assert f"EXECUTE_PWD={resolved_relocated}" in exe.stdout
+            assert f"EXECUTE_LOCK={lock}" in exe.stdout
 
             mon = subprocess.run(
                 [shell, str(relocated / "ops" / "run_live_monitor.sh")],
@@ -318,151 +309,249 @@ def test_systemd_units_enforce_utc_schedules_non_persistent_trades_and_single_wo
     assert dash["Install"]["WantedBy"] == "multi-user.target"
 
 
+def _fake_linux_tree(root: Path) -> None:
+    """Run the installer and status checks entirely under tmp_path."""
+    shutil.copytree(OPS_DIR / "systemd", root / "ops/systemd")
+    for script in OPS_DIR.glob("*.sh"):
+        shutil.copy2(script, root / "ops" / script.name)
+    shutil.copy2(PROJECT_ROOT / "Makefile", root / "Makefile")
+    for folder in ("secrets", "config", "mock_bin", "scripts", ".venv/bin", "enabled"):
+        (root / folder).mkdir(parents=True)
+    (root / "config/track.env").write_text(
+        "ATLAS20_TRACK_PROFILE=l106-purelong-g125-m090\n"
+    )
+    for name in ("bitget.env", "telegram.env"):
+        secret = root / "secrets" / name
+        secret.write_text(
+            "exit 93\n"
+        )  # The installer may check permissions but must never source secrets.
+        secret.chmod(0o644)
+    (root / "scripts/export_dashboard_snapshot.py").touch()
+    stubs = {
+        ".venv/bin/python": """\
+case "$1" in */scripts/export_dashboard_snapshot.py) ;; *) exit 95 ;; esac
+out="$PWD/reports/l106_live_g125_live"
+mkdir -p "$out"
+touch "$out/dashboard_snapshot.json" "$out/capital_handoff.json"
+""",
+        "mock_bin/id": 'case "$1" in -u) echo 0 ;; -un) echo root ;; *) exit 96 ;; esac\n',
+        "mock_bin/su": "exit 92\n",
+        "mock_bin/runuser": """\
+[ "$1 $2 $3" = "-u atlas --" ] || exit 97
+[ ! -f "$PWD/deny-service-user" ] || exit 98
+shift 3
+exec "$@"
+""",
+        "mock_bin/systemctl": """\
+cmd="$1"
+shift
+echo "$cmd $*" >> "$PWD/calls"
+state="$PWD/enabled"
+case "$cmd" in
+  daemon-reload|list-timers) ;;
+  show)
+    case "$2" in
+      --property=LoadState)
+        [ ! -f "$PWD/unavailable" ] || exit 2
+        case "$1" in
+          atlas20-derivatives-*.timer) [ -f "$PWD/legacy" ] && echo loaded || echo not-found ;;
+          *) echo loaded ;;
+        esac ;;
+      --property=NeedDaemonReload) [ -f "$PWD/needs-reload" ] && echo yes || echo no ;;
+      *) exit 90 ;;
+    esac ;;
+  cat)
+    cat "$PWD/units/$1"
+    if [ -f "$PWD/$1.drop-in" ]; then cat "$PWD/$1.drop-in"; fi ;;
+  enable|disable)
+    for u in "$@"; do
+      case "$u" in -*) continue ;; esac
+      if [ "$cmd" = enable ]; then touch "$state/$u"; else
+        [ ! -f "$PWD/disable-error" ] || exit 71
+        [ -f "$PWD/ignore-disable" ] || rm -f "$state/$u"
+      fi
+    done ;;
+  is-active)
+    if [ -f "$state/$1" ] && [ ! -f "$PWD/$1.inactive" ]; then echo active; else echo inactive; exit 3; fi ;;
+  is-enabled)
+    if [ -f "$state/$1" ]; then echo enabled; else echo disabled; exit 1; fi ;;
+  *) exit 91 ;;
+esac
+""",
+    }
+    for relative, body in stubs.items():
+        stub = root / relative
+        stub.write_text("#!/bin/sh\nset -eu\n" + body)
+        stub.chmod(0o755)
+
+
+def _run_linux_command(root: Path, *command: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        command,
+        cwd=root,
+        env={
+            "PATH": f"{root}/mock_bin:{os.defpath}",
+            "HOME": str(root),
+            "ATLAS20_ALLOW_NON_LINUX_INSTALL": "1",
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _simulate_install(root: Path, *options: str) -> subprocess.CompletedProcess[str]:
+    return _run_linux_command(
+        root,
+        "/bin/sh",
+        "ops/install_linux_server.sh",
+        "--config-dir",
+        str(root / "secrets"),
+        "--systemd-dir",
+        str(root / "units"),
+        "--systemctl",
+        str(root / "mock_bin/systemctl"),
+        "--service-user",
+        "atlas",
+        "--skip-venv",
+        "--skip-web-build",
+        *options,
+    )
+
+
+def _simulated_status(root: Path) -> subprocess.CompletedProcess[str]:
+    return _run_linux_command(
+        root,
+        "make",
+        "status-systemd",
+        f"SYSTEMCTL={root}/mock_bin/systemctl",
+        f"SYSTEMD_DIR={root}/units",
+    )
+
+
 def test_install_linux_server_dry_run_and_simulated_install_with_status_systemd(
     tmp_path: Path,
 ) -> None:
-    installer = OPS_DIR / "install_linux_server.sh"
+    _fake_linux_tree(tmp_path)
+    installer = tmp_path / "ops/install_linux_server.sh"
     assert os.access(installer, os.X_OK)
     for shell in _available_shells():
-        syntax = subprocess.run([shell, "-n", str(installer)], capture_output=True, text=True)
+        syntax = _run_linux_command(tmp_path, shell, "-n", str(installer))
         assert syntax.returncode == 0, syntax.stderr
 
-    # 1. Dry-run succeeds on any OS without root or systemctl.
-    dry = subprocess.run(
-        [
-            "/bin/sh",
-            str(installer),
-            "--dry-run",
-            "--project-root",
-            str(PROJECT_ROOT),
-            "--config-dir",
-            "/srv/atlas20-secrets",
-            "--service-user",
-            "ubuntu",
-        ],
-        cwd=PROJECT_ROOT,
-        check=False,
-        capture_output=True,
-        text=True,
+    dry = _simulate_install(
+        tmp_path,
+        "--dry-run",
+        "--config-dir",
+        "/srv/atlas20-secrets",
+        "--service-user",
+        "ubuntu",
     )
     assert dry.returncode == 0, dry.stderr
     assert "[DRY-RUN]" in dry.stdout
     assert "User=ubuntu" in dry.stdout
     assert "Environment=ATLAS20_CONFIG_DIR=/srv/atlas20-secrets" in dry.stdout
+    assert not (tmp_path / "calls").exists()
+    assert not (tmp_path / "units").exists()
 
-    # 2. Simulated install into tmp systemd dir + `make status-systemd` verification.
-    systemd_out = tmp_path / "systemd_system"
-    cfg_dir = tmp_path / "secrets"
-    cfg_dir.mkdir()
-    (cfg_dir / "bitget.env").write_text("KEY=1\n", encoding="utf-8")
-    (cfg_dir / "telegram.env").write_text("TOK=1\n", encoding="utf-8")
-    (cfg_dir / "bitget.env").chmod(0o644)
-
-    enabled_dir = tmp_path / "enabled_units"
-    enabled_dir.mkdir()
-    fake_systemctl = tmp_path / "fake_systemctl.sh"
-    fake_systemctl.write_text(
-        "#!/bin/sh\n"
-        "set -eu\n"
-        f"STATE={str(enabled_dir)!r}\n"
-        'cmd="$1"\n'
-        "shift\n"
-        'case "$cmd" in\n'
-        "  daemon-reload) exit 0 ;;\n"
-        "  enable)\n"
-        '    for u in "$@"; do\n'
-        '      case "$u" in -*) continue ;; esac\n'
-        '      : > "$STATE/$u"\n'
-        "    done\n"
-        "    exit 0\n"
-        "    ;;\n"
-        "  disable)\n"
-        '    for u in "$@"; do\n'
-        '      case "$u" in -*) continue ;; esac\n'
-        '      rm -f "$STATE/$u"\n'
-        "    done\n"
-        "    exit 0\n"
-        "    ;;\n"
-        "  is-enabled)\n"
-        '    if [ -f "$STATE/$1" ]; then echo "enabled"; exit 0; fi\n'
-        '    echo "disabled"; exit 1\n'
-        "    ;;\n"
-        "  list-timers) echo 'NEXT LEFT LAST PASSED UNIT ACTIVATES'; exit 0 ;;\n"
-        "  *) exit 0 ;;\n"
-        "esac\n",
-        encoding="utf-8",
-    )
-    fake_systemctl.chmod(0o755)
-
-    sim_reports = tmp_path / "sim_reports"
-    install_env = {
-        **os.environ,
-        "ATLAS20_ALLOW_NON_LINUX_INSTALL": "1",
-        "ATLAS20_REPORT_ROOT": str(sim_reports),
-    }
-    installed = subprocess.run(
-        [
-            "/bin/sh",
-            str(installer),
-            "--project-root",
-            str(PROJECT_ROOT),
-            "--config-dir",
-            str(cfg_dir),
-            "--systemd-dir",
-            str(systemd_out),
-            "--service-user",
-            "atlas",
-            "--systemctl",
-            str(fake_systemctl),
-            "--skip-venv",
-            "--skip-web-build",
-        ],
-        cwd=PROJECT_ROOT,
-        env=install_env,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    installed = _simulate_install(tmp_path)
     assert installed.returncode == 0, installed.stderr
-    assert (sim_reports / "l106_live_g125_live" / "dashboard_snapshot.json").is_file()
-    assert (sim_reports / "l106_live_g125_live" / "capital_handoff.json").is_file()
-    assert stat.S_IMODE((cfg_dir / "bitget.env").stat().st_mode) == 0o600
-    assert stat.S_IMODE((cfg_dir / "telegram.env").stat().st_mode) == 0o600
-
-    status_ok = subprocess.run(
-        [
-            "make",
-            "status-systemd",
-            f"SYSTEMCTL={fake_systemctl}",
-            f"SYSTEMD_DIR={systemd_out}",
-        ],
-        cwd=PROJECT_ROOT,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
+    for name in ("dashboard_snapshot.json", "capital_handoff.json"):
+        assert (tmp_path / "reports/l106_live_g125_live" / name).is_file()
+    for name in ("bitget.env", "telegram.env"):
+        assert stat.S_IMODE((tmp_path / "secrets" / name).stat().st_mode) == 0o600
+    status_ok = _simulated_status(tmp_path)
     assert status_ok.returncode == 0, status_ok.stderr
+    assert "disable --now atlas20-derivatives-" not in (tmp_path / "calls").read_text()
 
-    # Mutating Persistent=true on execute timer MUST make status-systemd fail closed!
-    exec_timer = systemd_out / "atlas20-execute.timer"
-    exec_timer.write_text(
-        exec_timer.read_text(encoding="utf-8").replace("Persistent=false", "Persistent=true"),
-        encoding="utf-8",
-    )
-    status_bad = subprocess.run(
-        [
-            "make",
-            "status-systemd",
-            f"SYSTEMCTL={fake_systemctl}",
-            f"SYSTEMD_DIR={systemd_out}",
-        ],
-        cwd=PROJECT_ROOT,
-        check=False,
-        capture_output=True,
-        text=True,
-    )
-    assert status_bad.returncode != 0
-    assert "[UNSAFE]" in status_bad.stderr
+
+@pytest.mark.parametrize(
+    "fault",
+    [
+        "disable-error",
+        "ignore-disable",
+        "unavailable",
+        "deny-service-user",
+        "missing-secret",
+        "missing-venv",
+        "bad-state-dir",
+        "needs-reload",
+        "duplicate",
+        "drop-in",
+    ],
+)
+def test_installer_rejects_unsafe_host_before_enabling_timers(
+    tmp_path: Path, fault: str
+) -> None:
+    _fake_linux_tree(tmp_path)
+    (tmp_path / "legacy").touch()
+    (tmp_path / "enabled/atlas20-derivatives-execute.timer").touch()
+    (tmp_path / fault).touch()
+    if fault == "missing-secret":
+        (tmp_path / "secrets/telegram.env").unlink()
+    if fault == "missing-venv":
+        (tmp_path / ".venv/bin/python").unlink()
+    if fault == "bad-state-dir":
+        (tmp_path / "data").touch()
+    if fault == "duplicate":
+        timer = tmp_path / "ops/systemd/atlas20-prepare.timer"
+        timer.write_text(timer.read_text().replace("[Timer]", "[Timer]\nOnBootSec=1s"))
+    if fault == "drop-in":
+        (tmp_path / "atlas20-execute.timer.drop-in").write_text(
+            "[Timer]\nPersistent=yes\n"
+        )
+    result = _simulate_install(tmp_path)
+    assert result.returncode != 0, result.stdout
+    assert not (tmp_path / "enabled/atlas20-execute.timer").exists()
+    if (tmp_path / "calls").exists():
+        assert "enable --now" not in (tmp_path / "calls").read_text()
+
+
+def test_installer_retires_legacy_timers_and_status_rejects_reactivation(
+    tmp_path: Path,
+) -> None:
+    _fake_linux_tree(tmp_path)
+    (tmp_path / "legacy").touch()
+    old = tmp_path / "enabled/atlas20-derivatives-prepare.timer"
+    old.touch()
+    result = _simulate_install(tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert not old.exists()
+    old.touch()
+    assert _simulated_status(tmp_path).returncode != 0
+
+
+@pytest.mark.parametrize(
+    "fault", ["inactive", "time", "persistent", "duplicate", "drop-in", "other-service"]
+)
+def test_status_detects_schedule_or_activation_drift(
+    tmp_path: Path, fault: str
+) -> None:
+    _fake_linux_tree(tmp_path)
+    installed = _simulate_install(tmp_path)
+    assert installed.returncode == 0, installed.stderr
+    timer = tmp_path / "units/atlas20-execute.timer"
+    if fault == "inactive":
+        (tmp_path / "atlas20-execute.timer.inactive").touch()
+    elif fault == "drop-in":
+        (tmp_path / "atlas20-execute.timer.drop-in").write_text(
+            "[Timer]\nOnActiveSec=2min\n"
+        )
+    else:
+        changes = {
+            "time": ("01:05:00 UTC", "01:35:00 UTC"),
+            "persistent": ("Persistent=false", "Persistent=true"),
+            "duplicate": ("[Timer]", "[Timer]\nOnCalendar=*-*-* 03:00:00 UTC"),
+            "other-service": (
+                "Unit=atlas20-execute.service",
+                "Unit=atlas20-monitor.service",
+            ),
+        }
+        timer.write_text(timer.read_text().replace(*changes[fault]))
+    status = _simulated_status(tmp_path)
+    assert status.returncode != 0
+    if fault != "inactive":
+        assert "[UNSAFE]" in status.stderr
 
 
 def test_resolve_signal_end_date_tail_seek_speed_and_zero_diff_vs_full_scan(
@@ -669,3 +758,21 @@ def test_audit_market_cap_gaps_fast_iso_filter_preserves_timezone_edge_cases(
     assert summary["passed"] is True
     assert evidence.iloc[0]["date"] == "2021-01-19"
     assert evidence.iloc[0]["status"] == "provider_zero_supply"
+
+
+def test_sparse_last_date_forces_panel_full_scan(tmp_path):
+    path = tmp_path / "tail.csv"
+    path.write_text("date,coin_id\n" + "2026-01-01,aa\n" * 40 + "2026-02-01,bb\n"
+                    + "2026-01-02,aa\n" * 200 + "2026-01-03,cc\n" * 2)
+    assert fast_panel_last_day(path, tail_bytes=100).isoformat() == "2026-02-01"
+
+
+def test_cache_copy_false_cannot_poison_subsequent_reads(tmp_path):
+    path = tmp_path / "panel.csv"
+    path.write_text("coin_id,price\nbtc,20.1\n")
+    for _ in range(3):
+        view = read_panel_cached(path, copy=False)
+        assert view.iloc[0].to_dict() == {"coin_id": "btc", "price": 20.1}
+        view["price"] = -1
+        view.loc[0, "coin_id"] = "fake"
+    assert read_panel_cached(path).iloc[0]["price"] == 20.1

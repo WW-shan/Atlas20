@@ -78,9 +78,16 @@ refresh-data: $(VENV_STAMP)
 TOP50_READINESS_STATE ?= data/top50_readiness_state.json
 TOP50_READINESS_REPORTS ?= reports/top50_data_readiness
 TOP50_READINESS_LOCK ?= data/derivatives_execution.lock
-TOP50_READINESS_LOCK_ARGS = $(if $(ATLAS20_EXECUTION_LOCK_HELD),--no-lock,--lock-file $(TOP50_READINESS_LOCK) --wait-seconds 900)
+ifeq ($(strip $(ATLAS20_EXECUTION_LOCK_HELD)),1)
+TOP50_READINESS_LOCK_ARGS = --no-lock
+else
+TOP50_READINESS_LOCK_ARGS = --lock-file $(TOP50_READINESS_LOCK) --wait-seconds 900
+endif
 
 top50-readiness: $(VENV_STAMP)
+ifeq ($(strip $(ATLAS20_EXECUTION_LOCK_HELD)),1)
+	@ATLAS20_PYTHON="$(PYTHON)" /bin/sh ops/run_derivatives_prepare.sh --verify-lock
+endif
 	$(PYTHON) scripts/run_top50_readiness.py \
 		--state-file $(TOP50_READINESS_STATE) \
 		--reports-dir $(TOP50_READINESS_REPORTS) \
@@ -102,6 +109,21 @@ top50-readiness-check: $(VENV_STAMP)
 # this target.  Keep the raw directory stable so daily downloads append to one
 # resumable cache and every live artifact points at the same identity.
 DERIVATIVES_LIVE_RAW_DIR ?= data/raw/bitget_derivatives/merged_oos_20261112
+# The frozen signal and receipt consumers use those exact input locations.
+# Reject a split cache before refreshing anything. Standalone downloads, Top50
+# diagnostics and research targets can still select their own directories.
+LIVE_INPUT_GOALS := derivatives-live derivatives-live-l106 derivatives-live-ls104 \
+	prepare-live-l106 prepare-live-ls104 derivatives-l106-signal derivatives-ls104-signal \
+	audit-data-l106 audit-data-ls104 publish-live-preparation-l106 publish-live-preparation-ls104 \
+	execute-live-plan-l106 execute-live-plan-ls104
+ifneq ($(filter $(LIVE_INPUT_GOALS),$(MAKECMDGOALS)),)
+ifneq ($(abspath $(DERIVATIVES_LIVE_RAW_DIR)),$(abspath data/raw/bitget_derivatives/merged_oos_20261112))
+$(error DERIVATIVES_LIVE_RAW_DIR must match the frozen live input data/raw/bitget_derivatives/merged_oos_20261112)
+endif
+ifneq ($(abspath $(TOP50_READINESS_REPORTS)),$(abspath reports/top50_data_readiness))
+$(error TOP50_READINESS_REPORTS must match the live READY directory reports/top50_data_readiness)
+endif
+endif
 DERIVATIVES_LIVE_MARK_WAIT_SECONDS ?= 180
 DERIVATIVES_LIVE_FUNDING_WAIT_SECONDS ?= 180
 DERIVATIVES_LIVE_MARK_POLL_SECONDS ?= 30
@@ -110,6 +132,14 @@ REFRESH_RETRY_DELAY_SECONDS ?= 240
 REFRESH_ARGS ?=
 AUDIT_REQUIRED_LEVERAGE ?= 2.0
 AUDIT_SYMBOL_OUT ?= reports/ls45_live_g125_live/venue_symbol_audit.json
+
+# Manual preparation enters the same flock as the scheduler. GNU make -n still
+# executes recursive make lines, so expand the inner recipe immediately for a
+# preview. Its non-recursive lock check and jobs are then printed, never run.
+# A variable assignment can contain 'n' too. GNU make patterns support only
+# one wildcard, so detect '=' explicitly instead of relying on %=%.
+PREPARE_FLAGS := $(firstword $(MAKEFLAGS))
+override PREPARE_INNER := $(or $(filter 1,$(ATLAS20_EXECUTION_LOCK_HELD)),$(if $(findstring =,$(PREPARE_FLAGS)),,$(findstring n,$(filter-out -%,$(PREPARE_FLAGS)))))
 
 derivatives-live-data: $(VENV_STAMP)
 	$(PYTHON) scripts/download_bitget_derivatives_data.py \
@@ -122,10 +152,39 @@ derivatives-live-data: $(VENV_STAMP)
 		--wait-for-live-mark-poll-seconds $(DERIVATIVES_LIVE_MARK_POLL_SECONDS) \
 		--execution-utc 01:05
 
+# Bare operator commands follow the same pin as the scheduled wrappers. Explicit
+# rollback targets remain available. Do not opt a bare command into late trading.
+LS45_SPEC := PR2026-11-LS45-H5-LS23-PROFITLOCK-STRONGER21
+OPERATOR_GOALS := derivatives-live execution-plan execution-plan-live execute-plan execute-plan-live \
+	audit-live audit-symbols audit-data audit-signal derivatives-signal derivatives-notify
+ifeq ($(origin ATLAS20_TRACK_PROFILE),undefined)
+LIVE_PIN = $(shell awk -F= '/^ATLAS20_TRACK_PROFILE=/ {gsub(/["\047]/, "", $$2); print $$2}' config/track.env)
+else
+LIVE_PIN = $(strip $(ATLAS20_TRACK_PROFILE))
+endif
+ifneq ($(filter $(OPERATOR_GOALS),$(MAKECMDGOALS)),)
+OPERATOR_PROFILE := $(LIVE_PIN)
+ifeq ($(OPERATOR_PROFILE),l106-purelong-g125-m090)
+OPERATOR_SUFFIX := l106
+OPERATOR_SPEC = $(L106_SPEC)
+else ifeq ($(OPERATOR_PROFILE),ls104-g175-m090)
+OPERATOR_SUFFIX := ls104
+OPERATOR_SPEC = $(LS104_SPEC)
+else ifeq ($(OPERATOR_PROFILE),ls45-g125)
+OPERATOR_SPEC = $(LS45_SPEC)
+else
+$(error Missing or invalid ATLAS20_TRACK_PROFILE in environment or config/track.env)
+endif
+endif
+
 derivatives-ls45-signal: $(VENV_STAMP)
-	$(PYTHON) scripts/run_ls45_live_signal.py
+	$(PYTHON) scripts/run_ls45_live_signal.py --track ls45-g125
 
 derivatives-live: $(VENV_STAMP)
+ifdef OPERATOR_SUFFIX
+	$(MAKE) prepare-live-$(OPERATOR_SUFFIX) ARGS=
+	$(MAKE) execute-live-plan-$(OPERATOR_SUFFIX)
+else
 	$(PYTHON) scripts/refresh_daily_data.py --config config/base.yaml --wait-seconds 300
 	$(MAKE) derivatives-live-data
 	$(MAKE) top50-readiness
@@ -134,7 +193,8 @@ derivatives-live: $(VENV_STAMP)
 	$(MAKE) audit-data
 	$(MAKE) audit-symbols
 	$(MAKE) audit-signal
-	$(PYTHON) scripts/execute_live_plan.py --live --notify --require-isolated $(ARGS)
+	$(PYTHON) scripts/execute_live_plan.py --live --notify --require-isolated --spec $(LS45_SPEC) $(GLOBAL_EXECUTION_LOCK_ARG) $(ARGS)
+endif
 
 # LS104 is the owner-approved aggressive track.  It is deliberately a
 # separate artifact/state family: LS45-G125 files are never overwritten.
@@ -156,7 +216,7 @@ LS104_EXTRA_EXEC_ARGS ?=
 AUDIT_DATA_CHAIN_ARGS ?=
 LS104_PRIOR_ORDER_REGISTRY ?= reports/ls45_live_g175_live/prior_track_order_registry.json
 LS104_ACKNOWLEDGED_RESTATEMENTS ?= reports/ls45_live_g175_live/acknowledged_restatements.json
-LS104_TRACK_PROFILE = $(if $(ATLAS20_TRACK_PROFILE),$(ATLAS20_TRACK_PROFILE),$(shell [ -r config/track.env ] && sh -c '. ./config/track.env && printf "%s" "$$ATLAS20_TRACK_PROFILE"' 2>/dev/null))
+LS104_TRACK_PROFILE = $(LIVE_PIN)
 
 
 # Rebuild the frozen LS104 ledger without downloading.  When the UTC day has
@@ -214,6 +274,7 @@ audit-market-cap-gaps: $(VENV_STAMP)
 
 audit-symbols-ls104: $(VENV_STAMP)
 	$(PYTHON) scripts/audit_venue_symbols.py \
+		--spec $(LS104_SPEC) \
 		--required-leverage 4.0 \
 		--out reports/ls45_live_g175_live/venue_symbol_audit.json
 
@@ -271,6 +332,10 @@ execute-live-plan-ls104: $(VENV_STAMP)
 # No order-placing command belongs to this target. Publication is the final
 # action, so a failed refresh, signal or audit cannot produce a valid receipt.
 prepare-live-ls104: $(VENV_STAMP)
+ifeq ($(PREPARE_INNER),)
+	ATLAS20_EXECUTION_LOCK_FILE=$(LS104_LOCK) ATLAS20_PYTHON="$(PYTHON)" MAKE="$(MAKE)" /bin/sh ops/run_derivatives_prepare.sh --manual-prepare $@
+else
+	@ATLAS20_PYTHON="$(PYTHON)" /bin/sh ops/run_derivatives_prepare.sh --verify-lock
 	$(PYTHON) scripts/refresh_daily_data.py --config config/base.yaml --wait-seconds 300 --max-attempts $(REFRESH_MAX_ATTEMPTS) --retry-delay-seconds $(REFRESH_RETRY_DELAY_SECONDS) $(REFRESH_ARGS)
 	$(MAKE) derivatives-live-data
 	$(MAKE) top50-readiness ARGS=
@@ -281,6 +346,7 @@ prepare-live-ls104: $(VENV_STAMP)
 	$(MAKE) audit-contract-specs-ls104
 	$(MAKE) audit-signal-ls104
 	$(MAKE) publish-live-preparation-ls104
+endif
 
 publish-live-preparation-ls104: $(VENV_STAMP)
 	@test -n "$(LS104_TRACK_PROFILE)" || (echo "ATLAS20_TRACK_PROFILE is required" >&2; exit 1)
@@ -305,6 +371,7 @@ L106_MINDOF_SPEC ?= PR2026-12-L106-PURELONG-MINDOF-G125-M090
 L106_MINDOF_OUTPUT_DIR ?= reports/l106_shadow_mindof_g125
 L107_MINCORE_SPEC ?= PR2026-12-L107-PURELONG-MINCORE-DUALOHLC-SHADOW
 L107_MINCORE_OUTPUT_DIR ?= reports/l107_shadow_mincore
+L107_GROSS_GUARD_SCHEDULE ?= execution_hour_only
 L106_TARGETS ?= reports/l106_live_g125/oos_targets.csv
 L106_MANIFEST ?= reports/l106_live_g125/manifest.json
 L106_STATE ?= data/l106_g125_execution_state.json
@@ -319,11 +386,20 @@ L106_PRIOR_ORDER_REGISTRY ?= reports/l106_live_g125_live/prior_track_order_regis
 L106_ACKNOWLEDGED_RESTATEMENTS ?= reports/l106_live_g125_live/acknowledged_restatements.json
 L106_KILL ?= data/l106_g125_execution.KILL
 L106_LOCK ?= data/derivatives_execution.lock
-L106_LOCK_WAIT_SECONDS ?= 60
+# Both scheduled wrappers export the path they actually opened. Keep all the
+# inner flock clients on that path, even if a track-local override is present.
+GLOBAL_EXECUTION_LOCK_ARG :=
+ifneq ($(strip $(ATLAS20_EXECUTION_LOCK_FILE)),)
+override TOP50_READINESS_LOCK := '$(subst ','"'"',$(value ATLAS20_EXECUTION_LOCK_FILE))'
+override LS104_LOCK := $(TOP50_READINESS_LOCK)
+override L106_LOCK := $(TOP50_READINESS_LOCK)
+GLOBAL_EXECUTION_LOCK_ARG := --lock-file $(TOP50_READINESS_LOCK)
+endif
+L106_LOCK_WAIT_SECONDS ?= 900
 L106_BOOTSTRAP_ARG = $(if $(wildcard $(L106_STATE)),,--bootstrap-track)
 L106_STATE_EXEC_ARG = $(if $(wildcard $(L106_STATE)),--execution-state-file $(L106_STATE),)
 L106_EXTRA_EXEC_ARGS ?=
-L106_TRACK_PROFILE = $(if $(ATLAS20_TRACK_PROFILE),$(ATLAS20_TRACK_PROFILE),$(shell [ -r config/track.env ] && sh -c '. ./config/track.env && printf "%s" "$$ATLAS20_TRACK_PROFILE"' 2>/dev/null))
+L106_TRACK_PROFILE = $(LIVE_PIN)
 L106_SIGNAL_END_DATE ?= $(shell $(PYTHON) -S scripts/resolve_signal_end_date.py --panel data/processed/panel_daily.csv --raw-dir $(DERIVATIVES_LIVE_RAW_DIR) --execution-utc 01:05 2>/dev/null || true)
 
 derivatives-l106-signal: $(VENV_STAMP)
@@ -360,6 +436,7 @@ audit-contract-specs-l106: $(VENV_STAMP)
 
 audit-symbols-l106: $(VENV_STAMP)
 	$(PYTHON) scripts/audit_venue_symbols.py \
+		--spec $(L106_SPEC) \
 		--required-leverage 4.0 \
 		--out reports/l106_live_g125_live/venue_symbol_audit.json
 
@@ -410,6 +487,10 @@ execute-live-plan-l106: $(VENV_STAMP)
 		--max-margin-utilization 0.90 $(L106_BOOTSTRAP_ARG) $(L106_EXTRA_EXEC_ARGS) $(ARGS)
 
 prepare-live-l106: $(VENV_STAMP)
+ifeq ($(PREPARE_INNER),)
+	ATLAS20_EXECUTION_LOCK_FILE=$(L106_LOCK) ATLAS20_PYTHON="$(PYTHON)" MAKE="$(MAKE)" /bin/sh ops/run_derivatives_prepare.sh --manual-prepare $@
+else
+	@ATLAS20_PYTHON="$(PYTHON)" /bin/sh ops/run_derivatives_prepare.sh --verify-lock
 	$(PYTHON) scripts/refresh_daily_data.py --config config/base.yaml --wait-seconds 300 --max-attempts $(REFRESH_MAX_ATTEMPTS) --retry-delay-seconds $(REFRESH_RETRY_DELAY_SECONDS) $(REFRESH_ARGS)
 	$(MAKE) derivatives-live-data
 	$(MAKE) top50-readiness ARGS=
@@ -420,6 +501,7 @@ prepare-live-l106: $(VENV_STAMP)
 	$(MAKE) audit-contract-specs-l106
 	$(MAKE) audit-signal-l106
 	$(MAKE) publish-live-preparation-l106
+endif
 
 publish-live-preparation-l106: $(VENV_STAMP)
 	@test -n "$(L106_TRACK_PROFILE)" || (echo "ATLAS20_TRACK_PROFILE is required" >&2; exit 1)
@@ -541,7 +623,8 @@ shadow-l107-mincore: $(VENV_STAMP)
 		--warmup-market-raw-dir data/raw/bitget_derivatives/merged_market_20261009 \
 		--top50-readiness reports/top50_data_readiness/latest_ready.json \
 		$(if $(L106_SIGNAL_END_DATE),--end-date $(L106_SIGNAL_END_DATE)) \
-		--output-dir $(L107_MINCORE_OUTPUT_DIR) $(ARGS)
+		--gross-guard-schedule $(L107_GROSS_GUARD_SCHEDULE) \
+		--output-dir "$(L107_MINCORE_OUTPUT_DIR)" $(ARGS)
 
 # Legacy L125 research refresher. The live chain above no longer calls these
 # targets; they remain only for reproducing the previous research track.
@@ -561,22 +644,22 @@ derivatives-oos: $(VENV_STAMP)
 # The sender refuses to run without an explicit --spec, so an unspecified
 # invocation can never report a rollback book while L106 is live.
 derivatives-signal: $(VENV_STAMP)
-	$(PYTHON) scripts/send_derivatives_signal.py --dry-run --spec $(or $(SIGNAL_SPEC),$(L106_SPEC))
+	$(PYTHON) scripts/send_derivatives_signal.py --dry-run --spec $(or $(SIGNAL_SPEC),$(OPERATOR_SPEC))
 
 # Live execution planning sized from the real balance (manual, dry by default).
 # EQUITY=500 make execution-plan        -> plan from a manual equity number
 # make execution-plan-live              -> read the Bitget UTA account, notify
 execution-plan: $(VENV_STAMP)
-	$(PYTHON) scripts/plan_live_execution.py --equity $(or $(EQUITY),1000)
+	$(PYTHON) scripts/plan_live_execution.py --spec $(OPERATOR_SPEC) --equity $(or $(EQUITY),1000)
 
 execution-plan-live: $(VENV_STAMP)
-	$(PYTHON) scripts/plan_live_execution.py \
-		--live --notify \
+ifdef OPERATOR_SUFFIX
+	$(MAKE) execution-plan-live-$(OPERATOR_SUFFIX)
+else
+	$(PYTHON) scripts/plan_live_execution.py --live --notify --spec $(LS45_SPEC) \
 		--execution-state-file data/ls45_g125_execution_state.json
+endif
 
-# Current LS104 read-only plan and executor dry-run.  Keep the legacy targets
-# above untouched for the LS45 fallback, but do not make an operator infer the
-# LS104 paths/limits from defaults that intentionally still describe LS45.
 execution-plan-live-ls104: $(VENV_STAMP)
 	$(PYTHON) scripts/plan_live_execution.py \
 		--live --notify \
@@ -632,10 +715,14 @@ reconcile-live-ls104: $(VENV_STAMP)
 # balance, places the orders, and reports the *venue's* fills/positions.
 # Dry run (no orders) unless --live is passed.
 execute-plan: $(VENV_STAMP)
-	$(PYTHON) scripts/execute_live_plan.py
+	$(PYTHON) scripts/execute_live_plan.py --spec $(OPERATOR_SPEC)
 
 execute-plan-live: $(VENV_STAMP)
-	$(PYTHON) scripts/execute_live_plan.py --live --notify --require-isolated $(ARGS)
+ifdef OPERATOR_SUFFIX
+	$(MAKE) execute-live-plan-$(OPERATOR_SUFFIX)
+else
+	$(PYTHON) scripts/execute_live_plan.py --live --notify --require-isolated --spec $(LS45_SPEC) $(GLOBAL_EXECUTION_LOCK_ARG) $(ARGS)
+endif
 
 # Record an external account transfer without polluting strategy PnL.
 # Usage: make record-capital-flow AMOUNT=400 NOTE='deposit'
@@ -646,20 +733,32 @@ record-capital-flow: $(VENV_STAMP)
 # Read-only end-to-end reconciliation: account identities, ledger vs venue
 # order history, book vs frozen target, and the selected profile's risk caps.
 audit-live: $(VENV_STAMP)
-	$(PYTHON) scripts/audit_live_track.py
+ifdef OPERATOR_SUFFIX
+	$(MAKE) audit-live-$(OPERATOR_SUFFIX)
+else
+	$(PYTHON) scripts/audit_live_track.py --spec $(LS45_SPEC)
+endif
 
 # Read-only full-universe capability proof: every mapped CMC asset against
-# Bitget's live v3 instruments, quotes, long/short order plans and flip plans.
+# Bitget's live v3 instruments, quotes and permitted order directions.
 audit-symbols: $(VENV_STAMP)
+ifdef OPERATOR_SUFFIX
+	$(MAKE) audit-symbols-$(OPERATOR_SUFFIX)
+else
 	$(PYTHON) scripts/audit_venue_symbols.py \
-		--required-leverage $(AUDIT_REQUIRED_LEVERAGE) \
+		--spec $(LS45_SPEC) --required-leverage $(AUDIT_REQUIRED_LEVERAGE) \
 		--out $(AUDIT_SYMBOL_OUT)
+endif
 
 # Fail-closed reliability audit for the CMC panel, symbol map, contracts,
 # Bitget marks and funding. The daily wrapper runs this after the signal book
 # is rebuilt and before the executor can place an order.
 audit-data: $(VENV_STAMP)
+ifdef OPERATOR_SUFFIX
+	$(MAKE) audit-data-$(OPERATOR_SUFFIX)
+else
 	$(PYTHON) scripts/audit_derivatives_data.py
+endif
 
 # Full provider-to-panel audit for the daily live chain.  The derivatives
 # audit above checks the execution inputs; this target additionally proves the
@@ -671,7 +770,11 @@ audit-data-chain: $(VENV_STAMP)
 # Prove the live target book is the same computation as the reviewed
 # backtest (rebuild both, compare every overlapping target event).
 audit-signal: $(VENV_STAMP)
+ifdef OPERATOR_SUFFIX
+	$(MAKE) audit-signal-$(OPERATOR_SUFFIX)
+else
 	$(PYTHON) scripts/audit_signal_equivalence.py
+endif
 
 # macOS only: make the launchd logs append-only so cleanup tools cannot delete
 # them. The com.atlas20.protect-live-logs agent reruns this at login and every
@@ -765,6 +868,9 @@ install-systemd:
 
 status-systemd:
 	@status_ok=1; \
+	SYSTEMCTL="$(SYSTEMCTL)"; \
+	. ./ops/systemd_checks.sh; \
+	atlas20_check_legacy_timers check || status_ok=0; \
 	for unit in $(SYSTEMD_UNITS); do \
 		dest="$(SYSTEMD_DIR)/$$unit"; \
 		if [ ! -f "$$dest" ]; then \
@@ -773,17 +879,17 @@ status-systemd:
 			continue; \
 		fi; \
 		case "$$unit" in \
-			atlas20-prepare.timer|atlas20-execute.timer) \
-				grep -Fqx "Persistent=false" "$$dest" || { echo "[UNSAFE] $$dest must have Persistent=false" >&2; status_ok=0; }; \
-				;; \
-		esac; \
-		case "$$unit" in \
 			*.timer) \
-				if state=$$("$(SYSTEMCTL)" is-enabled "$$unit" 2>&1); then \
-					echo "[OK] $$unit ($$state)"; \
-				else \
+				if ! atlas20_check_timer_schedule "$$unit" < "$$dest" || ! atlas20_check_loaded_timer "$$unit"; then \
+					status_ok=0; \
+				elif ! state=$$("$(SYSTEMCTL)" is-enabled "$$unit" 2>&1) || [ "$$state" != enabled ]; then \
 					echo "[DISABLED] $$unit ($$state)" >&2; \
 					status_ok=0; \
+				elif ! active=$$("$(SYSTEMCTL)" is-active "$$unit" 2>&1) || [ "$$active" != active ]; then \
+					echo "[INACTIVE] $$unit ($$active)" >&2; \
+					status_ok=0; \
+				else \
+					echo "[OK] $$unit ($$state, $$active)"; \
 				fi; \
 				;; \
 			atlas20-dashboard.service) \
@@ -805,7 +911,7 @@ status-systemd:
 	test "$$status_ok" = "1"
 
 derivatives-notify: $(VENV_STAMP)
-	$(PYTHON) scripts/send_derivatives_signal.py --spec $(or $(SIGNAL_SPEC),$(L106_SPEC))
+	$(PYTHON) scripts/send_derivatives_signal.py --spec $(or $(SIGNAL_SPEC),$(OPERATOR_SPEC))
 
 clean:
 	rm -rf .pytest_cache .mypy_cache apps/web/node_modules apps/web/dist

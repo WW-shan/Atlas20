@@ -95,6 +95,7 @@ done
 
 PROJECT_ROOT="$(CDPATH= cd -- "$PROJECT_ROOT" && pwd)"
 UNIT_SRC_DIR="$PROJECT_ROOT/ops/systemd"
+. "$PROJECT_ROOT/ops/systemd_checks.sh"
 
 CANONICAL_UNITS="
 atlas20-prepare.service
@@ -143,26 +144,9 @@ require_line() {
   fi
 }
 
-forbid_line() {
-  file_path="$1"
-  forbidden="$2"
-  if grep -Fqx "$forbidden" "$file_path"; then
-    echo "safety gate failed in $file_path: forbidden setting '$forbidden'" >&2
-    exit 1
-  fi
-}
-
-# Critical trading schedule invariants: UTC clocks + Persistent=false on prepare & execute!
-require_line "$UNIT_SRC_DIR/atlas20-prepare.timer" "OnCalendar=*-*-* 00:18:00 UTC"
-require_line "$UNIT_SRC_DIR/atlas20-prepare.timer" "Persistent=false"
-forbid_line "$UNIT_SRC_DIR/atlas20-prepare.timer" "Persistent=true"
-
-require_line "$UNIT_SRC_DIR/atlas20-execute.timer" "OnCalendar=*-*-* 01:05:00 UTC"
-require_line "$UNIT_SRC_DIR/atlas20-execute.timer" "Persistent=false"
-forbid_line "$UNIT_SRC_DIR/atlas20-execute.timer" "Persistent=true"
-
-require_line "$UNIT_SRC_DIR/atlas20-monitor.timer" "OnCalendar=*-*-* 11:00:00 UTC"
-require_line "$UNIT_SRC_DIR/atlas20-monitor.timer" "Persistent=true"
+for timer in atlas20-prepare.timer atlas20-execute.timer atlas20-monitor.timer; do
+  atlas20_check_timer_schedule "$timer" < "$UNIT_SRC_DIR/$timer"
+done
 
 require_line "$UNIT_SRC_DIR/atlas20-prepare.service" "Nice=10"
 require_line "$UNIT_SRC_DIR/atlas20-prepare.service" "CPUWeight=25"
@@ -213,13 +197,14 @@ fi
 
 # 2. Ensure credentials directory exists with strict permissions (0700 / 0600).
 mkdir -p "$CONFIG_DIR"
-chmod 700 "$CONFIG_DIR" 2>/dev/null || true
+chmod 700 "$CONFIG_DIR"
 for secret_name in bitget.env telegram.env dashboard.env; do
   secret_file="$CONFIG_DIR/$secret_name"
   if [ -f "$secret_file" ]; then
     chmod 600 "$secret_file"
   elif [ "$secret_name" != "dashboard.env" ]; then
-    echo "[WARN] credential file not found yet: $secret_file (populate before first timer run)" >&2
+    echo "required credential file missing: $secret_file" >&2
+    exit 1
   fi
 done
 
@@ -247,6 +232,44 @@ elif [ "$ENABLE_DASHBOARD" = "0" ]; then
   echo "[INFO] standalone :8788 web disabled by default (zero-RAM snapshot mode; pass --enable-standalone-web to opt in)"
 fi
 
+# The wrappers source both env files as the service user. A successful read
+# by the root installer (or systemd EnvironmentFile) would not prove access.
+run_as_service_user() {
+  if [ -z "$SERVICE_USER" ] || [ "$(id -un)" = "$SERVICE_USER" ]; then
+    "$@"
+  else
+    runuser -u "$SERVICE_USER" -- "$@"
+  fi
+}
+
+if ! run_as_service_user /bin/sh -ec '
+  cd "$1"
+  for file in "$2/bitget.env" "$2/telegram.env" config/track.env Makefile; do
+    if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+      echo "service user cannot read $file" >&2
+      exit 1
+    fi
+  done
+  if [ ! -f .venv/bin/python ] || [ ! -x .venv/bin/python ]; then
+    echo "service user cannot execute .venv/bin/python" >&2
+    exit 1
+  fi
+  for dir in data reports data/processed data/raw reports/top50_data_readiness \
+      reports/l106_live_g125 reports/l106_live_g125_live; do
+    if [ ! -e "$dir" ]; then
+      case "$dir" in */*) continue ;; esac
+      dir=.
+    fi
+    if [ ! -d "$dir" ] || [ ! -x "$dir" ] || [ ! -w "$dir" ]; then
+      echo "service user cannot write to $dir" >&2
+      exit 1
+    fi
+  done
+' sh "$PROJECT_ROOT" "$CONFIG_DIR"; then
+  echo "service-user preflight failed for $SERVICE_USER. Verify ownership and access before installing timers." >&2
+  exit 1
+fi
+
 # 5. Install rendered systemd units atomically (0644).
 mkdir -p "$SYSTEMD_DIR"
 for unit in $CANONICAL_UNITS; do
@@ -258,12 +281,11 @@ for unit in $CANONICAL_UNITS; do
   echo "installed $dest"
 done
 
-# Retire any legacy duplicate timer names before enabling canonical timers.
-for legacy_timer in atlas20-derivatives-prepare.timer atlas20-derivatives-execute.timer; do
-  "$SYSTEMCTL" disable --now "$legacy_timer" >/dev/null 2>&1 || true
-done
-
 "$SYSTEMCTL" daemon-reload
+for timer in atlas20-prepare.timer atlas20-execute.timer atlas20-monitor.timer; do
+  atlas20_check_loaded_timer "$timer"
+done
+atlas20_check_legacy_timers retire
 "$SYSTEMCTL" enable --now atlas20-prepare.timer atlas20-execute.timer atlas20-monitor.timer
 if [ "$ENABLE_DASHBOARD" = "1" ]; then
   "$SYSTEMCTL" enable --now atlas20-dashboard.service
@@ -273,15 +295,8 @@ fi
 
 # 6. Export initial dashboard_snapshot.json & capital_handoff.json so unified :8787 has immediate telemetry.
 EXPORT_PYTHON="$PROJECT_ROOT/.venv/bin/python"
-if [ ! -x "$EXPORT_PYTHON" ]; then
-  EXPORT_PYTHON="$(command -v python3 || echo python3)"
-fi
 if [ "${ATLAS20_SKIP_SNAPSHOT_EXPORT:-0}" != "1" ] && { [ -z "${PYTEST_CURRENT_TEST:-}" ] || [ ! -e "$PROJECT_ROOT/.git" ] || [ -n "${ATLAS20_REPORT_ROOT:-}" ]; } && [ -f "$PROJECT_ROOT/scripts/export_dashboard_snapshot.py" ] && [ -x "$EXPORT_PYTHON" ]; then
-  if [ "$(id -u)" = "0" ] && [ -n "$SERVICE_USER" ] && command -v su >/dev/null 2>&1; then
-    su -s /bin/sh "$SERVICE_USER" -c "\"$EXPORT_PYTHON\" \"$PROJECT_ROOT/scripts/export_dashboard_snapshot.py\" --project-root \"$PROJECT_ROOT\"" || true
-  else
-    "$EXPORT_PYTHON" "$PROJECT_ROOT/scripts/export_dashboard_snapshot.py" --project-root "$PROJECT_ROOT" || true
-  fi
+  run_as_service_user "$EXPORT_PYTHON" "$PROJECT_ROOT/scripts/export_dashboard_snapshot.py" --project-root "$PROJECT_ROOT" || true
 fi
 
 echo "Atlas20 systemd timers & snapshot bridge installed cleanly:"

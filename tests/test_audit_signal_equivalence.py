@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pandas as pd
 import pytest
 
+from atlas20.derivatives.live_chain import LIVE_TRACK_PROFILES
 from scripts.audit_signal_equivalence import (
     _compare_target_ledgers,
     _execution_state_restatement_issues,
@@ -34,7 +37,7 @@ def test_manifest_execution_model_requires_market_fills() -> None:
         "execution_price_model": "market_1h_open_floor",
         "fill_price_source": "bitget_market_1h_open",
         "fill_downgrade_count": 0,
-        "market_fill_fingerprint": "sha256:market",
+        "market_fill_fingerprint": "sha256:" + "a" * 64,
     }
 
     assert _manifest_execution_model_issues(manifest) == []
@@ -45,6 +48,42 @@ def test_manifest_execution_model_requires_market_fills() -> None:
 
     assert any("fill_price_source" in issue for issue in issues)
     assert any("execution_price_model" in issue for issue in issues)
+
+
+@pytest.mark.parametrize("track", list(LIVE_TRACK_PROFILES))
+def test_execution_model_uses_the_selected_profile_and_its_fingerprint(track: str) -> None:
+    profile = LIVE_TRACK_PROFILES[track]
+    mark = track == "ls45-g125"
+    fingerprint = "warmup_data_fingerprint" if mark else "market_fill_fingerprint"
+    manifest = {
+        **profile.manifest_top_level, "tracked_spec": profile.spec, "live_parity": True,
+        fingerprint: "sha256:" + "b" * 64, "fill_downgrade_count": 0, "stop_event_count": 0,
+    }
+
+    def issues(**overrides: object) -> list[str]:
+        return _manifest_execution_model_issues({**manifest, **overrides}, profile=profile)
+
+    assert issues() == []
+    for bad in (None, "", "sha256:", "sha256:bad", "sha256:" + "z" * 64):
+        assert any(fingerprint in issue for issue in issues(**{fingerprint: bad}))
+    if mark:
+        assert issues(fill_price_source="bitget_mark_1h_open") == []
+        assert issues(fill_price_source="bitget_market_1h_open")
+        assert issues(execution_price_model="market_1h_open_floor")
+        assert issues(execution_price_model="mark_1h_open_ceil")
+    else:
+        assert issues(fill_price_source=None)
+        assert issues(fill_price_source="bitget_mark_1h_open")
+        assert issues(execution_price_model="mark_1h_open_floor")
+        assert issues(execution_price_model="market_1h_open_ceil")
+    assert issues(live_parity=False)
+    assert issues(fill_downgrade_count=1)
+    assert issues(stop_event_count=-1)
+    assert issues(stop_event_count=1, stop_fill_model=None)
+    invalid_counts: tuple[object, ...] = (False, None, [], {}, "", 0.5)
+    for invalid_count in invalid_counts:
+        assert issues(fill_downgrade_count=invalid_count)
+        assert issues(stop_event_count=invalid_count)
 
 
 def test_signal_equivalence_accepts_an_identical_signed_ledger() -> None:
@@ -61,8 +100,10 @@ def test_signal_equivalence_rejects_a_changed_short_weight() -> None:
 
     assert result["passed"] is False
     assert result["differing_rows"] == 1
-    assert result["differences"][0]["asset"] == "ethereum"
-    assert result["differences"][0]["max_weight_delta"] == pytest.approx(0.05)
+    differences = result["differences"]
+    assert isinstance(differences, list)
+    assert differences[0]["asset"] == "ethereum"
+    assert differences[0]["max_weight_delta"] == pytest.approx(0.05)
 
 
 def test_signal_equivalence_rejects_a_non_finite_frozen_weight() -> None:
@@ -305,7 +346,7 @@ def test_latest_action_execution_rejects_a_later_trade() -> None:
 
 
 def test_signal_replay_uses_the_archived_ready_universe_from_the_manifest(
-    tmp_path,
+    tmp_path: Path,
 ) -> None:
     ready = tmp_path / "reports" / "top50_data_readiness" / "ready" / "2026-11-13.json"
     ready.parent.mkdir(parents=True)
@@ -333,7 +374,7 @@ def test_ls104_signal_replay_requires_a_pinned_ready_universe() -> None:
         _manifest_readiness_pin({}, end_date="2026-11-13", project_root=".")
 
 
-def _state_with_runs(*keys: str) -> dict:
+def _state_with_runs(*keys: str) -> dict[str, object]:
     return {
         "last_status": "ok",
         "runs": [{"key": key, "status": "ok"} for key in keys],
@@ -413,3 +454,44 @@ def test_signal_equivalence_ignores_other_tracks_and_bad_keys() -> None:
 
     assert issues == []
     assert notes == []
+
+
+def test_signal_equivalence_rejects_duplicate_signal_asset_rows() -> None:
+    ledger = _ledger()
+    with pytest.raises(ValueError, match="duplicate"):
+        _compare_target_ledgers(pd.concat([ledger, ledger]), ledger)
+
+
+def test_latest_decrease_matches_a_partial_reduce_without_a_new_position_entry() -> None:
+    frozen = _ledger()
+    frozen.loc[0, "action"] = "DECREASE"
+    frozen.loc[0, "change_weight"] = 0.125
+    trades = pd.DataFrame([{"timestamp": "2026-11-07 03:00:00+00:00", "asset": "ethereum",
+                           "side": "short", "action": "reduce"}])
+    assert _latest_action_execution_issues(frozen, trades, pd.DataFrame()) == []
+
+
+def test_replay_can_defer_only_the_known_unpublished_final_signal() -> None:
+    earlier = _ledger()
+    final = _ledger()
+    final.loc[0, "signal_date"] = "2026-11-07 00:00:00+00:00"
+    final.loc[0, "execution_hint"] = "2026-11-08 01:05:00+00:00"
+    both = pd.concat([earlier, final], ignore_index=True)
+    empty = pd.DataFrame()
+    assert _latest_action_execution_issues(final, empty, empty, deferred_signal_date="2026-11-07") == []
+    issues = _latest_action_execution_issues(both, empty, empty, deferred_signal_date="2026-11-07")
+    assert any("2026-11-07 03:00" in issue for issue in issues)
+
+
+def test_mark_only_rollback_does_not_claim_market_parity() -> None:
+    profile = LIVE_TRACK_PROFILES["ls45-g125"]
+    manifest = {
+        "execution_price_model": "mark_1h_open_floor",
+        "fill_price_source": "bitget_mark_1h_open",
+        "warmup_data_fingerprint": "sha256:" + "a" * 64,
+        "live_parity": True,
+    }
+    assert not _manifest_execution_model_issues(manifest, profile=profile)
+    assert _manifest_execution_model_issues(manifest)
+    manifest["fill_price_source"] = "bitget_market_1h_open"
+    assert _manifest_execution_model_issues(manifest, profile=profile)

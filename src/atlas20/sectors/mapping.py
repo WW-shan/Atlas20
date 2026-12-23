@@ -15,13 +15,16 @@ class SectorResolver:
 
     def resolve_coin_sector(self, coin_id: str, name: str, categories: list[str] | None = None) -> str:
         coin_key = coin_id.lower()
-        if coin_key in {key.lower(): value for key, value in self.sector_config.manual_overrides.items()}:
-            manual = {key.lower(): value for key, value in self.sector_config.manual_overrides.items()}
+        manual: dict[str, str] = {
+            key.lower(): value for key, value in self.sector_config.manual_overrides.items()
+        }
+        if coin_key in manual:
             return manual[coin_key]
 
         name_lower = name.lower()
         category_values = [str(value).lower() for value in (categories or [])]
 
+        sector: str
         for sector, keywords in self.sector_config.category_keyword_rules.items():
             if any(keyword.lower() in category for category in category_values for keyword in keywords):
                 return sector
@@ -30,7 +33,8 @@ class SectorResolver:
             if any(keyword.lower() in name_lower for keyword in keywords):
                 return sector
 
-        return self.sector_config.default_sector
+        default: str = self.sector_config.default_sector
+        return default
 
 
 def resolve_sector_map(config: ResearchConfig, sector_config: SectorConfig) -> SectorResolver:

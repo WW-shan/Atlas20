@@ -17,12 +17,13 @@ import math
 from pathlib import Path
 
 import numpy as np
+from numpy.typing import NDArray
 import pandas as pd
 
 STANDARD_FUNDING_INTERVALS_HOURS: frozenset[float] = frozenset({1.0, 2.0, 4.0, 8.0})
 _MIN_HISTORICAL_REGIME_GAPS = 2
 _SNAPSHOT_INTERVALS_CACHE: dict[
-    tuple[str, tuple[tuple[str, int, int, int], ...]],
+    tuple[str, tuple[tuple[str, int, int, int, int], ...]],
     dict[str, frozenset[float]],
 ] = {}
 
@@ -100,7 +101,7 @@ def load_snapshot_funding_intervals(raw_dir: Path) -> dict[str, set[float]]:
     if snapshot_dir.is_dir():
         paths.extend(sorted(snapshot_dir.glob("contracts_*.json")))
 
-    sig_items: list[tuple[str, int, int, int]] = []
+    sig_items: list[tuple[str, int, int, int, int]] = []
     valid_paths: list[Path] = []
     for path in paths:
         try:
@@ -108,7 +109,7 @@ def load_snapshot_funding_intervals(raw_dir: Path) -> dict[str, set[float]]:
         except OSError:
             continue
         valid_paths.append(path)
-        sig_items.append((str(path.resolve()), st.st_size, st.st_mtime_ns, st.st_ino))
+        sig_items.append((str(path.resolve()), st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino))
 
     cache_key = (str(raw_path.resolve()), tuple(sig_items))
     cached = _SNAPSHOT_INTERVALS_CACHE.get(cache_key)
@@ -152,49 +153,6 @@ def _match_interval(gap_hours: float, candidates: Iterable[float], *, tol: float
             best = candidate
             best_diff = diff
     return best
-
-
-def _build_segments(
-    times: pd.DatetimeIndex,
-    gaps: list[float],
-    allowed: tuple[float, ...],
-    *,
-    tol: float = 0.25,
-) -> tuple[list[CadenceSegment], list[float]]:
-    segments: list[CadenceSegment] = []
-    off_cadence: list[float] = []
-    for index, gap in enumerate(gaps):
-        if not math.isfinite(gap) or gap <= 0.0:
-            off_cadence.append(float(gap))
-            continue
-        matched = _match_interval(gap, allowed, tol=tol)
-        if matched is None:
-            off_cadence.append(float(gap))
-            continue
-        start_ts = pd.Timestamp(times[index])
-        end_ts = pd.Timestamp(times[index + 1])
-        if (
-            segments
-            and math.isclose(segments[-1].interval_hours, matched, abs_tol=1e-9)
-            and segments[-1].end == start_ts
-        ):
-            prev = segments[-1]
-            segments[-1] = CadenceSegment(
-                interval_hours=prev.interval_hours,
-                gap_count=prev.gap_count + 1,
-                start=prev.start,
-                end=end_ts,
-            )
-        else:
-            segments.append(
-                CadenceSegment(
-                    interval_hours=matched,
-                    gap_count=1,
-                    start=start_ts,
-                    end=end_ts,
-                )
-            )
-    return segments, off_cadence
 
 
 def _tail_missing_settlements(
@@ -287,7 +245,7 @@ def analyze_funding_cadence(
         off_mask = np.abs(ratios - np.round(ratios)) > 1e-9
         off_grid = tuple(float(gap) for gap in gaps_arr[off_mask])
     else:
-        ok_any = np.zeros(len(gaps_arr), dtype=bool)
+        ok_any: NDArray[np.bool_] = np.zeros(len(gaps_arr), dtype=bool)
         for candidate in allowed:
             ratios = gaps_arr / candidate
             ok_any |= np.abs(ratios - np.round(ratios)) <= 1e-9
@@ -297,7 +255,7 @@ def analyze_funding_cadence(
     observed_interval: float | None = None
     if valid_pos.size > 0:
         mins = np.rint(valid_pos * 60.0).astype(np.int64)
-        observed_minutes = int(np.gcd.reduce(np.abs(mins)))
+        observed_minutes = math.gcd(*mins.tolist())
         if observed_minutes > 0:
             observed_interval = observed_minutes / 60.0
 
@@ -406,7 +364,7 @@ def analyze_funding_cadence(
         rec_idx = int(np.searchsorted(ns_unique[:-1], cutoff_ns, side="left"))
         if rec_idx < len(gaps_arr):
             rec_gaps = gaps_arr[rec_idx:]
-            recent_largest_gap = float(rec_gaps.max())
+            recent_largest_gap = float(np.max(rec_gaps))
             if not multi_regime_allowed:
                 recent_allowed_max = declared
                 recent_gap_ok = recent_largest_gap <= declared + 0.01
@@ -501,47 +459,26 @@ def effective_historical_interval_hours(
     *,
     declared_interval_hours: float,
 ) -> float:
-    """Return the active funding interval at ``times[position]``.
+    """Return the funding interval ending at the settlement indexed by position.
 
-    At the live tail (no subsequent settlement observed yet) this always
-    returns ``declared_interval_hours``.  Inside historical data, if
-    ``times[position]`` sits inside a contiguous standard-cadence regime (at
-    least two consecutive identical standard gaps, such as BTWUSDT's 723 x 4h
-    history before switching to 1h), that regime's cadence is returned so a
-    later cadence tightening does not falsely flag earlier settlements as gaps.
-    An isolated missing settlement (e.g. a single 8h gap inside a 4h series)
-    still falls back to ``declared_interval_hours`` and is caught as a gap.
+    Two completed standard gaps establish the historical cadence. At a
+    loosening the enclosing gap can confirm the declared cadence immediately.
     """
-
     declared = float(declared_interval_hours)
-    if position < 0 or position + 1 >= len(times):
+    if position < 1 or position >= len(times):
         return declared
-    next_gap = (
-        pd.Timestamp(times[position + 1]) - pd.Timestamp(times[position])
-    ).total_seconds() / 3600.0
-    matched = _match_interval(next_gap, STANDARD_FUNDING_INTERVALS_HOURS, tol=0.05)
+    gap = (times[position] - times[position - 1]).total_seconds() / 3600.0
+    if math.isclose(gap, declared, abs_tol=0.05):
+        return declared
+    matched = _match_interval(gap, STANDARD_FUNDING_INTERVALS_HOURS, tol=0.05)
     if matched is None:
         return declared
-    if math.isclose(matched, declared, abs_tol=0.05):
+    if position == 1:
+        return matched if matched > declared else declared
+    previous = (times[position - 1] - times[position - 2]).total_seconds() / 3600.0
+    if not math.isclose(previous, matched, abs_tol=0.05):
         return declared
-    # Require at least one adjacent gap of the exact same standard cadence so a
-    # single missed settlement (e.g. one 8h hole in a 4h series) is never
-    # mistaken for a historical cadence regime.
-    matches_prev = False
-    if position > 0:
-        prev_gap = (
-            pd.Timestamp(times[position]) - pd.Timestamp(times[position - 1])
-        ).total_seconds() / 3600.0
-        matches_prev = math.isclose(prev_gap, matched, abs_tol=0.05)
-    matches_following = False
-    if position + 2 < len(times):
-        following_gap = (
-            pd.Timestamp(times[position + 2]) - pd.Timestamp(times[position + 1])
-        ).total_seconds() / 3600.0
-        matches_following = math.isclose(following_gap, matched, abs_tol=0.05)
-    if matches_prev or matches_following:
-        return matched
-    return declared
+    return matched
 
 
 __all__ = [

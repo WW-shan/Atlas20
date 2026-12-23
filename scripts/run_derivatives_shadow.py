@@ -35,10 +35,11 @@ for path in (PROJECT_ROOT, SRC_DIR):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from atlas20.derivatives.data import load_mark_candles  # noqa: E402
+from atlas20.derivatives.data import load_mark_candles, mapped_candle_files  # noqa: E402
 from atlas20.derivatives.engine import (  # noqa: E402
     DerivativeBacktestConfig,
     run_derivative_backtest,
+    targets_in_execution_window as _targets_executing_after,
 )
 from atlas20.derivatives.execution import ContractSpec  # noqa: E402
 from atlas20.derivatives.data_audit import audit_derivatives_data  # noqa: E402
@@ -47,6 +48,7 @@ from atlas20.derivatives.live_chain import (  # noqa: E402
     L106_PURELONG_G125_M090_SPEC,
     L106_PURELONG_MINDOF_G125_M090_FROZEN_CONFIG,
     L106_PURELONG_MINDOF_G125_M090_SPEC,
+    LS45_G125_SPEC,
     LS104_G175_M090_SPEC,
     file_sha256,
 )
@@ -57,6 +59,18 @@ from atlas20.derivatives.signals import (  # noqa: E402
     normalize_funding_rates_to_daily_carry,
     scale_long_targets,
 )
+from atlas20.derivatives.signal_history import (
+    check_history_window,
+    mark_history_commitment,
+    signal_mark_inputs,
+)
+from atlas20.derivatives.target_events import (
+    TARGET_COLUMNS as _TARGET_COLUMNS,
+    append_target_rows,
+    join_target_events,
+    normalize_target_events as _normalized_target_event_frame,
+    read_committed_targets,
+)
 from atlas20.derivatives.top50_readiness import (
     SelectionMember,  # noqa: E402
     ReadyTop20,
@@ -64,7 +78,7 @@ from atlas20.derivatives.top50_readiness import (
     load_ready_top20_history,
 )
 from atlas20.config import load_config  # noqa: E402
-from atlas20.logging_utils import configure_logging, ensure_dir  # noqa: E402
+from atlas20.logging_utils import atomic_write_text, configure_logging, ensure_dir  # noqa: E402
 from atlas20.reporting.report import dataframe_to_markdown  # noqa: E402
 
 from scripts.run_derivatives_backtest import (  # noqa: E402
@@ -154,17 +168,6 @@ TRIAL_CHOICES = (
     L106_SMOOTH_CANDIDATE_ID,
     L106_MINDOF_CANDIDATE_ID,
 )
-_TARGET_COLUMNS = [
-    "signal_date",
-    "execution_hint",
-    "asset",
-    "side",
-    "target_weight",
-    "target_notional_per_1k",
-    "change_weight",
-    "change_notional_per_1k",
-    "action",
-]
 
 
 def _as_utc(value: object) -> pd.Timestamp:
@@ -205,32 +208,6 @@ def _execution_price_model(snap: str) -> str:
     return f"mark_1h_open_{snap}"
 
 
-def _targets_executing_after(
-    targets: Mapping[pd.Timestamp, pd.Series],
-    start: pd.Timestamp,
-    *,
-    execution_hour: int = 1,
-    execution_minute: int = 5,
-) -> dict[pd.Timestamp, pd.Series]:
-    """Keep signals whose T+1 fill falls inside the requested OOS window.
-
-    The engine filters by normalized execution time.  Filtering by signal date
-    instead would omit the carry-in signal from the previous day even though
-    its configured T+1 fill is the first trade in the window.
-    """
-    start = _as_utc(start)
-    return {
-        _as_utc(signal): target
-        for signal, target in targets.items()
-        if _execution_hint(
-            signal,
-            execution_hour=execution_hour,
-            execution_minute=execution_minute,
-        )
-        >= start
-    }
-
-
 def resolve_auxiliary_data_path(config_path: str, relative: str) -> Path:
     """Resolve research inputs from the selected config, not the caller's cwd."""
 
@@ -262,6 +239,7 @@ def _shadow_targets(
     capital: float = 1000.0,
     execution_hour: int = 1,
     execution_minute: int = 5,
+    cash_placeholder_date: str | None = None,
 ) -> pd.DataFrame:
     """Return a signed target ledger without losing short-side information.
 
@@ -327,9 +305,16 @@ def _shadow_targets(
             )
         previous = target
 
-    if not rows and targets:
-        latest_signal = max(_as_utc(raw_signal) for raw_signal in targets)
-        rows.append(
+    if cash_placeholder_date or (not rows and targets):
+        # An all-cash first publication has a synthetic HOLD. Reconstruct it
+        # from its original empty signal, even after a later OPEN is added.
+        if cash_placeholder_date:
+            latest_signal = _as_utc(cash_placeholder_date)
+            if latest_signal not in targets or (rows and _as_utc(rows[0]["signal_date"]) <= latest_signal):
+                raise ValueError("historical cash placeholder was restated")
+        else:
+            latest_signal = max(_as_utc(raw_signal) for raw_signal in targets)
+        rows.insert(0,
             {
                 "signal_date": latest_signal,
                 "execution_hint": _execution_hint(
@@ -433,24 +418,7 @@ def _candle_tree_provenance(
     """
 
     raw_dir = Path(raw_dir)
-    paths: set[Path] = set()
-    missing_symbols: set[str] = set()
-    required = {"coin_id", "bitget_symbol"}
-    missing_columns = required.difference(symbol_map.columns)
-    if missing_columns:
-        raise ValueError(f"symbol map missing columns {sorted(missing_columns)}")
-    for record in symbol_map.to_dict("records"):
-        raw_symbol = record.get("bitget_symbol")
-        if pd.isna(raw_symbol):
-            continue
-        symbol = str(raw_symbol).strip()
-        if not symbol or symbol.lower() in {"nan", "none"}:
-            continue
-        path = raw_dir / "candles" / f"{symbol}_{candle_type}.csv"
-        if path.is_file():
-            paths.add(path)
-        else:
-            missing_symbols.add(symbol)
+    paths, missing_symbols = mapped_candle_files(raw_dir, symbol_map, candle_type=candle_type)
 
     files: dict[str, str] = {}
     for path in sorted(paths, key=str):
@@ -834,107 +802,59 @@ def _latest_target_rows(targets: pd.DataFrame) -> pd.DataFrame:
     return targets.loc[targets["signal_date"] == latest].copy()
 
 
-def _normalized_target_event_frame(frame: pd.DataFrame) -> pd.DataFrame:
-    """Normalize a target ledger for exact historical-event comparison."""
+def _cash_placeholder(frame: pd.DataFrame) -> bool:
+    """Only the single synthetic all-cash row emitted by _shadow_targets."""
 
-    required = set(_TARGET_COLUMNS)
-    missing = sorted(required.difference(frame.columns))
-    extra = sorted(set(frame.columns).difference(required))
-    if missing or extra:
-        raise ValueError(
-            "target ledger columns are not the frozen schema: "
-            f"missing={missing}, extra={extra}"
-        )
-    normalized = frame.copy()
-    signal_dates = pd.to_datetime(normalized["signal_date"], utc=True, errors="coerce")
-    execution_hints = pd.to_datetime(
-        normalized["execution_hint"], utc=True, errors="coerce"
+    return bool(
+        len(frame) == 1
+        and frame.iloc[0]["asset"] == "bitcoin"
+        and frame.iloc[0]["side"] == "flat"
+        and frame.iloc[0]["action"] == "HOLD"
+        and all(frame.iloc[0][column] == 0 for column in (
+            "target_weight", "target_notional_per_1k", "change_weight", "change_notional_per_1k",
+        ))
     )
-    if signal_dates.isna().any() or execution_hints.isna().any():
-        raise ValueError("target ledger contains invalid signal/execution dates")
-    normalized["signal_date"] = signal_dates.dt.strftime("%Y-%m-%d")
-    normalized["execution_hint"] = execution_hints.astype("int64")
-    normalized["asset"] = normalized["asset"].fillna("").astype(str).str.strip()
-    if normalized[["signal_date", "asset"]].duplicated().any():
-        raise ValueError("target ledger contains duplicate signal_date/asset rows")
-    for column in (
-        "target_weight",
-        "target_notional_per_1k",
-        "change_weight",
-        "change_notional_per_1k",
-    ):
-        values = pd.to_numeric(normalized[column], errors="raise")
-        if values.isna().any() or not np.isfinite(values.to_numpy(dtype=float)).all():
-            raise ValueError(f"target ledger contains invalid {column}")
-        normalized[column] = values.astype(float).round(12)
-    for column in ("side", "action"):
-        normalized[column] = normalized[column].fillna("").astype(str)
-    return normalized
 
 
 def _preserve_existing_target_events(
     existing: pd.DataFrame,
     rebuilt: pd.DataFrame,
+    *,
+    committed_through: pd.Timestamp | None = None,
 ) -> tuple[pd.DataFrame, bool]:
-    """Merge a rebuilt ledger without changing any historical event.
+    """Validate the complete committed interval, including days with no rows."""
 
-    The signal builder intentionally reconstructs the full history.  That is
-    useful for research, but a live event may only be appended once.  Existing
-    dates are therefore retained byte-for-byte at the row level, and any
-    changed or missing historical date fails closed before output is written.
-    """
-
-    existing_normalized = _normalized_target_event_frame(existing)
-    rebuilt_normalized = _normalized_target_event_frame(rebuilt)
-    existing_is_cash_placeholder = bool(
-        not existing_normalized.empty
-        and (existing_normalized["side"] == "flat").all()
-        and (existing_normalized["action"] == "HOLD").all()
-        and (existing_normalized["target_weight"].abs() <= 1e-12).all()
-        and (existing_normalized["change_weight"].abs() <= 1e-12).all()
-    )
-    rebuilt_is_cash_placeholder = bool(
-        not rebuilt_normalized.empty
-        and (rebuilt_normalized["side"] == "flat").all()
-        and (rebuilt_normalized["action"] == "HOLD").all()
-        and (rebuilt_normalized["target_weight"].abs() <= 1e-12).all()
-        and (rebuilt_normalized["change_weight"].abs() <= 1e-12).all()
-    )
-    if existing_is_cash_placeholder and rebuilt_is_cash_placeholder:
-        if existing_normalized.equals(rebuilt_normalized):
-            return existing.copy(), False
+    old = _normalized_target_event_frame(existing)
+    new = _normalized_target_event_frame(rebuilt)
+    cutoff = committed_through if committed_through is not None else old["signal_date"].max()
+    if pd.isna(cutoff):
+        return rebuilt.copy(), not rebuilt.empty
+    if (old["signal_date"] > cutoff).any():
+        raise ValueError("historical target ledger extends beyond the manifest signal end")
+    historical = new["signal_date"] <= cutoff
+    # A standalone, uncommitted placeholder may be superseded by the first
+    # strictly later event. Manifest-backed runs preserve even this row.
+    if (committed_through is None and _cash_placeholder(old)
+            and not new.empty and not historical.any()):
         return rebuilt.copy(), True
-    if existing_is_cash_placeholder and not rebuilt_normalized.empty:
-        return rebuilt.copy(), True
-    existing_days = set(existing_normalized["signal_date"])
-    rebuilt_days = set(rebuilt_normalized["signal_date"])
-    missing = sorted(existing_days.difference(rebuilt_days))
-    if missing:
+    joined = join_target_events(old, new.loc[historical])
+    differing = joined.loc[~joined["matches"]]
+    if not differing.empty:
+        first = differing.iloc[0]
+        day = first["signal_date"]
+        if not old["signal_date"].eq(day).any():
+            raise ValueError(f"rebuilt target ledger inserted a historical event on {day.date()}")
+        if not new["signal_date"].eq(day).any():
+            raise ValueError(f"rebuilt target ledger dropped historical signal date {day.date()}")
+        detail = ", ".join(first["mismatched_fields"]) or first["_merge"]
         raise ValueError(
-            "rebuilt target ledger dropped historical signal date(s): "
-            + ", ".join(missing)
+            f"historical target event was restated for signal date {day.date()} "
+            f"({first['asset']}, {detail})"
         )
-    for signal_day in sorted(existing_days):
-        old_rows = existing_normalized.loc[
-            existing_normalized["signal_date"] == signal_day
-        ].drop(columns=["signal_date"]).reset_index(drop=True)
-        new_rows = rebuilt_normalized.loc[
-            rebuilt_normalized["signal_date"] == signal_day
-        ].drop(columns=["signal_date"]).reset_index(drop=True)
-        old_rows = old_rows.sort_values("asset").reset_index(drop=True)
-        new_rows = new_rows.sort_values("asset").reset_index(drop=True)
-        if not old_rows.equals(new_rows):
-            raise ValueError(
-                f"historical target event was restated for signal date {signal_day}"
-            )
-    appended_days = rebuilt_days.difference(existing_days)
-    if not appended_days:
+    if historical.all():
         return existing.copy(), False
-    appended_rows = rebuilt.loc[
-        rebuilt_normalized["signal_date"].isin(appended_days)
-    ].copy()
-    merged = pd.concat([existing.copy(), appended_rows], ignore_index=True)
-    return merged, True
+    appended = rebuilt.loc[~historical, existing.columns]
+    return pd.concat([existing, appended], ignore_index=True), True
 
 
 def _shadow_spec(trial_id: str) -> str:
@@ -1012,15 +932,7 @@ def _executable_universe_evidence(ready: ReadyTop20) -> dict[str, object]:
             }
             for member in ready.members
         ],
-        "skipped": [
-            {
-                "original_rank": item.original_rank,
-                "coin_id": item.coin_id,
-                "symbol": item.symbol,
-                "reason": item.reason,
-            }
-            for item in ready.skipped
-        ],
+        "skipped": [item.as_dict() for item in ready.skipped],
         "input_files": dict(ready.input_files),
     }
 
@@ -1159,32 +1071,6 @@ def _contract_specs_from_symbol_map(
             except (OSError, json.JSONDecodeError):
                 contracts_by_symbol = {}
 
-    def _opt_float(row: Mapping[str, Any], *keys: str) -> float:
-        for key in keys:
-            val = row.get(key)
-            if val in (None, ""):
-                continue
-            try:
-                num = float(val)
-            except (TypeError, ValueError):
-                continue
-            if np.isfinite(num) and num > 0.0:
-                return num
-        return 0.0
-
-    def _opt_int(row: Mapping[str, Any], *keys: str) -> int | None:
-        for key in keys:
-            val = row.get(key)
-            if val in (None, ""):
-                continue
-            try:
-                parsed = int(val)
-            except (TypeError, ValueError):
-                continue
-            if parsed >= 0:
-                return parsed
-        return None
-
     specs: dict[str, ContractSpec] = {}
     for record in symbol_map.to_dict("records"):
         asset = str(record.get("coin_id") or "").strip()
@@ -1204,23 +1090,9 @@ def _contract_specs_from_symbol_map(
         if not np.isfinite(min_usdt) or min_usdt <= 0.0:
             continue
         raw_contract = contracts_by_symbol.get(symbol.upper(), {})
-        min_order_qty = _opt_float(raw_contract, "minTradeNum", "minOrderQty")
-        quantity_precision = _opt_int(raw_contract, "volumePlace", "quantityPrecision")
-        price_precision = _opt_int(raw_contract, "pricePlace", "pricePrecision")
-        end_step = _opt_float(raw_contract, "priceEndStep")
-        if end_step > 0.0 and price_precision is not None:
-            price_multiplier = end_step * (10.0 ** (-int(price_precision)))
-        else:
-            price_multiplier = _opt_float(raw_contract, "priceMultiplier")
-        specs[asset] = ContractSpec(
-            symbol=symbol,
-            min_order_qty=min_order_qty,
-            quantity_multiplier=step,
-            min_order_usdt=min_usdt,
-            quantity_precision=quantity_precision,
-            price_multiplier=price_multiplier,
-            price_precision=price_precision,
-        )
+        specs[asset] = ContractSpec.from_bitget_instrument({
+            **raw_contract, "symbol": symbol, "quantityMultiplier": step, "minOrderAmount": min_usdt,
+        })
     return specs
 
 
@@ -1276,9 +1148,7 @@ def main() -> None:
         "--allow-final-provisional-fill",
         action="store_true",
         help=(
-            "allow the newest signal's execution to use the last observed hourly "
-            "bar when the D+1 01:00 bar has not been published yet; the manifest "
-            "records the exact provisional lag"
+            "keep the newest target and defer only its replay until the T+1 execution bar exists"
         ),
     )
     parser.add_argument("--start-date", default=OOS_START)
@@ -1309,6 +1179,8 @@ def main() -> None:
         help="starting equity for live-parity venue minimums; defaults to --capital",
     )
     parser.add_argument("--execution-hour", type=int, default=1)
+    parser.add_argument("--gross-guard-schedule", choices=("execution_hour_only", "hourly"),
+                        default="execution_hour_only")
     parser.add_argument("--execution-minute", type=int, default=5)
     parser.add_argument(
         "--execution-price-snap",
@@ -1396,6 +1268,11 @@ def main() -> None:
         "--allow-data-audit-failures",
         action="store_true",
         help="allow a research-only run whose data audit has hard failures; never live-ready",
+    )
+    parser.add_argument(
+        "--replay-signal-manifest",
+        type=Path,
+        help="rebuild an audit in a fresh directory using frozen signal inputs only",
     )
     parser.add_argument(
         "--preserve-existing-target-events",
@@ -1661,6 +1538,45 @@ def main() -> None:
             ready_top20_history
         )
 
+    targets_path = args.output_dir / "oos_targets.csv"
+    manifest_path = args.output_dir / "manifest.json"
+    existing_targets: pd.DataFrame | None = None
+    previous_manifest: dict[str, Any] | None = None
+    previous_bytes: bytes | None = None
+    target_prefix = b""
+    committed_through: pd.Timestamp | None = None
+    try:
+        if args.replay_signal_manifest is not None:
+            if targets_path.exists() or manifest_path.exists():
+                raise ValueError("signal audit replay requires an empty output ledger")
+            previous_bytes = args.replay_signal_manifest.read_bytes()
+        elif args.preserve_existing_target_events and (targets_path.exists() or manifest_path.exists()):
+            previous_bytes = manifest_path.read_bytes()
+        if previous_bytes is not None:
+            previous_manifest = json.loads(previous_bytes)
+            if not isinstance(previous_manifest, dict):
+                raise ValueError("existing manifest is not an object")
+            committed_through = check_history_window(
+                previous_manifest, spec=tracked_spec, trial=args.trial_id,
+                start=start, warmup_start=warmup_start, end=end_date,
+                ready_history=executable_universe_history,
+            )
+            if args.replay_signal_manifest is None:
+                target_prefix, existing_targets = read_committed_targets(targets_path, previous_manifest)
+            elif committed_through != end_date:
+                raise ValueError("signal replay did not reach the frozen end date")
+        # Even a fresh build can later become the starting point for an
+        # append-only run. Record the signal inputs at first publication.
+        signal_marks, availability, cash_placeholder_date = signal_mark_inputs(
+            marks, symbol_map, warmup_start=warmup_start, end=end_date,
+            previous=previous_manifest, cutoff=committed_through,
+        )
+        if (existing_targets is not None and _cash_placeholder(existing_targets)
+                and previous_manifest is not None and "signal_mark_history" not in previous_manifest):
+            cash_placeholder_date = str(_as_utc(existing_targets.iloc[0]["signal_date"]).date())
+    except (OSError, ValueError, TypeError) as exc:
+        raise SystemExit(f"cannot verify historical signal inputs: {exc}") from exc
+
     _, market, universe, index = _load_market(
         args.config,
         start_date=str(warmup_start.date()),
@@ -1685,8 +1601,8 @@ def main() -> None:
     else:
         long_universe = universe
         short_pool = universe
-    if index.empty:
-        raise SystemExit("the processed market panel has no rows in the requested window")
+    if index.empty or _as_utc(index[-1]).normalize() != end_date:
+        raise SystemExit(f"the processed market panel does not reach signal date {end_date.date()}")
     available = set(marks)
     funding = _funding_for_source(
         args.funding_source,
@@ -1727,7 +1643,7 @@ def main() -> None:
             index,
             spec=l106_spec,
             available=available,
-            mark_candles=marks,
+            mark_candles=signal_marks,
         )
         long_raw = long_targets
         profit_lock_audit = pd.DataFrame()
@@ -1737,7 +1653,7 @@ def main() -> None:
         restricted, dropped = _restrict_targets(
             long_raw,
             available,
-            marks,
+            signal_marks,
             execution_hour=int(args.execution_hour),
             execution_minute=int(args.execution_minute),
             execution_price_snap=str(args.execution_price_snap),
@@ -1767,6 +1683,10 @@ def main() -> None:
     opt_bear_funding_lookback_days = 1 if args.normalize_funding_cadence else None
     opt_nonneg_days = 7 if args.bear_short_7d_nonneg_funding else None
     if args.trial_id in SHORT_CANDIDATES:
+        funding_peer_from = {
+            asset: pd.Timestamp(row["funding_peer_from"], tz="UTC")
+            for asset, row in availability.items()
+        }
         short_targets, sleeve_audit, bear_schedule, exit_schedule = build_short_targets_for_trial(
             trial_id=args.trial_id,
             market=market,
@@ -1777,7 +1697,8 @@ def main() -> None:
             long_targets=long_targets,
             funding=signal_funding,
             available=available,
-            mark_candles=marks,
+            mark_candles=signal_marks,
+            funding_peer_from=funding_peer_from,
             start_date=str(warmup_start.date()),
             short_funding=signal_funding,
             profit_lock_audit=profit_lock_audit,
@@ -1812,7 +1733,8 @@ def main() -> None:
                 long_targets=long_targets,
                 funding=signal_funding,
                 available=available,
-                mark_candles=marks,
+                mark_candles=signal_marks,
+                funding_peer_from=funding_peer_from,
                 start_date=str(warmup_start.date()),
                 short_funding=signal_funding,
                 bear_funding_threshold=opt_bear_threshold,
@@ -1837,25 +1759,29 @@ def main() -> None:
         max_total_gross=max_total_gross,
     )
     execution_max_lag_minutes = 60.0
-    provisional_latest_signal = False
-    # The newest signal's 01:05 fill bar is deliberately deferred to the live
-    # executor.  The pre-execution signal build must not wait for the 01:00
-    # bar; historical bars still have to be complete below.
-    if combined:
-        latest_signal_time = max(combined)
-        latest_execution_time = _execution_hint(
-            latest_signal_time,
-            execution_hour=int(args.execution_hour),
-            execution_minute=int(args.execution_minute),
-        )
-        if latest_execution_time > last_mark:
-            execution_max_lag_minutes = max(
-                60.0,
-                (latest_execution_time - last_mark).total_seconds() / 60.0 + 1.0,
-            )
-            provisional_latest_signal = True
+    # A 00:18 preparation can publish the completed signal before the next
+    # execution hour exists. Never move it back into the signal day's PnL or
+    # widen the lag for historical executions. Keep the original target ledger.
+    last_execution = _execution_hint(
+        end_date, execution_hour=args.execution_hour, execution_minute=args.execution_minute,
+    )
+    provisional_latest_signal = bool(
+        args.allow_final_provisional_fill
+        and args.execution_price_snap == "floor"
+        and end_date in combined
+        and end_date + pd.Timedelta(hours=23) <= last_mark < last_execution.floor("h")
+    )
+    window_targets = _targets_executing_after(
+        combined, start, execution_hour=args.execution_hour, execution_minute=args.execution_minute,
+        preserve_existing_target_events=bool(
+            args.preserve_existing_target_events and (Path(args.output_dir) / "oos_targets.csv").is_file()
+        ),
+    )
+    replay_targets = window_targets.copy()
+    if provisional_latest_signal:
+        replay_targets.pop(end_date, None)
     execution_mark_audit = _execution_mark_audit(
-        combined,
+        replay_targets,
         marks,
         execution_hour=int(args.execution_hour),
         execution_minute=int(args.execution_minute),
@@ -1864,50 +1790,15 @@ def main() -> None:
         start=start,
     )
     if int(execution_mark_audit["missing_pair_count"]) > 0 and not args.allow_incomplete_marks:
-        # The newest signal's T+1 fill bar is intentionally not required by
-        # this pre-execution signal build.  It is fetched and checked by the
-        # executor at 01:05.  Every historical target pair still needs a bar.
-        latest_signal = max(combined) if combined else None
-        latest_execution = (
-            _execution_hint(
-                latest_signal,
-                execution_hour=int(args.execution_hour),
-                execution_minute=int(args.execution_minute),
-            )
-            if latest_signal is not None
-            else None
+        raise SystemExit(
+            "target execution mark audit failed: "
+            f"{execution_mark_audit['missing_pair_count']} pair(s) lack a usable "
+            f"mark near {int(args.execution_hour):02d}:{int(args.execution_minute):02d} UTC; "
+            f"examples={execution_mark_audit['missing'][:10]}"
         )
-        historical_missing = [
-            item
-            for item in execution_mark_audit["missing"]
-            if (
-                pd.Timestamp(item["signal_date"]),
-                pd.Timestamp(item["execution_hint"]),
-            )
-            != (latest_signal, latest_execution)
-        ]
-        if historical_missing:
-            raise SystemExit(
-                "target execution mark audit failed: "
-                f"{len(historical_missing)} historical target pair(s) lack a usable "
-                f"mark near {int(args.execution_hour):02d}:{int(args.execution_minute):02d} UTC; "
-                f"examples={historical_missing[:10]}. Refresh the marks or pass "
-                "--allow-incomplete-marks only for a deliberately labelled diagnostic"
-            )
-        if latest_signal is not None and latest_execution is not None:
-            provisional_latest_signal = True
-            execution_max_lag_minutes = max(
-                execution_max_lag_minutes,
-                (latest_execution - last_mark).total_seconds() / 60.0 + 1.0,
-            )
-            print(
-                "newest execution bar "
-                f"{latest_execution.isoformat()} is deferred to the 01:05 "
-                "executor; historical execution bars are complete"
-            )
     latest_target = combined[max(combined)] if combined else pd.Series(dtype=float)
     fill_required_assets = _fill_required_assets(
-        combined,
+        window_targets,
         start=start,
         execution_hour=int(args.execution_hour),
         execution_minute=int(args.execution_minute),
@@ -1999,8 +1890,12 @@ def main() -> None:
     # trades, positions, quantisation and stop statistics match the live book.
     result = run_derivative_backtest(
         marks,
-        combined,
-        market_candles=market_fill_candles or None,
+        replay_targets,
+        market_candles=(
+            market_fill_candles
+            if args.market_raw_dir is not None or args.warmup_market_raw_dir is not None
+            else None
+        ),
         funding_rates=funding if not funding.empty else None,
         funding_intervals_hours=funding_intervals if not funding.empty else None,
         config=DerivativeBacktestConfig(
@@ -2041,6 +1936,7 @@ def main() -> None:
             # could let a price rally push the book above the same limit that
             # the live maintenance planner reduces.
             hard_gross_exposure=max_total_gross,
+            gross_guard_schedule=args.gross_guard_schedule,
             max_margin_utilization=max_margin_utilization,
             rebalance_no_trade_band=effective_no_trade_band,
             rebalance_no_trade_band_sides=(
@@ -2054,6 +1950,7 @@ def main() -> None:
             contract_specs=contract_specs,
             min_rebalance_usdt=float(args.min_rebalance_usdt),
             normalize_isolated_margin=str(args.normalize_isolated_margin),
+            venue_leverage=venue_leverage,
             funding_missing_policy=args.funding_missing_policy,
             funding_stress=args.funding_stress,
             funding_multiplier=float(args.funding_multiplier),
@@ -2085,41 +1982,48 @@ def main() -> None:
         metric_returns, periods=max(len(metric_returns), 1)
     )
 
-    shadow = _shadow_targets(
-        _targets_executing_after(
-            combined,
-            start,
+    try:
+        shadow = _shadow_targets(
+            window_targets,
+            capital=float(args.capital),
             execution_hour=int(args.execution_hour),
             execution_minute=int(args.execution_minute),
-        ),
-        capital=float(args.capital),
-        execution_hour=int(args.execution_hour),
-        execution_minute=int(args.execution_minute),
-    )
-    latest = _latest_target_rows(shadow)
-    output_dir = ensure_dir(args.output_dir)
-    targets_path = output_dir / "oos_targets.csv"
-    targets_to_write = shadow
-    write_targets = True
-    if args.preserve_existing_target_events and targets_path.is_file():
-        try:
-            existing_targets = pd.read_csv(targets_path)
-        except (OSError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
-            raise SystemExit(
-                f"existing target ledger could not be read: {targets_path}: {exc}"
-            ) from exc
-        try:
+            cash_placeholder_date=cash_placeholder_date,
+        )
+        if _cash_placeholder(shadow):
+            cash_placeholder_date = str(_as_utc(shadow.iloc[0]["signal_date"]).date())
+        if existing_targets is not None:
             targets_to_write, write_targets = _preserve_existing_target_events(
-                existing_targets,
-                shadow,
+                existing_targets, shadow, committed_through=committed_through,
             )
-        except ValueError as exc:
-            raise SystemExit(
-                f"existing target ledger cannot be extended without restating history: {exc}"
-            ) from exc
-    daily.to_csv(output_dir / "oos_daily.csv", index=False)
+            appended = targets_to_write.iloc[len(existing_targets):]
+            target_text = append_target_rows(target_prefix, appended)
+        else:
+            targets_to_write = shadow
+            write_targets = True
+            target_text = shadow.to_csv(index=False)
+        latest = _latest_target_rows(_normalized_target_event_frame(targets_to_write))
+    except ValueError as exc:
+        raise SystemExit(f"cannot publish target ledger without restating history: {exc}") from exc
+    # Freeze contract aliases in the same receipt as the ledger. A later
+    # dashboard refresh must never infer an asset from today's symbol map.
+    held_assets = set(latest.loc[latest["target_weight"] != 0, "asset"].str.strip().str.lower())
+    target_symbols = {
+        str(row["coin_id"]).strip().lower(): str(row["bitget_symbol"]).strip().upper()
+        for row in symbol_map.to_dict("records")
+        if str(row.get("coin_id")).strip().lower() in held_assets
+        and str(row.get("contract_status", "normal")).strip().lower() == "normal"
+        and pd.notna(row.get("bitget_symbol"))
+    }
+    output_dir = ensure_dir(args.output_dir)
+    if existing_targets is not None:
+        if targets_path.read_bytes() != target_prefix or manifest_path.read_bytes() != previous_bytes:
+            raise SystemExit("historical target ledger or manifest changed during replay")
+    elif args.preserve_existing_target_events and (targets_path.exists() or manifest_path.exists()):
+        raise SystemExit("target ledger appeared during replay")
     if write_targets:
-        targets_to_write.to_csv(targets_path, index=False)
+        atomic_write_text(targets_path, target_text)
+    daily.to_csv(output_dir / "oos_daily.csv", index=False)
     result.trades.to_csv(output_dir / "oos_trades.csv", index=False)
     result.funding.to_csv(output_dir / "oos_funding.csv", index=False)
     result.positions.to_csv(output_dir / "oos_positions.csv", index=False)
@@ -2210,9 +2114,18 @@ def main() -> None:
         not result.stop_events.empty
         and bool((result.stop_events["fill_source"] == "mark_open_gap").any())
     )
+    # LS45's frozen model explicitly uses mark opens. Missing market inputs
+    # must never qualify as an intentional mark build for a market profile.
+    ls45_mark_fills = (
+        tracked_spec == LS45_G125_SPEC and args.trial_id == LS45_CANDIDATE_ID
+        and args.execution_price_snap == "floor"
+        and args.market_raw_dir is None and args.warmup_market_raw_dir is None
+        and warmup_mark_provenance["fingerprint"] is not None
+        and data_audit.passed
+    )
     live_parity = bool(
         args.contract_specs_from_symbol_map
-        and market_fill_candles
+        and (market_fill_candles or ls45_mark_fills)
         and result.fill_downgrades.empty
         and not stop_fill_downgrades
     )
@@ -2221,7 +2134,11 @@ def main() -> None:
         if market_fill_candles
         else _execution_price_model(str(args.execution_price_snap))
     )
-    targets_sha256 = file_sha256(output_dir / "oos_targets.csv")
+    # Commit only the exact bytes validated above. A concurrent replacement
+    # must never become the source of truth for the receipt or manifest.
+    targets_sha256 = hashlib.sha256(target_text.encode("utf-8")).hexdigest()
+    if file_sha256(targets_path) != targets_sha256:
+        raise SystemExit("target ledger changed during publication")
     pd.DataFrame(
         [
             {
@@ -2229,6 +2146,7 @@ def main() -> None:
                 "signal_end_date": str(end_date.date()),
                 "last_mark": str(last_mark),
                 "execution_price_model": execution_price_model,
+                "gross_guard_schedule": args.gross_guard_schedule,
                 "fill_price_source": (
                     "bitget_market_1h_open" if market_fill_candles else "bitget_mark_1h_open"
                 ),
@@ -2285,12 +2203,14 @@ def main() -> None:
         "engine_capital": engine_capital,
         "execution_utc": f"{int(args.execution_hour):02d}:{int(args.execution_minute):02d}",
         "execution_price_model": execution_price_model,
+        "gross_guard_schedule": args.gross_guard_schedule,
         "execution_price_resolution": (
             f"configured_snap_within_{execution_max_lag_minutes:g}_minutes"
         ),
         "final_execution_provisional": provisional_latest_signal,
+        "final_execution_deferred": provisional_latest_signal,
         "final_execution_mark_lag_minutes": (
-            round(execution_max_lag_minutes, 3) if provisional_latest_signal else None
+            (last_execution - last_mark).total_seconds() / 60 if provisional_latest_signal else None
         ),
         "execution_mark_provisional_pair_count": int(
             execution_mark_audit["provisional_resolved_count"]
@@ -2427,9 +2347,19 @@ def main() -> None:
         json.dumps(summary, indent=2, sort_keys=True, default=str) + "\n",
         encoding="utf-8",
     )
-    (output_dir / "manifest.json").write_text(
+    history_commitment = mark_history_commitment(
+        availability, warmup_start=warmup_start, end=end_date,
+        targets_sha256=targets_sha256, cash_placeholder_date=cash_placeholder_date,
+    )
+    if file_sha256(targets_path) != targets_sha256 or (
+        existing_targets is not None and manifest_path.read_bytes() != previous_bytes
+    ):
+        raise SystemExit("target ledger or manifest changed during publication")
+    atomic_write_text(
+        manifest_path,
         json.dumps(
             {
+                **history_commitment,
                 "tracked_spec": tracked_spec,
                 "signal_trial_id": args.trial_id,
                 **(
@@ -2511,15 +2441,13 @@ def main() -> None:
                 "engine_capital": engine_capital,
                 "execution_utc": f"{int(args.execution_hour):02d}:{int(args.execution_minute):02d}",
                 "execution_price_model": execution_price_model,
+                "gross_guard_schedule": args.gross_guard_schedule,
                 "execution_price_resolution": (
                     f"configured_snap_within_{execution_max_lag_minutes:g}_minutes"
                 ),
                 "final_execution_provisional": provisional_latest_signal,
-                "final_execution_mark_lag_minutes": (
-                    round(execution_max_lag_minutes, 3)
-                    if provisional_latest_signal
-                    else None
-                ),
+                "final_execution_deferred": provisional_latest_signal,
+                "final_execution_mark_lag_minutes": summary["final_execution_mark_lag_minutes"],
                 "execution_mark_provisional_pair_count": int(
                     execution_mark_audit["provisional_resolved_count"]
                 ),
@@ -2531,6 +2459,8 @@ def main() -> None:
                 "market_fill_asset_count": int(len(market_fill_candles)),
                 "market_fill_fingerprint": market_fill_provenance["fingerprint"],
                 "market_fill_files": market_fill_provenance.get("files", {}),
+                "market_raw_dir": market_fill_provenance.get("execution_dir"),
+                "warmup_market_raw_dir": market_fill_provenance.get("warmup_dir"),
                 "market_fill_missing_symbols": market_fill_provenance.get(
                     "missing_symbols", []
                 ),
@@ -2548,6 +2478,7 @@ def main() -> None:
                 "execution_mark_audit": execution_mark_audit,
                 "targets_file": "oos_targets.csv",
                 "targets_sha256": targets_sha256,
+                "target_symbols": target_symbols,
                 "warmup_data_fingerprint": warmup_mark_provenance["fingerprint"],
                 "warmup_mark_files": warmup_mark_provenance["files"],
                 "warmup_mark_file_count": warmup_mark_provenance["mark_file_count"],

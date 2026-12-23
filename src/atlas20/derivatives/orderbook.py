@@ -8,11 +8,14 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 import math
 from typing import Any
 
 import pandas as pd
 import requests
+
+from atlas20.derivatives.quotes import QuoteError, _require_fresh_snapshots
 
 BITGET_ORDERBOOK_URL = "https://api.bitget.com/api/v3/market/orderbook"
 _SUCCESS_CODES = {"0", "00000"}
@@ -68,7 +71,7 @@ def walk_order_book(
     if normalized_side not in {"buy", "sell"}:
         raise ValueError("side must be 'buy' or 'sell'")
     target = float(notional)
-    if target <= 0.0:
+    if not math.isfinite(target) or target <= 0.0:
         raise ValueError("notional must be positive")
 
     levels: Sequence[OrderBookLevel] = book.asks if normalized_side == "buy" else book.bids
@@ -126,13 +129,17 @@ def _levels(rows: Any, *, reverse: bool) -> tuple[OrderBookLevel, ...]:
     if not isinstance(rows, list):
         raise OrderBookError("Bitget orderbook levels are not a list")
     parsed: list[OrderBookLevel] = []
+    seen: set[float] = set()
     for row in rows:
         if not isinstance(row, (list, tuple)) or len(row) < 2:
-            continue
+            raise OrderBookError("malformed orderbook level")
         price = _positive_float(row[0])
         size = _positive_float(row[1])
         if price is None or size is None:
-            continue
+            raise OrderBookError("invalid orderbook price or size")
+        if price in seen:
+            raise OrderBookError(f"duplicate orderbook level at {price:g}")
+        seen.add(price)
         parsed.append(OrderBookLevel(price=price, size=size))
     parsed.sort(key=lambda level: level.price, reverse=reverse)
     return tuple(parsed)
@@ -152,11 +159,13 @@ def fetch_order_books(
     wanted = list(dict.fromkeys(str(symbol).strip().upper() for symbol in symbols if str(symbol).strip()))
     books: dict[str, OrderBookSnapshot] = {}
     for symbol in wanted:
-        response = session.get(
-            url,
-            params={"category": "USDT-FUTURES", "symbol": symbol, "limit": int(limit)},
-            timeout=timeout_seconds,
-        )
+        params: dict[str, str | int] = {
+            "category": "USDT-FUTURES", "symbol": symbol, "limit": int(limit),
+        }
+        try:
+            response = session.get(url, params=params, timeout=timeout_seconds)
+        except requests.RequestException as exc:
+            raise OrderBookError(f"Bitget orderbook request failed for {symbol}: {exc}") from exc
         if not bool(getattr(response, "ok", False)):
             raise OrderBookError(
                 f"Bitget orderbook HTTP {getattr(response, 'status_code', 'unknown')} for {symbol}"
@@ -183,6 +192,8 @@ def fetch_order_books(
             observed_at = _timestamp_ms(data.get("ts"))
         except (TypeError, ValueError, OverflowError) as exc:
             raise OrderBookError(f"Bitget orderbook has no valid ts for {symbol}") from exc
+        if str(data.get("symbol") or symbol).upper() != symbol:
+            raise OrderBookError(f"Bitget orderbook symbol mismatch for {symbol}")
         bids = _levels(data.get("b"), reverse=True)
         asks = _levels(data.get("a"), reverse=False)
         if not bids or not asks or bids[0].price >= asks[0].price:
@@ -202,21 +213,16 @@ def require_fresh_order_books(
     symbols: Iterable[str],
     *,
     max_age_seconds: float = 120.0,
+    now: datetime | pd.Timestamp | None = None,
 ) -> None:
     """Fail closed when any requested public order book is absent or stale."""
-    wanted = set(symbols)
-    missing = sorted(wanted - set(books))
-    if missing:
-        raise OrderBookError(f"missing live order books: {', '.join(missing)}")
-    stale = [
-        f"{symbol} ({books[symbol].age_seconds:.1f}s)"
-        for symbol in sorted(wanted)
-        if books[symbol].age_seconds > float(max_age_seconds)
-    ]
-    if stale:
-        raise OrderBookError(
-            f"stale live order books (limit {float(max_age_seconds):g}s): {', '.join(stale)}"
+    try:
+        _require_fresh_snapshots(
+            {symbol: (b.symbol, b.observed_at, b.received_at) for symbol, b in books.items()},
+            symbols, kind="order books", max_age_seconds=max_age_seconds, now=now,
         )
+    except QuoteError as exc:
+        raise OrderBookError(str(exc)) from exc
 
 
 __all__ = [

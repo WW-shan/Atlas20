@@ -17,7 +17,10 @@ import pandas as pd
 import requests
 
 from atlas20.config import KuCoinConfig
-from atlas20.data.cache_merge import describe_conflicts, fetch_ordered, merge_by_fetch_order
+from atlas20.data.cache_merge import describe_conflicts
+from atlas20.data.raw_windows import (
+    CacheDir, WindowRows, cached_daily_rows, candle_rows, daily_frame, merge_windows, window_index,
+)
 from atlas20.logging_utils import get_logger
 
 KUCOIN_COLUMNS = ["date", "kucoin_price", "kucoin_volume_usd"]
@@ -26,11 +29,12 @@ KUCOIN_COLUMNS = ["date", "kucoin_price", "kucoin_volume_usd"]
 class KuCoinClient:
     """Cache-aware client for KuCoin spot daily candles."""
 
-    def __init__(self, config: KuCoinConfig, raw_dir: Path) -> None:
+    def __init__(self, config: KuCoinConfig, raw_dir: Path, *, cache_dir: CacheDir = None) -> None:
         self.config = config
         self.base_url = config.base_url.rstrip("/")
         self.raw_dir = raw_dir / "kucoin"
-        self.raw_dir.mkdir(parents=True, exist_ok=True)
+        self._index = window_index(self.raw_dir / "candles")
+        self._cache_dir = cache_dir
         self.logger = get_logger(self.__class__.__name__)
         self.session = requests.Session()
         self.duplicate_conflicts: dict[str, int] = {}
@@ -54,14 +58,11 @@ class KuCoinClient:
         window = f"{pd.Timestamp(start).date().isoformat()}_{pd.Timestamp(end).date().isoformat()}"
         return directory / f"{pair}_{window}.json"
 
-    def _request_json(self, pair: str, start: pd.Timestamp, end: pd.Timestamp, *, force: bool) -> list:
+    def _request_json(self, pair: str, start: pd.Timestamp, end: pd.Timestamp, *, force: bool) -> list[Any]:
         cache_path = self._cache_path(pair, start, end)
-        if cache_path.exists() and not force:
-            try:
-                payload = json.loads(cache_path.read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, OSError):
-                payload = None
-            if isinstance(payload, list):
+        if not force:
+            payload = cached_daily_rows(cache_path, end, units_per_day=86_400)
+            if payload is not None:
                 return payload
 
         url = f"{self.base_url}/api/v1/market/candles"
@@ -112,7 +113,7 @@ class KuCoinClient:
                 if not isinstance(data, list):
                     raise ValueError(f"KuCoin returned an unexpected payload: {str(body)[:300]}")
                 if data:
-                    cache_path.write_text(json.dumps(data), encoding="utf-8")
+                    self._index.write(cache_path, json.dumps(data))
                 else:
                     self.logger.warning(
                         "KuCoin %s returned no candles for %s..%s; not caching coverage",
@@ -136,33 +137,13 @@ class KuCoinClient:
         raise RuntimeError("KuCoin request failed unexpectedly")
 
     @staticmethod
+    def _rows(payload: list[Any]) -> WindowRows:
+        return candle_rows(payload, price=2, volume=6, units_per_day=86_400)
+
+    @staticmethod
     def _frame_from_payload(payload: object) -> pd.DataFrame:
-        if not isinstance(payload, list) or not payload:
-            return pd.DataFrame(columns=KUCOIN_COLUMNS)
-        rows: list[dict[str, Any]] = []
-        for row in payload:
-            if not isinstance(row, (list, tuple)) or len(row) < 7:
-                continue
-            rows.append(
-                {
-                    "date": pd.to_datetime(int(row[0]), unit="s", utc=True).tz_localize(None).normalize(),
-                    "kucoin_price": row[2],
-                    "kucoin_volume_usd": row[6],
-                }
-            )
-        if not rows:
-            return pd.DataFrame(columns=KUCOIN_COLUMNS)
-        frame = pd.DataFrame(rows)
-        frame["kucoin_price"] = pd.to_numeric(frame["kucoin_price"], errors="coerce")
-        frame["kucoin_volume_usd"] = pd.to_numeric(frame["kucoin_volume_usd"], errors="coerce")
-        frame = frame.dropna(subset=["date", "kucoin_price"])
-        frame = frame[frame["kucoin_price"] > 0]
-        return (
-            frame[KUCOIN_COLUMNS]
-            .sort_values("date", kind="mergesort")
-            .drop_duplicates("date", keep="last")
-            .reset_index(drop=True)
-        )
+        rows = KuCoinClient._rows(payload).rows if isinstance(payload, list) else []
+        return daily_frame(sorted(rows), KUCOIN_COLUMNS)
 
     def fetch_daily_candles(
         self,
@@ -193,23 +174,10 @@ class KuCoinClient:
 
     def load_daily_candles(self, symbol: str) -> pd.DataFrame:
         pair = self.resolve_pair(symbol)
-        directory = self.raw_dir / "candles"
-        if not directory.exists():
-            return pd.DataFrame(columns=KUCOIN_COLUMNS)
-        frames: list[pd.DataFrame] = []
-        for path in fetch_ordered(directory.glob(f"{pair}_*.json")):
-            try:
-                payload = json.loads(path.read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, OSError):
-                continue
-            frame = self._frame_from_payload(payload)
-            if not frame.empty:
-                frames.append(frame)
-        result = merge_by_fetch_order(
-            frames,
-            value_columns=["kucoin_price", "kucoin_volume_usd"],
-            columns=KUCOIN_COLUMNS,
+        merged = merge_windows(
+            self._index, pair, KUCOIN_COLUMNS, self._rows, cache_dir=self._cache_dir,
         )
+        result = merged.result
         self.duplicate_conflicts[pair] = result.conflicting_dates
         if result.conflicting_dates:
             self.logger.warning("KuCoin %s: %s", pair, describe_conflicts(result))

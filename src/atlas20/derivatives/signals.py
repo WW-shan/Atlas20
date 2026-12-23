@@ -3584,6 +3584,8 @@ def combine_long_with_cash_budgeted_short(
                 raise ValueError(f"{name}: target weights must be finite")
             if (target < 0.0).any():
                 raise ValueError(f"{name}: target weights must be non-negative")
+            if date in schedules[name] or target.index.has_duplicates:
+                raise ValueError(f"{name}: duplicate target timestamp or asset")
             schedules[name][date] = target.astype(float)
 
     dates = sorted(set(schedules["long"]) | set(schedules["short"]))
@@ -3591,18 +3593,13 @@ def combine_long_with_cash_budgeted_short(
         "long": pd.Series(dtype=float),
         "short": pd.Series(dtype=float),
     }
-    cursors = {"long": 0, "short": 0}
     targets: dict[pd.Timestamp, pd.Series] = {}
     audit_rows: list[dict[str, object]] = []
     for date in dates:
         union_index = pd.Index([], dtype=object)
         for name in ("long", "short"):
-            schedule_dates = list(schedules[name])
-            cursor = cursors[name]
-            while cursor < len(schedule_dates) and schedule_dates[cursor] <= date:
-                states[name] = schedules[name][schedule_dates[cursor]].copy()
-                cursor += 1
-            cursors[name] = cursor
+            if date in schedules[name]:
+                states[name] = schedules[name][date]
             union_index = union_index.union(states[name].index)
 
         long = states["long"].reindex(union_index).fillna(0.0)
@@ -3639,7 +3636,12 @@ def combine_long_with_cash_budgeted_short(
                 "net_gross": float(combined.abs().sum()),
             }
         )
-    audit = pd.DataFrame(audit_rows).set_index("date")
+    audit = pd.DataFrame(audit_rows, columns=[
+        "date", "long_gross", "long_scale", "scaled_long_gross", "requested_short_gross",
+        "short_scale", "funded_short_gross", "total_gross", "net_gross",
+    ]).set_index("date")
+    if audit.empty:
+        audit.index = pd.DatetimeIndex([], tz="UTC", name="date")
     return targets, audit
 
 

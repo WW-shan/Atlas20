@@ -21,6 +21,7 @@ from scripts.audit_live_track import (
     _execution_floor_issue,
     _latest_report_state_issues,
     _ledger_expected_equity,
+    _minimum_tradeable_qty,
     _orphan_strategy_order_issues,
     _pnl_chain_errors,
     _position_data_issues,
@@ -2643,3 +2644,378 @@ def test_event_quantity_history_ignores_runs_without_a_quantity_anchor() -> None
 
     assert issues == []
     assert notes == []
+
+
+def test_audit_uses_the_quantity_increment_independently_of_minimum_size() -> None:
+    spec = ContractSpec("XUSDT", min_order_qty=3, quantity_multiplier=1, min_order_usdt=5)
+    assert _minimum_tradeable_qty(spec, 1.0) == 5
+
+
+def test_audit_requires_one_unambiguous_finite_usdt_available_balance() -> None:
+    from scripts import audit_live_track as audit
+
+    usdt = {"coin": "usdt", "available": "81.7", "balance": "100"}
+    assets = {"usdtEquity": 110, "usdtUnrealisedPnl": 0, "positionValue": 18,
+              "assets": [usdt]}
+    assert audit._account_data_issues(assets) == []
+    assert audit._available_usdt(assets) == pytest.approx(81.7)
+    for rows in ([usdt, usdt], [{**usdt, "available": True}], [{**usdt, "available": "NaN"}]):
+        ambiguous = {**assets, "assets": rows}
+        assert audit._account_data_issues(ambiguous)
+        assert audit._available_usdt(ambiguous) is None
+
+
+@pytest.mark.parametrize(
+    ("weights", "quantities", "legs", "stopped"),
+    [
+        ({"near": .1, "eth": .1}, {"NEARUSDT": 1}, [("long", 1)], {}),
+        ({"near": .1}, {"NEARUSDT": -1}, [("long", 1)], {}),
+        ({"near": .1}, {"NEARUSDT": True}, [("long", 1)], {}),
+        ({"near": .1}, {"NEARUSDT": 1}, [], {}),
+        ({"near": .1}, {"NEARUSDT": 1}, [("short", .1)], {}),
+        ({}, {}, [("long", .1)], {}),
+        ({}, {}, [("long", "nan")], {}),
+        ({}, {}, [("long", 1), ("short", 1)], {}),
+        ({"near": .1}, {"NEARUSDT": 1}, [("invalid", 1)], {}),
+        ({"near": .1}, {"NEARUSDT": 1, "nearusdt": 1}, [("long", 1)], {}),
+    ],
+)
+def test_small_or_invalid_positions_must_not_be_hidden_by_lot_tolerance(
+    weights, quantities, legs, stopped
+) -> None:
+    assert _event_quantity_issues(
+        target_weights=weights, target_quantities=quantities,
+        positions=[{"symbol": "NEARUSDT", "posSide": side, "total": total, "markPrice": 5}
+                   for side, total in legs],
+        symbol_assets={"NEARUSDT": "near", "ETHUSDT": "eth"},
+        specs_by_symbol={"NEARUSDT": ContractSpec("NEARUSDT", min_order_qty=1.0, quantity_multiplier=.1)},
+        event_prices={"near": 5}, stopped_symbols=stopped,
+    )
+
+
+def test_audit_rejects_invalid_active_event_time() -> None:
+    state = {
+        "last_status": "ok",
+        "active_event": {"signal_date": "2026-11-13", "applied_at": "NaT",
+                         "position_status": "ok", "stopped_symbols": {}},
+    }
+    issues = _active_event_state_issues(
+        state, signal_date=pd.Timestamp("2026-11-13T00:00:00Z"), journal=pd.DataFrame()
+    )
+    assert "active event applied_at is invalid" in issues
+
+
+def test_audit_includes_floating_losses_on_underwater_long() -> None:
+    from scripts.audit_live_track import _position_risk_issues
+
+    leg = {"symbol": "NEARUSDT", "posSide": "long", "total": 10, "avgPrice": 7,
+           "markPrice": 5, "marginMode": "isolated", "leverage": 4, "positionBalance": 25.75}
+    assert _position_risk_issues([leg], expected_leverage=4.0)
+
+
+def test_same_identity_cannot_hide_rewrites_of_the_original_quantities() -> None:
+    rows = [{'key': f'SPEC|2026-12-21|sha|2026-12-{day}', 'status': 'ok',
+             'target_quantities': {'NEARUSDT': qty}} for day, qty in [(22, 1), (23, 2)]]
+    issues, _ = _event_quantity_history_issues({'runs': rows}, 'SPEC', None)
+    assert issues
+
+
+@pytest.mark.parametrize('raw', [None, [], {'BTCUSDT': 'bad'}, {'BTCUSDT': True},
+                                  {'BTCUSDT': -2}, {'BTCUSDT': float('nan')},
+                                  {'BTCUSDT': 1, 'btcusdt': 2}])
+def test_audit_reports_malformed_historical_quantities(raw) -> None:
+    row = {'key': 'SPEC|2026-12-21|sha|2026-12-22', 'status': 'partial', 'target_quantities': raw}
+    issues, _ = _event_quantity_history_issues({'runs': [row]}, 'SPEC', None)
+    assert issues
+
+
+def test_audit_only_compares_active_weights_to_the_matching_frozen_book() -> None:
+    event = {'signal_date': '2026-12-20', 'position_status': 'ok', 'stopped_symbols': {},
+             'target_weights': {}, 'target_quantities': {}}
+    state = {'last_status': 'ok', 'active_event': event}
+
+    def check(day, targets):
+        return _active_event_state_issues(
+            state, signal_date=pd.Timestamp(day), journal=pd.DataFrame(), expected_weights=targets,
+        )
+
+    assert check('2026-12-20', {}) == []
+    assert check('2026-12-20', {'bitcoin': .25})
+    assert check('2026-12-21', {'bitcoin': .25}) == []
+    del event['target_quantities']
+    assert check('2026-12-20', {})
+    event['target_quantities'] = {}
+    del event['target_weights']
+    assert check('2026-12-20', {})
+
+
+def _maintenance_audit_case(tmp_path: Path, mode: str = "reconcile_only"):
+    from atlas20.derivatives.live_chain import L106_PURELONG_G125_M090_SPEC as spec
+
+    signal = "2026-12-19"
+    key = f"{spec}|{signal}|digest|2026-12-20"
+    earlier = "2026-12-20T01:05:50+00:00"
+    started = "2026-12-20T02:00:00+00:00"
+    committed = "2026-12-20T02:00:02+00:00"
+    state = {
+        "last_key": key, "last_run_mode": mode, "last_status": "ok", "last_run_at": committed,
+        "active_event": {"signal_date": signal, "track_spec": spec, "targets_sha256": "digest",
+                         "target_quantities": {}, "target_weights": {}},
+        "stop_reconciliation_through": started,
+        "runs": [
+            {"key": key, "mode": "execution", "status": "ok", "ran_at": earlier},
+            {"key": key, "mode": mode, "status": "ok", "ran_at": committed},
+        ],
+    }
+    current = {"spec": spec, "mode": mode, "signal_date": signal, "status": "ok", "run_at_utc": started}
+    latest = tmp_path / "latest.json"
+    latest.write_text(json.dumps({**current, "mode": "execution", "run_at_utc": "2026-12-20T01:05:01Z"}))
+    return latest, state, current
+
+
+def test_audit_explicit_reconciliation_and_duplicate_run_select_the_committed_report(tmp_path: Path) -> None:
+    latest, state, current = _maintenance_audit_case(tmp_path)
+    sibling = tmp_path / "reconcile.json"
+    sibling.write_text(json.dumps(current))
+    assert _latest_report_state_issues(latest, state=state, expected_spec=current["spec"]) == []
+    assert _latest_report_state_issues(
+        latest, state=state, expected_spec=current["spec"], allow_reconcile_report=False,
+    )
+    # An earlier same-day duplicate may also have put reconciliation in latest.json.
+    latest.write_text(json.dumps({**current, "run_at_utc": "2026-12-20T01:05:01Z"}))
+    assert _latest_report_state_issues(latest, state=state, expected_spec=current["spec"]) == []
+    # A duplicate execution writes its reconciliation into latest.json directly.
+    latest.write_text(json.dumps(current))
+    sibling.write_text("unrelated previous reconciliation")
+    assert _latest_report_state_issues(latest, state=state, expected_spec=current["spec"]) == []
+
+
+@pytest.mark.parametrize(("field", "bad_value"), [
+    ("spec", "another-track"), ("status", "partial"), ("status", None),
+    ("signal_date", "2026-12-18"), ("signal_date", None), ("mode", "protect_only"), ("mode", None),
+    ("run_at_utc", None), ("run_at_utc", "NaT"), ("run_at_utc", "2026-12-20T02:00:00"),
+    ("run_at_utc", "2026-12-20T01:59:59Z"), ("run_at_utc", "2026-12-20T02:00:03Z"),
+])
+def test_audit_explicit_reconciliation_rejects_foreign_or_stale_snapshot(tmp_path, field, bad_value):
+    latest, state, current = _maintenance_audit_case(tmp_path)
+    (tmp_path / "reconcile.json").write_text(json.dumps({**current, field: bad_value}))
+    assert _latest_report_state_issues(latest, state=state, expected_spec=current["spec"])
+
+
+@pytest.mark.parametrize("mode", ["protect_only", "reconcile_only"])
+def test_audit_maintenance_requires_matching_run_identity_and_ordered_times(tmp_path, mode):
+    latest, state, current = _maintenance_audit_case(tmp_path, mode)
+    latest.write_text(json.dumps(current))
+    assert _latest_report_state_issues(latest, state=state, expected_spec=current["spec"]) == []
+    for field in ("key", "status", "mode", "ran_at"):
+        altered = {**state, "runs": [*state["runs"][:-1], {**state["runs"][-1], field: "different"}]}
+        assert _latest_report_state_issues(latest, state=altered, expected_spec=current["spec"])
+    for field in ("last_run_at", "stop_reconciliation_through"):
+        assert _latest_report_state_issues(
+            latest, state={**state, field: "NaT"}, expected_spec=current["spec"],
+        )
+    state["runs"][0]["ran_at"] = current["run_at_utc"]
+    assert _latest_report_state_issues(latest, state=state, expected_spec=current["spec"])
+
+
+def test_audit_reconciliation_cannot_cover_a_newer_error_or_wrong_track(tmp_path: Path) -> None:
+    latest, state, current = _maintenance_audit_case(tmp_path)
+    assert _latest_report_state_issues(latest, state=state, expected_spec=current["spec"])
+    sibling = tmp_path / "reconcile.json"
+    sibling.write_text("invalid")
+    assert _latest_report_state_issues(latest, state=state, expected_spec=current["spec"])
+    sibling.write_text(json.dumps(current))
+    for payload in (
+        {"spec": current["spec"], "status": "error", "occurred_at": "2026-12-20T02:01:00Z"},
+        {**current, "mode": "execution", "run_at_utc": "2026-12-20T02:02:00Z"},
+        {**current, "spec": "other-track", "run_at_utc": "2026-12-20T01:05:01Z"},
+    ):
+        latest.write_text(json.dumps(payload))
+        assert _latest_report_state_issues(latest, state=state, expected_spec=current["spec"])
+
+
+@pytest.mark.parametrize('bad', ['markPrice', 'positionBalance', 'leverage'])
+def test_long_position_audit_cannot_infer_missing_mark_or_ignore_invalid_collateral(bad) -> None:
+    from scripts.audit_live_track import _position_risk_issues
+
+    row = {'symbol': 'NEARUSDT', 'total': '10', 'posSide': 'long', 'avgPrice': 5,
+           'markPrice': 5, 'positionBalance': 26, 'marginMode': 'isolated',
+           'leverage': 4, 'unrealisedPnl': 0, 'totalFunding': 0}
+    if bad == 'markPrice':
+        del row[bad]
+    else:
+        row[bad] = 'nan'
+    issues = _position_data_issues([row]) + _position_risk_issues([row], expected_leverage=4)
+    assert any(bad in item for item in issues)
+
+
+def test_l106_order_history_cannot_be_covered_by_nat_or_empty_checkpoint() -> None:
+    from atlas20.derivatives.live_chain import L106_PURELONG_G125_M090_SPEC as spec
+
+    event = {"track_spec": spec, "signal_date": "2026-12-21", "position_status": "ok",
+             "applied_at": "2026-12-22T01:05:00Z", "stopped_symbols": {}}
+    for value in (None, "NaT", "", "2026-12-21T01:05:00Z"):
+        issues = _active_event_state_issues(
+            {"last_status": "ok", "active_event": event, "stop_reconciliation_through": value},
+            signal_date=pd.Timestamp("2026-12-21T00:00:00Z"), journal=pd.DataFrame(),
+        )
+        assert any("order history high-water" in issue for issue in issues)
+
+
+@pytest.mark.parametrize("field,bad", [
+    ("symbol", "BTCUSDT"), ("side", "sell"), ("clientOid", "another"), ("orderId", "different"),
+    ("posSide", "short"),
+])
+def test_venue_trade_must_match_order_identity_even_if_numbers_coincide(field, bad) -> None:
+    trade = {"order_id": "1", "client_oid": "original", "symbol": "NEARUSDT", "qty": 2.0,
+             "avg_price": 5, "fee": -0.003, "position_side": "long", "side": "buy"}
+    venue = {"orderId": "1", "clientOid": "original", "symbol": "NEARUSDT", "cumExecQty": "2",
+             "avgPrice": "5", "fee": "-0.003", "feeCoin": "USDT", "posSide": "net", "side": "buy"}
+    assert _trade_mismatch(trade, venue) is None
+    assert _trade_mismatch(trade, {**venue, field: bad})
+
+
+def test_child_order_inherits_symbol_and_side_from_the_parent_in_venue_audit() -> None:
+    from scripts.audit_live_track import _venue_order_reconciliation
+
+    child = {"order_id": "x", "client_oid": "cx", "qty": 2, "avg_price": 5, "fee": -0.003}
+    trade = {**child, "symbol": "NEARUSDT", "side": "buy", "position_side": "long",
+             "child_order_ids": ["x"], "child_fills": [child]}
+    venue = {"orderId": "x", "clientOid": "cx", "symbol": "NEARUSDT", "side": "sell",
+             "cumExecQty": "2", "avgPrice": "5", "fee": "-0.003", "feeCoin": "USDT"}
+    _, mismatches, _ = _venue_order_reconciliation(
+        trade, {"x": venue}, specs_by_symbol={}, flag_missing_recent=True,
+    )
+    assert mismatches
+
+
+def test_zero_fill_and_reused_client_id_cannot_conceal_an_unrecorded_venue_fill() -> None:
+    from scripts.audit_live_track import _unjournaled_order_ids
+
+    journal = pd.DataFrame([{"trades": json.dumps([
+        {"order_id": "zero", "client_oid": "cz", "qty": 0, "status": "canceled"},
+        {"order_id": "old", "client_oid": "reused", "qty": 1, "status": "filled"},
+    ])}])
+    history = [{"orderId": "zero", "clientOid": "cz", "cumExecQty": "3"},
+               {"orderId": "new", "clientOid": "reused", "cumExecQty": "4"},
+               {"orderId": "old", "clientOid": "reused", "cumExecQty": "1"}]
+    assert _unjournaled_order_ids(history, journal) == ["new", "zero"]
+
+
+def test_daily_execution_report_timestamp_must_match_the_recorded_attempt(tmp_path) -> None:
+    latest, state, report = _maintenance_audit_case(tmp_path, mode="execution")
+    latest.write_text(json.dumps(report))
+    assert _latest_report_state_issues(latest, state=state, expected_spec=report["spec"]) == []
+    for start in ("2026-12-20T01:05:10Z", "2026-12-20T02:00:03Z", "NaT", None):
+        latest.write_text(json.dumps({**report, "run_at_utc": start}))
+        assert _latest_report_state_issues(latest, state=state, expected_spec=report["spec"])
+
+
+@pytest.mark.parametrize("track", ["ls104-g175-m090", "l106-purelong-g125-m090"])
+def test_offline_receipt_audit_does_not_touch_the_venue(tmp_path, monkeypatch, track):
+    from atlas20.derivatives.live_chain import live_track_profile
+    from scripts import audit_live_track as audit
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("offline audit attempted to construct a network client")
+
+    monkeypatch.setattr(audit.BitgetCredentials, "from_env", forbidden)
+    monkeypatch.setattr(audit.requests, "Session", forbidden)
+    monkeypatch.setenv("ATLAS20_TRACK_PROFILE", track)
+    profile = live_track_profile(track)
+    destination = tmp_path / "offline.json"
+    args = ["--offline", "--json-out", str(destination)]
+    # Even a corrupt ledger gets a machine-readable, fail-closed verdict.
+    damaged = tmp_path / "damaged.csv"
+    damaged.write_text("not,the,journal\n")
+    assert audit.main([*args, "--journal-file", str(damaged)]) == 1
+    result = json.loads(destination.read_text())
+    assert result["hard_failures"] and result["mode"] == "offline" and result["spec"] == profile.spec
+    if not (profile.live_dir / "latest.json").exists():
+        return
+    assert audit.main(args) == 0
+    result = json.loads(destination.read_text())
+    assert result["hard_failures"] == 0 and not result["venue_checked"]
+    assert result["prior_track_registry"] == str(profile.live_dir / "prior_track_order_registry.json")
+    assert result["acknowledged_restatements"] == str(profile.live_dir / "acknowledged_restatements.json")
+    latest = json.loads((profile.live_dir / "latest.json").read_text())
+    latest["report"]["equity_after"] = 0.0
+    changed = tmp_path / "wrong-account.json"
+    changed.write_text(json.dumps(latest))
+    assert audit.main([*args, "--latest-report", str(changed)]) == 1
+    assert json.loads(destination.read_text())["hard_failures"] > 0
+
+
+def test_offline_audit_cannot_overwrite_the_operational_audit(monkeypatch):
+    from scripts import audit_live_track as audit
+
+    monkeypatch.setenv("ATLAS20_TRACK_PROFILE", "l106-purelong-g125-m090")
+    with pytest.raises(SystemExit, match="separate"):
+        audit.main(["--offline"])
+
+
+@pytest.mark.parametrize("field", ["gross_after", "position_value"])
+def test_execution_snapshot_cannot_use_passive_drift_exception(tmp_path, field):
+    latest, state, report = _maintenance_audit_case(tmp_path, mode="execution")
+    for gross, ok in ((625.0, True), (625.00001, False), (700.0, False), (float("nan"), False)):
+        report["report"] = {"equity_after": 500, field: gross}
+        latest.write_text(json.dumps(report))
+        issues = _latest_report_state_issues(
+            latest, state=state, expected_spec=report["spec"], max_gross=1.25,
+        )
+        assert (not issues) == ok
+
+
+@pytest.mark.parametrize("qty,mark,ok", [
+    (6.25, 99.5, True), (6.25, 98, True), (6.25, 60, True),
+    (6.25, 59.99, False), (7.0, 99, False), (6.351, 99, False), (6.35, 99, True),
+    (6.3, 100, False),
+])
+def test_only_bounded_passive_gross_drift_is_allowed(qty, mark, ok):
+    from atlas20.derivatives.gross import passive_mark_drift_ok
+
+    position = {"symbol": "A", "posSide": "long", "total": qty, "avgPrice": 100, "markPrice": mark}
+    event = {"target_quantities": {"A": qty}, "position_status": "ok"}
+    assert passive_mark_drift_ok([position], event, gross=qty * mark,
+                                 equity=500 + qty * (mark - 100), max_gross=1.25) == ok
+
+
+@pytest.mark.parametrize("change", [
+    {"total": 6.250000002}, {"total": True}, {"symbol": "B"}, {"posSide": "short"},
+    {"posSide": "net", "total": -6.25}, {"markPrice": "NaN"}, {"avgPrice": "inf"},
+    {"avgPrice": None}, {"unrealisedPnl": -100.0},
+])
+def test_passive_drift_rejects_changed_leg_or_bad_evidence(change):
+    from atlas20.derivatives.gross import passive_mark_drift_ok
+
+    row = {"symbol": "A", "posSide": "long", "total": 6.25, "avgPrice": 100, "markPrice": 98}
+    event = {"target_quantities": {"A": 6.25}, "position_status": "ok"}
+    kwargs = {"gross": 612.5, "equity": 487.5, "max_gross": 1.25}
+    assert not passive_mark_drift_ok([{**row, **change}], event, **kwargs)
+
+
+def test_passive_drift_requires_every_leg_and_reconciles_portfolio_pnl():
+    from atlas20.derivatives.gross import passive_mark_drift_ok
+
+    a = {"symbol": "A", "posSide": "long", "total": 2, "avgPrice": 100, "markPrice": 101}
+    b = {"symbol": "B", "posSide": "net", "total": 4.25, "avgPrice": 100, "markPrice": 96}
+    event = {"target_quantities": {"A": 2.0000000005, "B": 4.25}, "position_status": "ok"}
+    kwargs = {"gross": 610, "equity": 485, "max_gross": 1.25}
+    assert passive_mark_drift_ok([a, b], event, **kwargs)
+    assert not passive_mark_drift_ok([a, b, b], event, **kwargs)
+    for invalid in (None, {}, {"A": 2}, {"A": 2, "B": 4.25, "C": 1}, {"A": 2, "B": True}):
+        assert not passive_mark_drift_ok([a, b], {**event, "target_quantities": invalid}, **kwargs)
+
+
+@pytest.mark.parametrize("change", [
+    {"equity_after": False}, {"equity_after": "inf"}, {"position_value": -1},
+    {"gross_after": 700}, {"positions_after": [{"total": 7, "markPrice": 100}]},
+    {"positions_after": None}, {"positions_after": [{"total": 6.25, "markPrice": "nan"}]},
+])
+def test_execution_snapshot_reconciles_all_gross_fields(change):
+    from atlas20.derivatives.gross import execution_gross_ok
+
+    report = {"equity_after": 500, "position_value": 625, "positions_after": [{"total": 6.25, "markPrice": 100}]}
+    assert execution_gross_ok(report, max_gross=1.25)
+    assert not execution_gross_ok({**report, **change}, max_gross=1.25)
+    assert not execution_gross_ok({"equity_after": 500}, max_gross=1.25)

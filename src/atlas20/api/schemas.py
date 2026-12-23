@@ -348,6 +348,8 @@ class LiveHandoffPayload(ApiModel):
     target_gross_exposure: float
     current_gross_exposure: float
     required_margin_fraction: float
+    raw_required_margin_fraction: float | None = None
+    margin_cap_bound: bool = False
     safety_reserve_fraction: float
     idle_allocatable_fraction: float
     incremental_reclaim_fraction: float

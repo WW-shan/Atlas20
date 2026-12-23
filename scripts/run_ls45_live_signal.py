@@ -1,13 +1,4 @@
-"""Build a frozen live long/short target ledger from the research engine.
-
-This is a thin, explicit wrapper around ``run_derivatives_shadow.py``.  It uses
-the LS45 signal construction and can layer the LS104 short-scale/gross/margin
-profile on top.  The selected profile writes the signed target ledger used by
-``plan_live_execution.py`` and ``execute_live_plan.py``.
-
-The wrapper deliberately contains only the profile pins; it never places
-orders.
-"""
+"""Build the configured live track's frozen ledger without placing orders."""
 
 from __future__ import annotations
 
@@ -93,11 +84,6 @@ def build_command(
         DEFAULT_RAW_DIR,
         "--warmup-raw-dir",
         DEFAULT_WARMUP_DIR,
-        "--market-raw-dir",
-        DEFAULT_RAW_DIR,
-        "--warmup-market-raw-dir",
-        DEFAULT_WARMUP_MARKET_DIR,
-        "--require-market-fills",
         "--start-date",
         DEFAULT_START,
         "--warmup-start",
@@ -136,6 +122,15 @@ def build_command(
         "--output-dir",
         resolved_output,
     ]
+    # The rollback LS45 profile pins scheduled fills to the hourly mark.
+    # A supplied market tree changes the engine's fill model even without
+    # --require-market-fills, so keep both flags off its replay command.
+    if is_ls104 or is_l106:
+        command.extend([
+            "--market-raw-dir", DEFAULT_RAW_DIR,
+            "--warmup-market-raw-dir", DEFAULT_WARMUP_MARKET_DIR,
+            "--require-market-fills",
+        ])
     if allow_final_provisional_fill:
         command.append("--allow-final-provisional-fill")
     if normalized_end is not None:
@@ -162,15 +157,19 @@ def main() -> int:
     parser.add_argument(
         "--track",
         choices=SUPPORTED_TRACKS,
-        default="ls45-g125",
+        default=None,
     )
     parser.add_argument(
         "--allow-final-provisional-fill",
         action="store_true",
-        help="allow the newest signal to use the last observed bar before 01:00 publishes",
+        help="defer replay of the newest target until the T+1 01:00 candle is available",
     )
     args = parser.parse_args()
     try:
+        if args.track is None:
+            from atlas20.derivatives.live_chain import configured_live_profile
+
+            args.track = configured_live_profile().name
         command = build_command(
             end_date=args.end_date,
             config=args.config,

@@ -27,7 +27,7 @@
    - 优化前：对 39,395 条 CMC JSON 行逐条做标量 `pd.to_datetime` 正则推断（5,220 万次函数调用），耗时 **9,900 ms（9.90s）**、峰值 RSS **224.82 MB**；
    - 优化后：耗时降至 **`360 ms（0.36s）`**、峰值 RSS **`113.92 MB`**，输出 `market_cap_gaps.csv` 与 `market_cap_gaps.json` **SHA-256 字节级 100% 一致**。
 3. **门禁安全的二进制面板缓存 `src/atlas20/data/fast_panel_cache.py`**：
-   - 以 `(resolved_path, mtime_ns, byte_size, sha_head_tail)` 四元组强校验文件身份（默认位于已被 `.gitignore` 覆盖的 `data/processed/.panel_cache/`），`panel_daily.csv` 发生任何追加、时间戳更新或首尾字节修改均**即时自动失效**，零陈旧数据风险；
+   - 缓存键包含解析后的路径、inode、ctime、mtime、字节数、首尾摘要和请求列。原地修改文件中部后即使恢复 mtime，仍可通过 ctime 检出变化。`data/processed/.panel_cache/` 是主机本地缓存，迁移时跳过，首次读取时按需重建。
    - 跨进程全表读取 **153.06 ms -> 24.80 ms（`6.2x`）**、4 列读取 **95.17 ms -> 9.12 ms（`10.4x`）**、同进程命中 **0.66 ms（`233x`）**。
 4. **Shell 包装层动态路径与 Linux `UTC` / `+0800` 双时区自适应**：
    - `ops/run_derivatives_prepare.sh`、`ops/run_derivatives_daily.sh`、`ops/run_live_monitor.sh`、`ops/run_dashboard_server.sh` 均从 `$0` 动态解析仓库根目录（默认 Linux 服务器部署目录 `/home/ubuntu/Atlas20`，支持 `ATLAS20_PROJECT_ROOT` 覆盖），无论部署在 `/home/ubuntu/Atlas20` 还是 `/opt/atlas20` 均开箱即用，且在 Linux `UTC (+0000)` 与 `Asia/Shanghai (+0800)` 下均干净通过（同时完整保留 macOS 本地 `+0800` `launchd` 保护）。
@@ -38,33 +38,72 @@
 
 > **铁律：同一 Bitget 账户绝不允许本地 macOS `launchd` 与东京服务器 `systemd` 同时启用定时任务！** 先停本地 `launchd`，同步状态后，再启用云端 `systemd`。
 
-### 步骤 1：在本地 macOS 停用 `launchd` 定时任务
+### 步骤 1　在本地 macOS 停用 `launchd` 定时任务
+
+先确认云端未启用同一账户的任务。避开盘前和交易窗口，等本地在途任务结束并核对最近一次执行结果，随后停用本地任务。`disable` 保证再次登录时仍然停用。
 
 ```sh
-for label in com.atlas20.derivatives-prepare com.atlas20.derivatives-execute com.atlas20.live-monitor com.atlas20.keep-awake com.atlas20.protect-live-logs; do
-  launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
-done
+(
+  set -eu
+  domain="gui/$(id -u)"
+  launchctl print "$domain" >/dev/null
+  for label in com.atlas20.derivatives-prepare com.atlas20.derivatives-execute com.atlas20.live-monitor com.atlas20.keep-awake com.atlas20.protect-live-logs; do
+    launchctl disable "$domain/$label"
+    if launchctl print "$domain/$label" >/dev/null 2>&1; then
+      launchctl bootout "$domain/$label"
+    fi
+    if launchctl print "$domain/$label" >/dev/null 2>&1; then
+      echo "still loaded: $label" >&2
+      exit 1
+    fi
+  done
+  launchctl print-disabled "$domain"
+)
 ```
 
-### 步骤 2：同步代码、凭据（`0600`）与实盘状态到东京服务器
+确认全部任务已停用后再同步。若要迁回 Mac，先停用云端任务并反向同步、核对状态，再对相同标签执行 `launchctl enable` 并用 `make install-launchd` 恢复调度。
+
+### 步骤 2　同步代码、凭据与实盘状态
+
+在服务器部署同一版本的仓库，检查 `config/track.env` 指向当前轨道。以下示例以 `ubuntu` 运行服务。通过既有安全渠道单独上传两份凭据，确保该用户可进入目录并读取文件。安装器不会修改文件所有权。
 
 ```sh
-# 在东京服务器准备凭据目录（权限 0700 / 文件 0600）：
 sudo mkdir -p /etc/atlas20
-sudo chown "$USER:$USER" /etc/atlas20
+sudo chown ubuntu:ubuntu /etc/atlas20
 chmod 700 /etc/atlas20
-# 上传 bitget.env 与 telegram.env 后锁死权限：
+# 以 ubuntu 上传后执行
 chmod 600 /etc/atlas20/bitget.env /etc/atlas20/telegram.env
-
-# 在本地 Mac 通过 rsync 同步数据缓存与当前轨道状态/流水至 /home/ubuntu/Atlas20：
-rsync -avz --progress data/processed/ ubuntu@hft.wwcloud.lol:/home/ubuntu/Atlas20/data/processed/
-rsync -avz --progress data/raw/ ubuntu@hft.wwcloud.lol:/home/ubuntu/Atlas20/data/raw/
-rsync -avz data/*_execution_state.json ubuntu@hft.wwcloud.lol:/home/ubuntu/Atlas20/data/
-rsync -avz reports/l106_live_g125/ ubuntu@hft.wwcloud.lol:/home/ubuntu/Atlas20/reports/l106_live_g125/
-rsync -avz reports/l106_live_g125_live/ ubuntu@hft.wwcloud.lol:/home/ubuntu/Atlas20/reports/l106_live_g125_live/
 ```
+
+以下命令适用于从本地 Mac 向**尚未运行过该账户的空目标目录**迁移既有 L106 实盘。若目标已有状态，先备份并逐项核对两端新旧关系，避免覆盖更新的回执、账本或停机开关。迁移过程中不使用 `--delete`。请在仓库根目录执行。
+
+```sh
+(
+  set -eu
+  dest=ubuntu@hft.wwcloud.lol:/home/ubuntu/Atlas20/
+  for file in data/l106_g125_execution_state.json reports/l106_live_g125_live/journal.csv \
+              reports/l106_live_g125/manifest.json reports/top50_data_readiness/latest_ready.json; do
+    test -f "$file" || { echo "review missing live evidence: $file" >&2; exit 1; }
+  done
+  rsync -avzR --progress --exclude='.panel_cache/' \
+    data/processed/ data/raw/ reports/top50_data_readiness/ \
+    reports/l106_live_g125/ reports/l106_live_g125_live/ "$dest"
+  for file in data/top50_readiness_state.json data/l106_g125_execution_state.json \
+              data/l106_g125_execution.KILL data/l106_g125_plan_state.json \
+              data/l106_g125_telegram_state.json reports/derivatives_track_live/capital_flows.csv; do
+    if [ -f "$file" ]; then rsync -avzR "$file" "$dest"; fi
+  done
+)
+```
+
+- 逐项核对 `ready/*.json`、`latest_ready.json`、完整目标与清单、`prepared.json`、`journal.csv`、旧轨订单登记、已确认重述和执行状态。若该账户从未成交、尚未创建流水或有文件缺失，先与源端记录核实原因。不要靠删除状态触发引导，也不要手工改写回执或摘要。确保首次自动执行前已在新主机完成当天的盘前审计。
+- 两端任一 `data/l106_g125_execution.KILL` 存在时保留停机状态，解除需要操作员明确确认。回滚轨道按各自独立的 `data/ls45_g175_*`、`reports/ls45_live_g175*` 或 `data/ls45_g125_*`、`reports/ls45_live_g125*` 成组迁移，保留各自停机开关、流水和回执，禁止混用。
+- L106 与 LS104 的盘前、信号和执行链固定使用 `data/raw/bitget_derivatives/merged_oos_20261112` 和 `reports/top50_data_readiness`。`DERIVATIVES_LIVE_RAW_DIR` 与 `TOP50_READINESS_REPORTS` 指向其他目录时，实盘目标会在刷新前退出。独立下载和离线诊断仍可自选目录。
+- 执行锁默认位于 `data/derivatives_execution.lock`。如需指定其他路径，准备、执行和手工运维命令应统一使用 `ATLAS20_EXECUTION_LOCK_FILE`。该变量优先于各轨局部锁配置。systemd 服务使用 `PrivateTmp=true`，请选择各任务均可访问的同一持久目录，避免 `/tmp` 和 `/var/tmp`。锁文件无需跨机复制。
 
 ### 步骤 3：预览并一键安装 `systemd` 单元（零常驻 RAM 快照模式 + 3 个 UTC 定时器）
+
+`--dry-run` 仅离线校验脚本、模板和渲染路径。正式安装会用实际服务用户检查凭据可读性、轨道配置、虚拟环境与工作目录写权限。新计时器启用前会核对 UTC 时间、触发服务与覆盖配置，并停用旧版 `atlas20-derivatives-{prepare,execute}.timer`。权限不足、旧任务无法停用或 systemd 状态无法核实时，先排查报错，保留停机状态。安装结束后，`make status-systemd` 会检查定时器同时处于 `enabled` 和 `active`、磁盘及加载配置一致、旧定时器未重新启用。
 
 ```sh
 cd /home/ubuntu/Atlas20
@@ -163,13 +202,27 @@ location /atlas20/ {
     make record-capital-flow AMOUNT=350 NOTE='reclaim from HFTtraining arb subaccount'
     ```
 
-### 4.2 `capital_handoff.json` 原子文件（默认零内存）与 `/api/live/handoff`（Schema `1.0`）状态机协同
+### 4.2 闲置资金交接与仪表盘快照（Schema `1.0`）
 
-`HFTtraining` 的 `Atlas20HandoffController` 默认直接读取原子落盘的 `/home/ubuntu/Atlas20/reports/l106_live_g125_live/capital_handoff.json`（若开启了 `:8788` 则同时兼容免密轮询 `http://127.0.0.1:8788/api/live/handoff`），根据 `regime_state` 自动完成两级平滑资金交接：
+`HFTtraining` 的 `Atlas20HandoffController` 默认读取 `/home/ubuntu/Atlas20/reports/l106_live_g125_live/capital_handoff.json`。启用独立服务后，也可读取 `http://127.0.0.1:8788/api/live/handoff`。准备、执行和巡检结束后，导出器分别原子替换交接文件及同目录下的 `dashboard_snapshot.json`。接口和文件共用一套核算逻辑。每个轨道使用自己的目录。显式指定的 `ATLAS20_TRACK_PROFILE` 必须非空且已注册。使用已有的 `config/track.env` 时须有且仅有一个有效的配置项，否则导出失败。
 
-| `regime_state` | 触发条件 | `HFTtraining` 自动动作 |
+| `regime_state` | 触发条件 | 套利侧操作 |
 |---|---|---|
-| **`"IDLE_CASH_READY"`** | `target_gross_exposure == 0` 且 `btc_distance_to_wakeup_pct < -4.0` | **满额运行期**：`idle_allocatable_fraction = 1.0`，套利系统可正常开新仓并吃满资金费率 |
-| **`"WARMUP_DRAIN"`** | `target_gross_exposure == 0` 且 `btc_distance_to_wakeup_pct >= -4.0`（BTC 距 `min(SMA75,100,125)` 不足 4%） | **提前 12–72h 温和排空期（`DRAIN_ONLY`）**：停止新开套利仓位，择优利用有利价差被动平仓，避免临时强平冲击成本 |
-| **`"PRE_OPEN_RECLAIM_WARNING"`** | `00:18 UTC`（北京 `08:18`）当日 `prepared.json` 已就绪且 `prepared_target_gross > current_gross_exposure` | **47 分钟盘前回收窗口（`00:18–01:05 UTC`）**：在 `01:00 UTC` 前平除所需套利仓位并将 `incremental_reclaim_fraction` 对应 USDT 划回 Atlas20 |
-| **`"ACTIVE_TREND"`** | `target_gross_exposure > 0`（`L106` 多头趋势持仓中） | 仅使用 `idle_allocatable_fraction = max(0, 1 - min(0.90, 0.515 * target_gross) - 0.10)` 对应的剩余闲置额度 |
+| `PRE_OPEN_RECLAIM_WARNING` | 在 `00:18 ≤ UTC < 01:05`（北京 `08:18–09:05`）的 47 分钟内，当日预备回执有效且目标总敞口大于已核实的现有敞口 | 停止新增套利，按 `incremental_reclaim_fraction` 提前回收保证金，争取在 `01:00 UTC` 前就绪 |
+| `IDLE_CASH_READY` | 当日执行和账户核对成功，目标及持仓均为空，无锁定保证金，信号日 BTC 价格低于 `min(SMA75, SMA100, SMA125)` 超过 4% | 使用已核实的闲置余额。可用余额覆盖全部权益时，闲置比例才是 `1.0` |
+| `ACTIVE_TREND` | 当日执行和账户核对成功，目标总敞口及实际持仓均为正 | 仅调配已扣除待补逐仓保证金和 10% 权益安全储备的余额 |
+| `WARMUP_DRAIN` | 空仓且距 BTC 唤醒均线 `>= -4%`，或准备、当日执行、余额、持仓、巡检及必要行情未能核实 | 只平不开。切轨期间上一轨道的账户快照仅供展示，等待新轨道完成核对 |
+
+`prepared_manifest_ok` 对应当日 `prepared.json`、轨道和规格、信号截止日、清单与目标文件哈希、数据指纹及目标账本的核验结果。执行器在交易前另行核验原始蜡烛文件。目标总敞口按最近一个完整目标事件的有符号权重绝对值求和。事件可以早于信号截止日，空表头表示现金目标。
+
+盘前可依据前一日已核实的同轨道持仓估算回收额。新清单通过 `target_symbols` 冻结目标资产到 Bitget 合约的映射。改名币映射到同一合约且方向一致时合并计算，每条腿只抵扣一次，大小写统一处理。旧清单没有此映射时按执行记录中的资产 ID 匹配。已锁定的保证金只能抵扣同一合约、同一方向的需求。例如 BTC 已多锁 142.5 USDT，新增 ETH 腿需要 257.5 USDT 时，仍须回收 257.5 USDT。
+
+初始保证金比例为 `min(轨道利用率上限, 0.515 × 目标总敞口)`，再计入已有持仓因浮亏和空头开仓价下限所需的补足额。回收额按腿求和，每条腿至少覆盖其现有持仓与目标持仓各自保证金缺口中的较大值。例如权益 1,000 USDT、目标 1 倍、已有 0.5 倍多头、浮亏 100 USDT、已锁定 257.5 USDT 时，应回收 `515 + 100 − 257.5 = 357.5 USDT`，对应 `incremental_reclaim_fraction = 0.3575`。缺少可用的前一日快照时，按目标初始保证金全额预警。
+
+`idle_allocatable_usdt` 同时受实际可用余额及权益减已锁定保证金的限制，`idle_allocatable_fraction` 是该金额占权益的比例。盘前预警和暂停调配期间两者均为零。
+
+执行后的资金调配需要当日同轨 `latest.json` 与执行状态 `runs` 末条记录共同确认。两者须能按运行时间、事件、目标和轨道核对，且均为 `mode=execution`、`status=ok`。按 `active_event` 核对方向和数量，发生风险缩量时采用有效数量。旧记录中的计划时间 `execution_hint` 只供展示。盘前抵扣昨日持仓时，核对的是昨日已提交的事件。
+
+巡检使用当日同轨 `audit.json` 核对目标和清单摘要、时间、权益、可用余额、实际逐仓占用及逐腿持仓。只有执行与审计均确认空仓、零锁定时，才兼容缺少逐腿明细的旧版成功审计。只有新报告、尚未写入对应状态，或审计证据不一致时，暂停调配。
+
+外部读取静态文件时应检查 `as_of_utc` 与当日时段，过期快照不能作为新增调配依据。Atlas20 不执行跨账户划转。

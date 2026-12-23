@@ -21,12 +21,14 @@ never writes to it.
 from __future__ import annotations
 
 import argparse
+import heapq
 import json
-import os
 import sys
-import tempfile
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
+from datetime import date
+from functools import lru_cache
+from math import isfinite
 from pathlib import Path
 from typing import Any
 
@@ -46,12 +48,21 @@ from atlas20.config import (  # noqa: E402
     load_config,
     load_sector_config,
 )  # noqa: E402
+from atlas20.data.cmc_evidence import RawCap, audit_cache_path, load_cmc_evidence  # noqa: E402
 from atlas20.data.coinmarketcap import CoinMarketCapClient  # noqa: E402
 from atlas20.data.completeness import assess_last_day  # noqa: E402
 from atlas20.data.processor import (  # noqa: E402
     ENDED_FEED_GRACE_DAYS,
     build_processed_datasets,
     load_candidate_assets,
+)
+from atlas20.data.raw_windows import (  # noqa: E402
+    EPOCH_ORDINAL,
+    ReadOnlyCache,
+    Window,
+    raw_window_session,
+    window_index,
+    window_slot,
 )
 from atlas20.logging_utils import configure_logging, get_logger  # noqa: E402
 from atlas20.universe.builder import build_rebalance_universe, prepare_market_data  # noqa: E402
@@ -76,103 +87,49 @@ def check(name: str, ok: bool, detail: str, warn: bool = False) -> None:
 MAX_PANEL_LAG_DAYS = 1
 
 
-def _cmc_supply_verdict_from_newest(
-    newest: Mapping[tuple[str, str], tuple[int, str, float, float, float]],
-) -> tuple[bool, str]:
-    total = len(newest)
-    if not total:
-        return False, "no usable CoinMarketCap market-cap/supply rows were found"
-    over_one_pct = 0
-    worst_gap = 0.0
-    worst_label = ""
-    for (coin_id, _day), (_mtime, day, close, cap, supply) in newest.items():
+@dataclass
+class _SupplyCheck:
+    """Reduce one coin at a time, after resolving all revisions to each day."""
+
+    total: int = 0
+    over_one_pct: int = 0
+    worst_gap: float = 0.0
+    worst_label: str = ""
+
+    def add(self, coin_id: str, day: str, quote: RawCap) -> None:
+        _, close, cap, supply = quote
+        if not (isfinite(close) and isfinite(cap) and isfinite(supply) and close > 0 and cap > 0 and supply > 0):
+            return
+        self.total += 1
         expected = close * supply
-        ratio = max(cap / expected, expected / cap)
-        gap = ratio - 1.0
-        if gap > 0.01:
-            over_one_pct += 1
-        if gap > worst_gap:
-            worst_gap = gap
-            worst_label = f"{coin_id}@{day}"
-    implausible = worst_gap > 1.0
-    detail = (
-        f"unique provider rows={total}, rows >1%={over_one_pct}, "
-        f"worst={worst_gap:.4%} ({worst_label or 'none'}); rankings use CMC's reported market cap directly"
-    )
-    if implausible:
-        detail += "; implausible cap/supply discrepancy exceeds the 2x sanity bound"
-    return not implausible, detail
+        gap = max(cap / expected, expected / cap) - 1.0 if expected > 0 else float("inf")
+        self.over_one_pct += int(gap > 0.01)
+        if gap > self.worst_gap:
+            self.worst_gap = gap
+            self.worst_label = f"{coin_id}@{day}"
+
+    def verdict(self) -> tuple[bool, str]:
+        if not self.total:
+            return False, "no usable CoinMarketCap market-cap/supply rows were found"
+        detail = (
+            f"unique provider rows={self.total}, rows >1%={self.over_one_pct}, "
+            f"worst={self.worst_gap:.4%} ({self.worst_label or 'none'}); rankings use CMC's reported market cap directly"
+        )
+        if self.worst_gap > 1.0:
+            detail += "; implausible cap/supply discrepancy exceeds the 2x sanity bound"
+        return self.worst_gap <= 1.0, detail
 
 
-def _extract_cmc_window_summary(path: Path) -> dict[str, Any]:
-    """Parse one CMC history JSON once for integrity, supply, and survivorship checks."""
-
-    try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
-    except (json.JSONDecodeError, OSError, UnicodeDecodeError):
-        return {"status": "corrupt"}
-    if not payload:
-        return {"status": "empty"}
-    rows = (
-        payload
-        if isinstance(payload, list)
-        else ((payload.get("quotes") or []) if isinstance(payload, dict) else [])
-    )
-    is_list = isinstance(payload, list)
-    max_open = ""
-    supply_rows: dict[str, list[float]] = {}
-    cap_rows: dict[str, float] = {}
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        raw_open = row.get("timeOpen")
-        day_open = str(raw_open)[:10] if raw_open else ""
-        if day_open and day_open > max_open:
-            max_open = day_open
-        quote = row.get("quote") or {}
-        raw_cap = quote.get("marketCap")
-        if day_open and raw_cap is not None:
-            try:
-                cap_only = float(raw_cap)
-                if np.isfinite(cap_only) and cap_only > 0.0:
-                    prev_cap = cap_rows.get(day_open)
-                    if prev_cap is None or cap_only > prev_cap:
-                        cap_rows[day_open] = cap_only
-            except (TypeError, ValueError):
-                pass
-        if is_list:
-            close = quote.get("close")
-            supply = quote.get("circulatingSupply")
-            if close is None or raw_cap is None or supply is None:
-                continue
-            try:
-                close_f, cap_f, supply_f = float(close), float(raw_cap), float(supply)
-            except (TypeError, ValueError):
-                continue
-            if (
-                np.isfinite(close_f)
-                and np.isfinite(cap_f)
-                and np.isfinite(supply_f)
-                and close_f > 0.0
-                and cap_f > 0.0
-                and supply_f > 0.0
-            ):
-                day = day_open or str(row.get("timeClose") or "")[:10]
-                if day:
-                    supply_rows[day] = [close_f, cap_f, supply_f]
-    return {
-        "status": "ok",
-        "is_list": is_list,
-        "max_open": max_open,
-        "supply_rows": supply_rows,
-        "cap_rows": cap_rows,
-    }
+@lru_cache(maxsize=8192)
+def _day_label(day: int) -> str:
+    return date.fromordinal(day + EPOCH_ORDINAL).isoformat()
 
 
 def _scan_cmc_cache_single_pass(
     cache_files: Collection[Path],
     *,
     cache_path: Path | None = None,
+    rank_limit: int | None = None,
 ) -> tuple[
     list[str],
     list[str],
@@ -181,102 +138,123 @@ def _scan_cmc_cache_single_pass(
     tuple[bool, str],
     dict[tuple[str, int], float],
 ]:
-    """Single-pass (stat-cached) scan of CMC history JSONs replacing 3 full-tree passes."""
-
-    store: dict[str, Any] = {}
-    dirty = False
-    if cache_path is not None and cache_path.is_file():
-        try:
-            loaded = json.loads(cache_path.read_text(encoding="utf-8"))
-            if isinstance(loaded, dict):
-                store = loaded
-        except (OSError, json.JSONDecodeError):
-            store = {}
-
+    """Resolve revisions before limiting daily ranks. Supply checks cover every coin."""
+    if rank_limit is not None and rank_limit < 1:
+        raise ValueError("rank_limit must be positive")
     corrupt: list[str] = []
     empty: list[str] = []
     windows: dict[int, list[tuple[int, int]]] = {}
     last_print: dict[int, pd.Timestamp] = {}
-    summaries_with_meta: list[tuple[int, str, Path, dict[str, Any]]] = []
-
-    for path in sorted(cache_files):
-        try:
-            st = path.stat()
-        except OSError:
+    latest_caps: dict[tuple[str, int], float] = {}
+    leaders: dict[str, list[tuple[float, int]]] = {}
+    supply = _SupplyCheck()
+    grouped: dict[tuple[Path, str], list[Path]] = {}
+    for path in cache_files:
+        if not path.is_file():
             corrupt.append(path.name)
             continue
-        sig = [st.st_size, st.st_mtime_ns, st.st_ctime_ns, st.st_ino]
-        key = str(path.resolve())
-        entry = store.get(key)
-        if isinstance(entry, dict) and entry.get("sig") == sig:
-            summary = entry["val"]
+        grouped.setdefault((path.parent, path.stem.partition("_")[0]), []).append(path)
+
+    for (_, coin), paths in sorted(grouped.items()):
+        evidence = load_cmc_evidence(paths, cache_path=cache_path)
+        corrupt.extend(evidence.corrupt)
+        empty.extend(evidence.empty)
+        cid = int(coin) if coin.isdigit() else None
+        if cid is not None:
+            for name, latest in evidence.windows.items():
+                parts = Path(name).stem.split("_")
+                if len(parts) != 3:
+                    continue
+                try:
+                    bounds = int(parts[1]), int(parts[2])
+                except ValueError:
+                    continue
+                windows.setdefault(cid, []).append(bounds)
+                if latest is not None:
+                    stamp = pd.Timestamp(latest, unit="D")
+                    last_print[cid] = max(stamp, last_print.get(cid, stamp))
+        for day, quote in evidence.caps.items():
+            label = _day_label(day)
+            supply.add(coin, label, quote)
+            if cid is None or not isfinite(quote.cap):
+                continue
+            if rank_limit is None:
+                latest_caps[label, cid] = quote.cap
+            elif quote.cap > 0:
+                # Break exact cap ties by ascending CMC id, independent of file order.
+                heap = leaders.setdefault(label, [])
+                if len(heap) < rank_limit:
+                    heapq.heappush(heap, (quote.cap, -cid))
+                else:
+                    heapq.heappushpop(heap, (quote.cap, -cid))
+    for label, heap in leaders.items():
+        for cap, negative_id in heap:
+            latest_caps[label, -negative_id] = cap
+    return sorted(corrupt), sorted(empty), windows, last_print, supply.verdict(), latest_caps
+
+
+def _scan_venue_cache(
+    directory: Path, cache_path: Path, *, floor: float | None = None,
+) -> tuple[int, list[str], list[str], list[str], set[str]]:
+    """Audit JSON integrity and optionally Binance liquidity, one pair at a time.
+
+    Preserve per-file evidence even for delisted pairs and short tail windows.
+    Only a verified prefix is reusable, including the floor used to classify it.
+    """
+    files = window_index(directory).all_paths()
+    groups: dict[str, list[Path]] = {}
+    for path in files:
+        groups.setdefault(path.stem.partition("_")[0], []).append(path)
+    corrupt: list[str] = []
+    empty: list[str] = []
+    thin: list[str] = []
+    liquid: set[str] = set()
+    for pair, paths in sorted(groups.items()):
+        manifest = sorted(Window.from_path(path) for path in paths)
+        slot = window_slot(directory, pair, f"venue-audit-v1:{floor}", cache_path)
+        offset, saved = slot.read_prefix(manifest) if slot else (0, None)
+        pair_empty: list[str]
+        pair_thin: list[str]
+        has_liquidity: bool
+        if saved is not None:
+            pair_empty, pair_thin, has_liquidity = saved
         else:
-            summary = _extract_cmc_window_summary(path)
-            store[key] = {"sig": sig, "val": summary}
-            dirty = True
-
-        status = summary.get("status")
-        if status == "corrupt":
-            corrupt.append(path.name)
-            continue
-        if status == "empty":
-            empty.append(path.name)
-            continue
-        parts = path.stem.split("_")
-        if len(parts) == 3:
-            cid_int = int(parts[0])
-            windows.setdefault(cid_int, []).append((int(parts[1]), int(parts[2])))
-            max_open = str(summary.get("max_open") or "")
-            if max_open:
-                newest_ts = pd.Timestamp(max_open)
-                prev_ts = last_print.get(cid_int)
-                last_print[cid_int] = max(newest_ts, prev_ts) if prev_ts is not None else newest_ts
-        summaries_with_meta.append((st.st_mtime_ns, path.name, path, summary))
-
-    if dirty and cache_path is not None:
-        try:
-            cache_path.parent.mkdir(parents=True, exist_ok=True)
-            fd, tmp_name = tempfile.mkstemp(
-                dir=cache_path.parent, prefix=f".{cache_path.name}.", suffix=".tmp"
-            )
-            os.close(fd)
-            tmp = Path(tmp_name)
+            pair_empty, pair_thin, has_liquidity = [], [], False
+        readable = True
+        for window in manifest[offset:]:
             try:
-                tmp.write_text(json.dumps(store, separators=(",", ":")), encoding="utf-8")
-                os.replace(tmp, cache_path)
-            finally:
-                tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
+                rows = json.loads((directory / window.name).read_bytes())
+            except (OSError, ValueError):
+                corrupt.append(window.name)
+                readable = False
+                continue
+            if not isinstance(rows, list) or not rows:
+                pair_empty.append(window.name)
+            elif floor is not None:
+                for row in rows:
+                    if not isinstance(row, list) or len(row) < 8:
+                        continue
+                    try:
+                        volume = float(row[7])
+                    except (ValueError, TypeError, OverflowError):
+                        continue
+                    if isfinite(volume) and volume >= floor:
+                        has_liquidity = True
+                        break
+                else:
+                    pair_thin.append(window.name)
+            del rows
+        if offset < len(manifest) and readable and slot is not None:
+            if manifest != sorted(Window.from_path(path) for path in paths):
+                raise RuntimeError(f"Venue windows changed while auditing {directory} for {pair}")
+            slot.save(manifest, (pair_empty, pair_thin, has_liquidity))
+        empty.extend(pair_empty)
+        thin.extend(pair_thin)
+        if has_liquidity:
+            liquid.add(pair)
+    return len(files), sorted(corrupt), sorted(empty), sorted(thin), liquid
 
-    newest_supply: dict[tuple[str, str], tuple[int, str, float, float, float]] = {}
-    max_cap_by_date_coin: dict[tuple[str, int], float] = {}
-    for mtime_ns, _name, path, summary in sorted(
-        summaries_with_meta, key=lambda item: (item[0], item[1])
-    ):
-        stem0 = path.stem.split("_", 1)[0]
-        if summary.get("is_list"):
-            for day, vals in (summary.get("supply_rows") or {}).items():
-                newest_supply[(stem0, day)] = (
-                    mtime_ns,
-                    day,
-                    float(vals[0]),
-                    float(vals[1]),
-                    float(vals[2]),
-                )
-        try:
-            cid_cap = int(stem0)
-        except ValueError:
-            cid_cap = None
-        if cid_cap is not None:
-            for day, cap_val in (summary.get("cap_rows") or {}).items():
-                cap_f = float(cap_val)
-                prev = max_cap_by_date_coin.get((day, cid_cap))
-                if prev is None or cap_f > prev:
-                    max_cap_by_date_coin[(day, cid_cap)] = cap_f
 
-    supply_verdict = _cmc_supply_verdict_from_newest(newest_supply)
-    return corrupt, empty, windows, last_print, supply_verdict, max_cap_by_date_coin
 def cmc_market_cap_supply_report(
     cache_files: Collection[Path],
     *,
@@ -301,24 +279,7 @@ def cmc_market_cap_supply_report(
         verdict = pre_scanned[4]
         if isinstance(verdict, tuple) and len(verdict) == 2:
             return bool(verdict[0]), str(verdict[1])
-    newest: dict[tuple[str, str], tuple[int, str, float, float, float]] = {}
-    for path in sorted(
-        cache_files, key=lambda item: (item.stat().st_mtime_ns, item.name)
-    ):
-        summary = _extract_cmc_window_summary(path)
-        if summary.get("status") != "ok" or not summary.get("is_list"):
-            continue
-        coin_id = path.stem.split("_", 1)[0]
-        mtime_ns = path.stat().st_mtime_ns
-        for day, vals in (summary.get("supply_rows") or {}).items():
-            newest[(coin_id, day)] = (
-                mtime_ns,
-                day,
-                float(vals[0]),
-                float(vals[1]),
-                float(vals[2]),
-            )
-    return _cmc_supply_verdict_from_newest(newest)
+    return _scan_cmc_cache_single_pass(cache_files)[4]
 
 
 def panel_freshness(
@@ -502,17 +463,24 @@ class PersistedBuild:
 
 
 def load_persisted_build(processed_dir: Path) -> tuple[PersistedBuild | None, str]:
-    """Read the persisted set exactly as the strategy scripts do."""
+    """Read the strategy's persisted rows, projecting only fields checked here."""
     missing = [
         name for name in PROCESSED_ARTIFACTS if not (processed_dir / name).exists()
     ]
     if missing:
         return None, f"missing persisted artifact(s) {missing} in {processed_dir}"
     try:
-        panel = pd.read_csv(processed_dir / "panel_daily.csv")
+        # Repeated labels otherwise dominate memory while both builds are live.
+        labels = {"coin_id", "symbol", "price_source", "volume_source", "market_cap_source"}
+        fields = {"date", *_DRIFT_COLUMNS, *labels}
+        panel = pd.read_csv(
+            processed_dir / "panel_daily.csv", usecols=fields.__contains__,
+            dtype=dict.fromkeys(labels, "category"), parse_dates=["date"],
+        )
+        panel["coin_id"] = panel["coin_id"].astype(str)
         metadata = pd.read_csv(processed_dir / "metadata.csv").set_index("coin_id")
         quality = pd.read_csv(processed_dir / "data_quality.csv")
-        panel["date"] = pd.to_datetime(panel["date"]).dt.normalize()
+        panel["date"] = _utc_panel_days(panel["date"])
     except (OSError, ValueError, KeyError, pd.errors.ParserError) as exc:
         return None, f"unreadable persisted artifact in {processed_dir}: {exc}"
     written_at = {
@@ -570,6 +538,10 @@ def persisted_build_consistency(build: PersistedBuild) -> tuple[bool, str]:
     return not problems, detail + ("; " + "; ".join(problems) if problems else "")
 
 
+def _utc_panel_days(days: pd.Series) -> pd.Series:
+    return pd.to_datetime(days, utc=True, format="mixed").dt.tz_convert(None).dt.normalize()
+
+
 def panel_drift(persisted: pd.DataFrame, rebuilt: pd.DataFrame) -> tuple[bool, str]:
     """Does a rebuild from the raw cache reproduce the persisted panel exactly?"""
     key = ["date", "coin_id"]
@@ -579,35 +551,40 @@ def panel_drift(persisted: pd.DataFrame, rebuilt: pd.DataFrame) -> tuple[bool, s
         if column in persisted.columns and column in rebuilt.columns
     ]
 
-    def _prepared(frame: pd.DataFrame) -> pd.DataFrame:
-        prepared = frame[key + columns].copy()
-        prepared["date"] = pd.to_datetime(prepared["date"]).dt.normalize()
-        prepared["coin_id"] = prepared["coin_id"].astype(str)
-        for column in columns:
-            prepared[column] = pd.to_numeric(prepared[column], errors="coerce").astype(
-                float
-            )
-        return prepared
+    def _keys(frame: pd.DataFrame) -> pd.DataFrame:
+        return pd.DataFrame({
+            "date": _utc_panel_days(frame["date"]),
+            "coin_id": frame["coin_id"].astype(str),
+        }).reset_index(drop=True)
 
-    left, right = _prepared(persisted), _prepared(rebuilt)
-    merged = left.merge(
-        right, on=key, how="outer", suffixes=("_persisted", "_rebuild"), indicator=True
-    )
-    only_persisted = int((merged["_merge"] == "left_only").sum())
-    only_rebuild = int((merged["_merge"] == "right_only").sum())
-    both = merged[merged["_merge"] == "both"]
+    left, right = _keys(persisted), _keys(rebuilt)
+    # A normal rebuild has identical key order. Compare columns individually
+    # without copying both wide panels into a many-to-many outer join.
+    if left.equals(right):
+        left_rows = right_rows = np.arange(len(left))
+    else:
+        # Match repeated occurrences one-to-one. A duplicate must neither
+        # disappear nor multiply every other copy of its (date, coin) key.
+        for keys in (left, right):
+            keys["occurrence"] = keys.groupby(key, sort=False, dropna=False).cumcount()
+        matches = left.reset_index(names="old").merge(
+            right.reset_index(names="new"), on=[*key, "occurrence"], how="inner",
+        )
+        left_rows, right_rows = matches["old"].to_numpy(), matches["new"].to_numpy()
+    only_persisted = len(left) - len(left_rows)
+    only_rebuild = len(right) - len(right_rows)
     examples: list[str] = []
     differing = 0
     for column in columns:
-        old, new = both[f"{column}_persisted"], both[f"{column}_rebuild"]
-        changed = ~pd.Series(
-            np.isclose(old, new, rtol=1e-9, atol=0.0, equal_nan=True), index=both.index
-        )
-        differing += int(changed.sum())
-        for index in both.index[changed][: max(0, 3 - len(examples))]:
+        old = pd.to_numeric(persisted[column], errors="coerce").to_numpy(dtype=float)[left_rows]
+        new = pd.to_numeric(rebuilt[column], errors="coerce").to_numpy(dtype=float)[right_rows]
+        changed = np.flatnonzero(~np.isclose(old, new, rtol=1e-9, atol=0.0, equal_nan=True))
+        differing += len(changed)
+        for pos in changed[: max(0, 3 - len(examples))]:
+            index = left_rows[pos]
             examples.append(
-                f"{both.at[index, 'coin_id']}@{both.at[index, 'date'].date()} {column} "
-                f"{old[index]:.6g}->{new[index]:.6g}"
+                f"{left.at[index, 'coin_id']}@{left.at[index, 'date'].date()} {column} "
+                f"{old[pos]:.6g}->{new[pos]:.6g}"
             )
     persisted_ids, rebuilt_ids = set(left["coin_id"]), set(right["coin_id"])
 
@@ -1095,7 +1072,7 @@ def gap_fill_provenance_check(
     if "coin_id" not in quality.columns:
         return False, "data_quality.csv has no coin_id column"
 
-    source = panel["price_source"].fillna("").astype(str)
+    source = panel["price_source"].astype("string").fillna("")
     exchange = source.str.startswith("exchange_gap_fill:")
     coin_ids = panel["coin_id"].fillna("").astype(str)
     dates = (
@@ -1218,7 +1195,8 @@ def raw_cmc_price_histories(config: Any, raw_dir: Path) -> dict[str, pd.Series]:
     of the cache, trimmed to the first day with a real market cap. Read-only.
     """
     candidates = load_candidate_assets(config)
-    client = CoinMarketCapClient(config.providers.coinmarketcap, raw_dir)
+    cache = ReadOnlyCache(config.resolve_path(config.paths.processed_dir) / ".window_cache")
+    client = CoinMarketCapClient(config.providers.coinmarketcap, raw_dir, cache_dir=cache)
     histories: dict[str, pd.Series] = {}
     for row in candidates.itertuples(index=False):
         cmc_id = getattr(row, "cmc_id", None)
@@ -1543,6 +1521,7 @@ def empty_tail_windows(
     return not unexplained, detail
 
 
+@raw_window_session()
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Audit the Atlas20 data chain")
     parser.add_argument("--config", default="config/base.yaml")
@@ -1563,19 +1542,18 @@ def main(argv: list[str] | None = None) -> int:
 
     # ---------------------------------------------------------------- cache
     cache_dir = raw_dir / "coinmarketcap" / "history"
-    cache_files = sorted(cache_dir.glob("*.json"))
-    cmc_audit_cache = Path(
-        os.environ.get("ATLAS20_CMC_AUDIT_CACHE_PATH")
-        or (Path(tempfile.gettempdir()) / f"atlas20_cmc_audit_cache_{os.getuid()}.json")
-    )
+    cache_files = window_index(cache_dir).all_paths()
+    cache_path = audit_cache_path()
     (
         corrupt,
         empty,
         windows,
         last_print,
         (supply_ok, supply_detail),
-        max_cap_by_date_coin,
-    ) = _scan_cmc_cache_single_pass(cache_files, cache_path=cmc_audit_cache)
+        latest_cap_by_date_coin,
+    ) = _scan_cmc_cache_single_pass(
+        cache_files, cache_path=cache_path, rank_limit=config.universe.universe_size
+    )
 
     check(
         "cmc cache: every file parses",
@@ -1607,62 +1585,44 @@ def main(argv: list[str] | None = None) -> int:
         f"{len(windows)} coins with cached history",
     )
 
+    del cache_files, windows, last_print
     binance_floor = float(config.providers.binance.min_daily_dollar_volume)
+    venue_cache = cache_path.with_name(cache_path.name + ".d")
     thin_rows: list[str] = []
     covered_pairs: set[str] = set()
     for venue, label in (("gateio", "Gate.io"), ("binance", "Binance")):
-        venue_dir = raw_dir / venue / "candles"
-        venue_files = sorted(venue_dir.glob("*.json")) if venue_dir.exists() else []
-        venue_corrupt: list[str] = []
-        venue_empty: list[str] = []
-        for path in venue_files:
-            try:
-                payload = json.loads(path.read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, OSError):
-                venue_corrupt.append(path.name)
-                continue
-            if not payload or not isinstance(payload, list):
-                venue_empty.append(path.name)
-                continue
-            if venue == "binance":
-                liquid_days = 0
-                for row in payload:
-                    if not isinstance(row, (list, tuple)) or len(row) < 8:
-                        continue
-                    try:
-                        volume = float(row[7])
-                    except (TypeError, ValueError):
-                        continue
-                    if volume >= binance_floor:
-                        liquid_days += 1
-                        break
-                if liquid_days:
-                    covered_pairs.add(path.stem.split("_", 1)[0])
-                else:
-                    thin_rows.append(path.name)
+        count, venue_corrupt, venue_empty, thin, liquid = _scan_venue_cache(
+            raw_dir / venue / "candles", venue_cache,
+            floor=binance_floor if venue == "binance" else None,
+        )
+        if venue == "binance":
+            covered_pairs = liquid
+            # A short restatement window can be thin while the pair has
+            # real, liquid history in its earlier windows.
+            thin_rows = [name for name in thin if name.partition("_")[0] not in liquid]
         check(
             f"{venue} cache: every file parses",
             not venue_corrupt,
-            f"{len(venue_files)} files, corrupt={venue_corrupt[:5]}",
+            f"{count} files, corrupt={venue_corrupt[:5]}",
         )
         if venue == "gateio":
             check(
                 f"{venue} cache: no empty payloads",
                 not venue_empty,
-                f"{len(venue_files)} files, empty={venue_empty[:5]}",
+                f"{count} files, empty={venue_empty[:5]}",
             )
         else:
-            carried = len(venue_files) - len(venue_empty)
+            carried = count - len(venue_empty) - len(venue_corrupt)
             check(
                 f"{venue} cache: venue-wide empty responses are ruled out",
-                carried >= max(10, len(venue_files) // 2),
-                f"{carried}/{len(venue_files)} cached pair(s) carry data; "
+                carried >= max(10, count // 2),
+                f"{carried}/{count} cached pair(s) carry data; "
                 f"unlisted/delisted={sorted(name.split('_', 1)[0] for name in venue_empty)}",
             )
         check(
             f"{venue} cache: populated for the venue vote",
-            bool(venue_files),
-            f"{len(venue_files)} cached pair window(s) from {label}",
+            bool(count),
+            f"{count} cached pair window(s) from {label}",
         )
 
     check(
@@ -1676,22 +1636,13 @@ def main(argv: list[str] | None = None) -> int:
         f"{len(covered_pairs)} pair(s) with liquid history",
     )
 
-    pap_cache_dir = raw_dir / "coinpaprika" / "history"
-    pap_files = sorted(pap_cache_dir.glob("*.json")) if pap_cache_dir.exists() else []
-    pap_corrupt: list[str] = []
-    pap_empty: list[str] = []
-    for path in pap_files:
-        try:
-            payload = json.loads(path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
-            pap_corrupt.append(path.name)
-            continue
-        if not payload or not isinstance(payload, list):
-            pap_empty.append(path.name)
+    pap_count, pap_corrupt, pap_empty, _, _ = _scan_venue_cache(
+        raw_dir / "coinpaprika" / "history", venue_cache
+    )
     check(
         "coinpaprika cache: every file parses",
         not pap_corrupt,
-        f"{len(pap_files)} files, corrupt={pap_corrupt[:5]}",
+        f"{pap_count} files, corrupt={pap_corrupt[:5]}",
     )
     check(
         "coinpaprika cache: no empty payloads",
@@ -1708,12 +1659,14 @@ def main(argv: list[str] | None = None) -> int:
             config,
             load_sector_config(config.resolve_path("config/sectors.yaml")),
             persist=False,
+            market_data_only=True,
         ),
     )
     if build is None:
         return _report()
     panel, metadata, quality = build.panel, build.metadata, build.quality
-    panel = panel.sort_values(["coin_id", "date"])
+    del build
+    panel = panel.sort_values(["coin_id", "date"], ignore_index=True)
 
     dupes = int(panel.duplicated(subset=["date", "coin_id"]).sum())
     check("panel: no duplicate (date, coin)", dupes == 0, f"duplicates={dupes}")
@@ -1782,8 +1735,8 @@ def main(argv: list[str] | None = None) -> int:
         agrees = (prev / nxt).between(0.5, 2)
         ratio = s / prev
         flagged = agrees & ((ratio > 3) | (ratio < 1 / 3)) & prev.notna() & nxt.notna()
-        for date in s.index[flagged]:
-            spikes.append((coin_id, str(date.date())))
+        for day in s.index[flagged]:
+            spikes.append((coin_id, str(day.date())))
     check("panel: no single-day bad prints", not spikes, f"flagged={spikes[:5]}")
 
     level_ok, level_detail, level_warn = level_corruption_report(
@@ -1968,7 +1921,7 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     stale_runs: list[tuple[str, int]] = []
-    for coin_id, g in panel.sort_values(["coin_id", "date"]).groupby("coin_id"):
+    for coin_id, g in panel.groupby("coin_id"):
         prices = g["price"].reset_index(drop=True)
         unchanged = prices.diff() == 0
         longest = int(unchanged.groupby((~unchanged).cumsum()).cumsum().max() or 0)
@@ -1981,6 +1934,8 @@ def main(argv: list[str] | None = None) -> int:
     )
 
     # ------------------------------------------------------------- universe
+    panel_symbols = {str(value).upper() for value in panel["symbol"].unique()}
+    panel = panel[["date", "coin_id", *_DRIFT_COLUMNS]]
     market = prepare_market_data(panel, metadata, config)
     backtest_returns = market.returns.loc[config.start_timestamp : config.end_timestamp]
     audit_dates, date_counts = universe_audit_dates(backtest_returns.index, config)
@@ -2036,27 +1991,13 @@ def main(argv: list[str] | None = None) -> int:
 
     audit_date_strs = {pd.Timestamp(day).strftime("%Y-%m-%d") for day in audit_dates}
     missing_members: dict[str, int] = {}
-    if max_cap_by_date_coin:
-        filtered_caps = [
-            (day, cid, symbol_by_id.get(cid, str(cid)), cap_val)
-            for (day, cid), cap_val in max_cap_by_date_coin.items()
-            if day in audit_date_strs
-        ]
-        if filtered_caps:
-            caps = pd.DataFrame(
-                filtered_caps, columns=["date", "cmc_id", "symbol", "market_cap"]
-            ).sort_values("market_cap", ascending=False)
-            caps["rank"] = caps.groupby("date").cumcount() + 1
-            true_top = caps[caps["rank"] <= config.universe.universe_size]
-            panel_symbols = {str(value).upper() for value in panel["symbol"].unique()}
-            absent = true_top[~true_top["symbol"].str.upper().isin(panel_symbols)]
-            missing_members = {
-                str(k): int(v)
-                for k, v in absent.groupby("symbol")
-                .size()
-                .sort_values(ascending=False)
-                .items()
-            }
+    # The scanner retained only the Top-N positive caps on each UTC day.
+    for day, cid in latest_cap_by_date_coin:
+        if day in audit_date_strs:
+            symbol = symbol_by_id.get(cid, str(cid))
+            if symbol not in panel_symbols:
+                missing_members[symbol] = missing_members.get(symbol, 0) + 1
+    del latest_cap_by_date_coin
 
     survivorship_ok, survivorship_detail = survivorship_verdict(
         missing_members, config.universe.cmc_policy_exclusions

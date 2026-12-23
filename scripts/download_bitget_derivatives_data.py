@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
 from datetime import datetime, time, timezone
 import hashlib
 import inspect
@@ -45,9 +46,9 @@ for path in (PROJECT_ROOT, SRC_DIR):
         sys.path.insert(0, str(path))
 
 from atlas20.derivatives.bitget import BitgetClient, CANDLE_COLUMNS, _RateLimiter  # noqa: E402
-from atlas20.derivatives.data_audit import required_last_mark_time  # noqa: E402
+from atlas20.derivatives.data_audit import funding_tail_was_observed, required_last_mark_time  # noqa: E402
 from atlas20.derivatives.integrity import deduplicate_by_keys_or_raise  # noqa: E402
-from atlas20.derivatives.mapping import build_symbol_map  # noqa: E402
+from atlas20.derivatives.mapping import build_symbol_map, cached_contracts, is_rwa_contract  # noqa: E402
 from atlas20.logging_utils import (  # noqa: E402
     atomic_write_text,
     configure_logging,
@@ -375,6 +376,18 @@ def _write_csv_atomic(frame: pd.DataFrame, path: Path) -> None:
         temporary.unlink(missing_ok=True)
 
 
+def _read_existing_cache(path: Path, label: str) -> pd.DataFrame:
+    """Never replace an unreadable history with just the recent download."""
+
+    try:
+        # A recovered funding window must reproduce its original CSV hash.
+        if label == "funding":
+            return pd.read_csv(path, converters={"funding_rate": float})
+        return pd.read_csv(path)
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"cached {label} {path} is unreadable: {exc}") from exc
+
+
 def _merge_candles(existing: pd.DataFrame, new: pd.DataFrame) -> pd.DataFrame:
     frames = [frame for frame in (existing, new) if frame is not None and not frame.empty]
     if not frames:
@@ -384,7 +397,7 @@ def _merge_candles(existing: pd.DataFrame, new: pd.DataFrame) -> pd.DataFrame:
     if missing:
         raise ValueError(f"candle merge is missing columns {sorted(missing)}")
     combined["open_time"] = pd.to_datetime(
-        combined["open_time"], utc=True, errors="coerce"
+        combined["open_time"], utc=True, format="mixed", errors="coerce"
     )
     if combined["open_time"].isna().any():
         raise ValueError("candle merge contains an invalid open_time")
@@ -445,11 +458,12 @@ def _window_status(
     expected = max(int((end - start).total_seconds() // 3600), 0)
     if frame.empty:
         return "missing", expected
-    times = pd.to_datetime(frame["open_time"], utc=True)
-    actual = int(((times >= start) & (times < end)).sum())
+    times = pd.to_datetime(frame["open_time"], utc=True, format="mixed")
     expected_index = pd.date_range(start, end, freq="h", inclusive="left")
     actual_index = pd.DatetimeIndex(times[(times >= start) & (times < end)])
-    if actual >= expected and expected_index.difference(actual_index).empty:
+    if actual_index.empty:
+        return "missing", expected
+    if len(actual_index) == expected and expected_index.difference(actual_index).empty:
         return "complete", expected
     return "partial", expected
 
@@ -465,7 +479,7 @@ def _cached_window_needs_refetch(cached_status: str | None, actual_status: str) 
 
     if actual_status == "partial":
         return True
-    return cached_status == "complete" and actual_status == "missing"
+    return cached_status in {"partial", "complete"} and actual_status == "missing"
 
 
 def _window_needs_refresh(window_end: pd.Timestamp, now: pd.Timestamp) -> bool:
@@ -605,10 +619,7 @@ def _refresh_mark_tails(
         if frame is None or frame.empty:
             continue
         path = output_dir / "candles" / f"{symbol}_mark.csv"
-        try:
-            existing = pd.read_csv(path)
-        except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError):
-            existing = pd.DataFrame(columns=CANDLE_COLUMNS)
+        existing = _read_existing_cache(path, "candles")
         _write_csv_atomic(_merge_candles(existing, frame), path)
 
 
@@ -628,6 +639,34 @@ def _required_funding_cutoff(
         datetime.combine(moment.date(), execution_utc, tzinfo=timezone.utc)
     )
     return max(moment, scheduled) - pd.Timedelta(hours=1)
+
+
+def _missing_recent_settlements(
+    times: pd.Series,
+    *,
+    cutoff: pd.Timestamp,
+    expected_last: pd.Timestamp,
+    step: pd.Timedelta,
+) -> bool:
+    """Check the trailing 48 hours on the settlement grid, bounded by listing history."""
+
+    start = cutoff - pd.Timedelta(hours=48)
+    recent = pd.DatetimeIndex(times[times <= expected_last]).unique().sort_values()
+    if recent.empty or recent[-1] != expected_last:
+        return True
+    recent = recent[max(0, int(recent.searchsorted(start)) - 1):]
+    hourly = pd.Timedelta(hours=1)
+    tightened = False
+    for left, right in zip(recent[:-1], recent[1:], strict=True):
+        gap = right - left
+        if gap == step:
+            tightened = True
+        elif (step == hourly and not tightened and gap in (4 * hourly, 8 * hourly)
+              and left.floor(gap) == left):
+            continue
+        elif right - step >= start:
+            return True
+    return False
 
 
 def _funding_settlement_gaps(
@@ -665,16 +704,17 @@ def _funding_settlement_gaps(
         if times.empty:
             lagging.append(coin_id)
             continue
-        first = pd.Timestamp(times.min())
+        times = times[times <= cutoff]
+        if times.empty:
+            continue
         last = pd.Timestamp(times.max())
-        if cutoff < first:
-            continue
-        elapsed_hours = (cutoff - first).total_seconds() / 3600.0
-        periods = int(math.floor(elapsed_hours / interval + 1e-9))
-        if periods < 0:
-            continue
-        expected_last = first + pd.Timedelta(hours=float(periods) * interval)
-        if last < expected_last:
+        step = pd.Timedelta(hours=interval)
+        expected_last = last + ((cutoff - last) // step) * step
+        # A current-rate observation at the tail is no proof of the intervening
+        # history. Only poll recent slots, never an entire legacy cadence.
+        if _missing_recent_settlements(
+            times, cutoff=cutoff, expected_last=expected_last, step=step,
+        ):
             lagging.append(coin_id)
     return sorted(set(lagging))
 
@@ -699,7 +739,20 @@ def _wait_for_live_funding_settlement(
         raise ValueError("poll_seconds must be positive")
     deadline = clock_fn() + float(max_wait_seconds)
     while True:
-        lagging = _funding_settlement_gaps(symbol_map, output_dir, cutoff=cutoff)
+        # Waiting for a new settlement cannot reconstruct an older, expired
+        # window. The next normal refresh retries it. Readiness and the target
+        # audit independently reject these contracts if they are required.
+        entries = _load_funding_manifest(output_dir / "funding_manifest.json")
+        unrecoverable = {
+            (asset, entry.get("symbol")) for asset, entry in entries.items()
+            if isinstance(entry, dict) and entry.get("refresh_error_kind") == "history_recovery"
+        }
+        excluded = {
+            str(row.coin_id) for row in symbol_map.itertuples()
+            if (str(row.coin_id), row.bitget_symbol) in unrecoverable
+        }
+        lagging = [asset for asset in _funding_settlement_gaps(symbol_map, output_dir, cutoff=cutoff)
+                   if asset not in excluded]
         if not lagging:
             return []
         remaining = deadline - clock_fn()
@@ -896,6 +949,109 @@ def _file_sha256(path: Path) -> str | None:
     return digest.hexdigest()
 
 
+def _load_funding_manifest(path: Path) -> dict[str, Any]:
+    if not path.exists():
+        return {}
+    try:
+        payload = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"cached funding manifest {path} is unreadable: {exc}") from exc
+    if not isinstance(payload, dict):
+        raise ValueError(f"cached funding manifest {path} must be a JSON object")
+    return payload
+
+
+@dataclass(frozen=True)
+class _FundingHistory:
+    first: pd.Timestamp
+    last: pd.Timestamp
+    rows: int
+    sha256: str | None
+
+    def covered_by(self, frame: pd.DataFrame, *, file_hash: str | None = None) -> bool:
+        """Newer settlements must never compensate for loss of old history."""
+
+        if len(frame) < self.rows:
+            return False
+        previous = frame.loc[frame["funding_time"].between(self.first, self.last)]
+        times = previous["funding_time"]
+        if len(previous) < self.rows or times.min() != self.first or times.max() != self.last:
+            return False
+        if self.sha256 is None or self.sha256 == file_hash:
+            return True
+        # A process can stop after writing an extended CSV, before replacing
+        # the evidence. Verify only the original window in that case.
+        body = previous.sort_values("funding_time").to_csv(index=False)
+        return hashlib.sha256(body.encode("utf-8")).hexdigest() == self.sha256
+
+    def require(self, frame: pd.DataFrame, coin_id: str) -> None:
+        if not self.covered_by(frame):
+            raise ValueError(
+                f"{coin_id} funding history could not be restored: expected at least "
+                f"{self.rows} settlements from {self.first} through {self.last} "
+                "including both endpoints and the original hash when available. "
+                "Preserving previous funding evidence."
+            )
+
+
+def _archive_rebranded_funding(path: Path, entry: dict[str, Any], publication: object) -> None:
+    """Retain the former contract's bytes and commitments independently of its successor."""
+    previous = str(entry["symbol"]).strip().upper()
+    if not previous or Path(previous).name != previous or previous in {".", ".."}:
+        raise ValueError(f"invalid archived funding symbol {previous!r}")
+    directory = ensure_dir(path.parent / "archive")
+    base = f"{path.stem}_{previous}"
+    stem = base
+    number = 0
+    while (directory / f"{stem}.csv").exists() or (directory / f"{stem}.json").exists():
+        number += 1
+        stem = f"{base}_{number}"
+    atomic_write_text(
+        directory / f"{stem}.json",
+        json.dumps({"manifest": entry, "publication": publication}, indent=2, sort_keys=True),
+    )
+    if path.exists():
+        path.replace(directory / f"{stem}.csv")
+
+
+def _funding_recovery_error(prior: dict[str, Any], error: ValueError) -> dict[str, Any]:
+    """Keep the last commitment intact when this asset cannot be restored."""
+
+    return {**prior, "refresh_error": str(error), "refresh_error_kind": "history_recovery"}
+
+
+def _previous_funding_history(
+    entry: object, publication: object, *, coin_id: str, symbol: str,
+) -> _FundingHistory | None:
+    if isinstance(entry, dict) and str(entry.get("symbol") or symbol).strip().upper() != symbol.strip().upper():
+        return None  # Different contract. Its evidence belongs only in the archive.
+    # First downloads, unavailable instruments and legacy last-only entries
+    # have no complete historical window to enforce.
+    if not isinstance(entry, dict) or not {"first", "last", "rows"}.issubset(entry):
+        return None
+    rows = entry["rows"]
+    first = pd.to_datetime(entry["first"], utc=True, errors="coerce")
+    last = pd.to_datetime(entry["last"], utc=True, errors="coerce")
+    if rows == 0 and pd.isna(first) and pd.isna(last):
+        return None
+    if (
+        isinstance(rows, bool) or not isinstance(rows, int) or rows <= 0
+        or not isinstance(first, pd.Timestamp) or not isinstance(last, pd.Timestamp)
+        or first > last
+    ):
+        raise ValueError(f"{coin_id} has an invalid funding history manifest for {symbol}")
+    # The previous publication can lag the manifest after an interrupted run.
+    # A digest only identifies this exact history when the boundaries agree.
+    sha256 = None
+    if (
+        isinstance(publication, dict)
+        and str(publication.get("symbol") or "").strip().upper() == symbol.strip().upper()
+        and pd.to_datetime(publication.get("funding_last"), utc=True, errors="coerce") == last
+    ):
+        sha256 = str(publication.get("funding_sha256") or "") or None
+    return _FundingHistory(first, last, rows, sha256)
+
+
 def _load_funding_publication(path: Path) -> dict[str, Any]:
     if not path.is_file():
         return {}
@@ -929,7 +1085,7 @@ def _funding_publication_covers_cache(
 
     if not isinstance(entry, dict):
         return False
-    if str(entry.get("symbol") or "").strip().upper() != symbol.strip().upper():
+    if not funding_tail_was_observed(entry, symbol=symbol, funding_last=funding_last):
         return False
     try:
         evidence_last = pd.Timestamp(entry.get("funding_last"))
@@ -941,6 +1097,8 @@ def _funding_publication_covers_cache(
         return False
     if pd.isna(evidence_last) or pd.isna(verified_at):
         return False
+    if verified_at.tzinfo is None:
+        verified_at = verified_at.tz_localize("UTC")
     evidence_last = (
         evidence_last.tz_localize("UTC")
         if evidence_last.tzinfo is None
@@ -1052,19 +1210,13 @@ def _normalise_funding_frame(
 ) -> pd.DataFrame:
     """Validate one cached/API funding frame and reject conflicting repeats."""
 
-    required = {"funding_time", "funding_rate"}
+    required = {"symbol", "funding_time", "funding_rate"}
     missing = required.difference(frame.columns)
     if missing:
         raise ValueError(f"{label} funding is missing columns {sorted(missing)}")
     normalised = frame.copy()
-    if "symbol" not in normalised.columns:
-        normalised["symbol"] = symbol
     expected_symbol = str(symbol).strip().upper()
-    observed_symbols = {
-        str(value).strip().upper()
-        for value in normalised["symbol"].dropna().unique()
-        if str(value).strip()
-    }
+    observed_symbols = set(normalised["symbol"].fillna("").astype(str).str.strip().str.upper())
     if not expected_symbol or observed_symbols != {expected_symbol}:
         raise ValueError(
             f"{label} funding symbol mismatch: "
@@ -1072,7 +1224,7 @@ def _normalise_funding_frame(
         )
     normalised["symbol"] = expected_symbol
     normalised["funding_time"] = pd.to_datetime(
-        normalised["funding_time"], utc=True, errors="coerce"
+        normalised["funding_time"], utc=True, format="mixed", errors="coerce"
     )
     normalised["funding_rate"] = pd.to_numeric(
         normalised["funding_rate"], errors="coerce"
@@ -1081,6 +1233,8 @@ def _normalise_funding_frame(
         normalised["funding_rate"].to_numpy(dtype=float)
     ).all():
         raise ValueError(f"{label} funding contains a missing or non-finite value")
+    if normalised["funding_rate"].abs().max() > 0.10:
+        raise ValueError(f"{label} funding exceeds 10% per settlement")
     return deduplicate_by_keys_or_raise(
         normalised.loc[:, ["symbol", "funding_time", "funding_rate"]],
         keys=["funding_time"],
@@ -1126,6 +1280,8 @@ def _fetch_funding_remote_pair(
             raw_current = current_funding_fn(symbol)
             if isinstance(raw_current, dict):
                 current_row = dict(raw_current)
+            if str(current_row.get("symbol") or "").strip().upper() != symbol.strip().upper():
+                raise ValueError(f"current funding symbol does not match {symbol}")
             raw_current_time = getattr(worker_client, "last_request_time_ms", None)
             if raw_current_time is not None:
                 current_request_time_ms = int(raw_current_time)
@@ -1176,37 +1332,62 @@ def _download_funding(
     else:
         current = current.tz_convert("UTC")
     funding_dir = ensure_dir(output_dir / "funding")
+    manifest_path = output_dir / "funding_manifest.json"
+    persisted = _load_funding_manifest(manifest_path)
     publication_path = output_dir / "funding_publication.json"
     previous_publication = _load_funding_publication(publication_path)
     publication_entries: dict[str, Any] = {}
     manifest: dict[str, Any] = {}
     stale_items: list[dict[str, Any]] = []
+    pending_writes: dict[str, tuple[Path, pd.DataFrame]] = {}
 
     for record in symbol_map.to_dict("records"):
-        if not record.get("bitget_symbol"):
+        if not record.get("bitget_symbol") or is_rwa_contract(record):
             continue
         coin_id = str(record["coin_id"])
-        symbol = str(record["bitget_symbol"])
+        symbol = str(record["bitget_symbol"]).strip().upper()
         path = funding_dir / f"{coin_id}.csv"
-        if path.exists():
-            try:
-                cached = pd.read_csv(path)
-            except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
-                LOGGER.warning("cached funding %s is unreadable (%s); refetching", path, exc)
-                cached = pd.DataFrame()
-        else:
+        prior = persisted.get(coin_id)
+        if isinstance(prior, dict) and str(prior.get("symbol") or symbol).strip().upper() != symbol:
+            _archive_rebranded_funding(path, prior, previous_publication.pop(coin_id, None))
+            # Commit the identity change before a new CSV can exist. A crash
+            # between CSV and manifest publication must never relabel the new
+            # contract's first settlements as the old contract on the next run.
+            persisted[coin_id] = {"symbol": symbol, "available": False, "refresh_error": "rebrand pending"}
+            atomic_write_text(manifest_path, json.dumps(persisted, indent=2, sort_keys=True))
+            prior = None
+        cached_hash = _file_sha256(path)
+        previous_entry = previous_publication.get(coin_id)
+        if isinstance(previous_entry, dict) and str(previous_entry.get("symbol") or "").strip().upper() != symbol:
+            # After a crash the pending manifest may still be paired with the
+            # old publication. Never republish that evidence for the successor.
+            previous_publication.pop(coin_id)
+            previous_entry = None
+        previous_history = _previous_funding_history(
+            prior, previous_entry, coin_id=coin_id, symbol=symbol,
+        )
+        try:
+            cached = _read_existing_cache(path, "funding") if path.exists() else pd.DataFrame()
+            if not cached.empty:
+                cached = _normalise_funding_frame(cached, symbol=symbol, label=f"cached {coin_id}")
+        except ValueError as exc:
+            if previous_history is None:
+                raise
+            if not previous_history.sha256:
+                manifest[coin_id] = _funding_recovery_error(persisted[coin_id], exc)
+                continue
+            # Use only venue rows if the local CSV cannot be parsed. The
+            # candidate still has to reproduce the previous file's SHA-256.
+            LOGGER.warning("%s. Attempting verified recovery for %s", exc, coin_id)
             cached = pd.DataFrame()
-        if not cached.empty:
-            cached = _normalise_funding_frame(
-                cached,
-                symbol=symbol,
-                label=f"cached {coin_id}",
-            )
+        recovery = (
+            previous_history
+            if previous_history is not None and not previous_history.covered_by(cached, file_hash=cached_hash)
+            else None
+        )
         interval_raw = pd.to_numeric(record.get("fund_interval"), errors="coerce")
         interval_hours = float(interval_raw) if pd.notna(interval_raw) else 0.0
         last_cached = cached["funding_time"].max() if not cached.empty else pd.NaT
-        cached_hash = _file_sha256(path)
-        previous_entry = previous_publication.get(coin_id)
         preserved_entry = (
             previous_entry
             if isinstance(previous_entry, dict)
@@ -1244,7 +1425,8 @@ def _download_funding(
                 now=current,
             )
         )
-        if not force and cached_is_fresh and publication_covers_cache:
+        if (not force and recovery is None and cached_is_fresh and publication_covers_cache
+                and not (persisted.get(coin_id) or {}).get("refresh_error")):
             if not cached.empty:
                 manifest[coin_id] = {
                     "symbol": symbol,
@@ -1256,11 +1438,12 @@ def _download_funding(
                 if preserved_entry is not None:
                     publication_entries[coin_id] = preserved_entry
                 continue
-        stop_before = (
-            pd.Timestamp(last_cached)
-            if not force and not pd.isna(last_cached)
-            else None
-        )
+        stop_before = None
+        if not force:
+            if recovery is not None:
+                stop_before = recovery.first
+            elif not pd.isna(last_cached):
+                stop_before = pd.Timestamp(last_cached)
         stale_items.append(
             {
                 "coin_id": coin_id,
@@ -1269,6 +1452,7 @@ def _download_funding(
                 "cached": cached,
                 "interval_hours": interval_hours,
                 "preserved_entry": preserved_entry,
+                "recovery": recovery,
                 "stop_before": stop_before,
             }
         )
@@ -1313,6 +1497,7 @@ def _download_funding(
         cached = item["cached"]
         interval_hours = float(item["interval_hours"])
         preserved_entry = item["preserved_entry"]
+        recovery = item["recovery"]
         remote = fetched_by_coin[coin_id]
 
         def cached_entry(
@@ -1340,36 +1525,85 @@ def _download_funding(
         current_settlement = remote["current_settlement"]
         current_rate = remote["current_rate"]
         api_interval_hours = remote["api_interval_hours"]
+        if current_settlement is not None and current_rate is not None:
+            observed_at = (
+                pd.Timestamp(current_request_time_ms, unit="ms", tz="UTC")
+                if current_request_time_ms is not None else current
+            )
+            if current_settlement > observed_at or abs(current_rate) > 0.10:
+                current_error = f"invalid current funding settlement {current_settlement} at {observed_at}"
+                current_settlement = current_rate = api_interval_hours = None
 
-        if history_frame.empty:
-            if history_error is None:
-                history_error = "no funding rows returned"
-        else:
-            history_frame = _normalise_funding_frame(
-                history_frame,
-                symbol=symbol,
-                label=f"history {coin_id}",
-            ).sort_values("funding_time")
+        if not history_frame.empty and not history_error:
+            try:
+                history_frame = _normalise_funding_frame(
+                    history_frame, symbol=symbol, label=f"history {coin_id}",
+                ).sort_values("funding_time")
+                observed_at = (
+                    pd.Timestamp(history_request_time_ms, unit="ms", tz="UTC")
+                    if history_request_time_ms is not None else current
+                )
+                if history_frame["funding_time"].max() > observed_at:
+                    raise ValueError(f"history {coin_id} includes settlement after {observed_at}")
+            except ValueError as exc:
+                history_error = str(exc)
+        if history_frame.empty or history_error:
+            history_error = history_error or "no funding rows returned"
+            history_frame = pd.DataFrame(columns=["symbol", "funding_time", "funding_rate"])
         history_last = (
             pd.Timestamp(history_frame["funding_time"].max())
             if not history_frame.empty
             else pd.NaT
         )
-        frames = [part for part in (cached, history_frame) if not part.empty]
+        retained = cached
+        incoming = history_frame
+        if recovery is not None and recovery.sha256 and not cached.empty and not history_frame.empty:
+            # Only replace a conflicting cached row if the final candidate
+            # can reproduce the exact hash committed before corruption.
+            times = cached["funding_time"]
+            replace = times.between(recovery.first, recovery.last) & times.isin(history_frame["funding_time"])
+            retained = cached.loc[~replace]
+        elif (
+            recovery is None and preserved_entry is not None and not cached.empty
+            and history_last > cached["funding_time"].max()
+        ):
+            # Paging stops after a whole page. Extend the hash-verified CSV
+            # with missing settlements without revising its published rates.
+            incoming = history_frame.loc[~history_frame["funding_time"].isin(cached["funding_time"])]
+        frames = [part for part in (retained, incoming) if not part.empty]
         merged = (
             pd.concat(frames, ignore_index=True)
             if frames
             else pd.DataFrame(columns=["symbol", "funding_time", "funding_rate"])
         )
-        merged = deduplicate_by_keys_or_raise(
-            merged,
-            keys=["funding_time"],
-            values=["symbol", "funding_rate"],
-            label=f"funding merge {coin_id}",
-        )
+        try:
+            merged = deduplicate_by_keys_or_raise(
+                merged,
+                keys=["funding_time"],
+                values=["symbol", "funding_rate"],
+                label=f"funding merge {coin_id}",
+            )
+        except ValueError as exc:
+            if recovery is None:
+                raise
+            manifest[coin_id] = _funding_recovery_error(persisted[coin_id], exc)
+            continue
 
-        if history_frame.empty and current_settlement is None:
+        cached_tail_unobserved = (
+            not cached.empty
+            and (pd.isna(history_last) or history_last < cached["funding_time"].max())
+            and (current_settlement is None or current_settlement < cached["funding_time"].max())
+        )
+        if cached_tail_unobserved or (history_frame.empty and current_settlement is None):
+            if recovery is not None:
+                try:
+                    recovery.require(cached, coin_id)
+                except ValueError as exc:
+                    manifest[coin_id] = _funding_recovery_error(persisted[coin_id], exc)
+                    continue
             errors = [error for error in (history_error, current_error) if error]
+            if cached_tail_unobserved:
+                errors.append("cached funding tail not observed by either venue endpoint")
             error = "; ".join(errors) or "no funding rows returned"
             manifest[coin_id] = (
                 cached_entry(error)
@@ -1396,6 +1630,24 @@ def _download_funding(
                 )
             if current_settlement > history_last or history_last is pd.NaT:
                 if existing.empty:
+                    step = (
+                        pd.Timedelta(hours=interval_hours)
+                        if math.isfinite(interval_hours) and interval_hours > 0 else None
+                    )
+                    if not merged.empty and (
+                        step is None or current_settlement - merged["funding_time"].max() > step
+                        or _missing_recent_settlements(
+                            merged["funding_time"], cutoff=current_settlement,
+                            expected_last=current_settlement - step, step=step,
+                        )
+                    ):
+                        error = f"funding gap before {current_settlement}, awaiting settlement history"
+                        manifest[coin_id] = {
+                            **(persisted.get(coin_id) or (cached_entry() if not cached.empty else
+                                {"symbol": symbol, "available": False})),
+                            "refresh_error": error,
+                        }
+                        continue
                     merged = pd.concat(
                         [
                             merged,
@@ -1471,7 +1723,15 @@ def _download_funding(
             label=f"funding refresh {coin_id}",
         )
         merged = merged.sort_values("funding_time").reset_index(drop=True)
-        _write_csv_atomic(merged, path)
+        if recovery is not None:
+            try:
+                recovery.require(merged, coin_id)
+            except ValueError as exc:
+                # Preserve the original boundaries and publication hash for a
+                # later repair, even when the on-disk CSV is missing or corrupt.
+                manifest[coin_id] = _funding_recovery_error(persisted[coin_id], exc)
+                continue
+        pending_writes[coin_id] = (path, merged)
         actual_last = pd.Timestamp(merged["funding_time"].max())
         actual_rate = float(merged["funding_rate"].iloc[-1])
         manifest[coin_id] = {
@@ -1499,7 +1759,6 @@ def _download_funding(
         )
         publication_entries[coin_id] = {
             "symbol": symbol,
-            "funding_sha256": _file_sha256(path),
             "funding_last": str(actual_last),
             "funding_rate": actual_rate,
             "history_last": None if pd.isna(history_last) else str(history_last),
@@ -1536,15 +1795,10 @@ def _download_funding(
             ),
             "current_funding_error": current_error,
         }
-    manifest_path = output_dir / "funding_manifest.json"
-    persisted: dict[str, Any] = {}
-    if manifest_path.is_file():
-        try:
-            existing = json.loads(manifest_path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            existing = None
-        if isinstance(existing, dict):
-            persisted = existing
+    # Publish only candidates whose previous history was verified.
+    for coin_id, (path, merged) in pending_writes.items():
+        _write_csv_atomic(merged, path)
+        publication_entries[coin_id]["funding_sha256"] = _file_sha256(path)
     persisted.update(manifest)
     atomic_write_text(
         manifest_path,
@@ -1771,6 +2025,12 @@ def main() -> None:
             raise SystemExit(
                 f"mark-tail-only symbol map is missing columns {sorted(missing_columns)}"
             )
+        inventory = cached_contracts(output_dir / "contracts.json")
+        symbol_map = symbol_map.loc[[
+            not is_rwa_contract(row) and not is_rwa_contract(
+                inventory.get(str(row["bitget_symbol"]).strip().upper(), {})
+            ) for row in symbol_map.to_dict("records")
+        ]]
         selected = symbol_map.loc[
             symbol_map["bitget_symbol"].fillna("").astype(str).str.strip().ne("")
             & symbol_map["contract_status"].astype(str).str.lower().eq("normal")
@@ -1818,7 +2078,12 @@ def main() -> None:
 
     panel = _read_panel(args.panel)
     contracts = client.fetch_contracts()
+    symbols = [str(item.get("symbol") or "").strip().upper() for item in contracts]
+    if not symbols or not all(symbols) or len(set(symbols)) != len(symbols):
+        raise SystemExit("Bitget returned empty, missing or duplicate contract symbols")
     symbol_map = build_symbol_map(panel, contracts)
+    if not symbol_map["bitget_symbol"].ne("").any():
+        raise SystemExit("no Bitget contracts matched the panel")
     _write_csv_atomic(symbol_map, output_dir / "symbol_map.csv")
     atomic_write_text(
         output_dir / "contracts.json", json.dumps(contracts, indent=2, sort_keys=True)
@@ -1899,17 +2164,15 @@ def main() -> None:
                 state_key = f"{symbol}_{candle_type}"
                 window_state: dict[str, Any] = state.setdefault(state_key, {})
                 path = candle_dir / f"{symbol}_{candle_type}.csv"
-                if path.exists() and not args.force:
-                    try:
-                        existing = pd.read_csv(path)
-                    except (OSError, ValueError, pd.errors.ParserError, pd.errors.EmptyDataError) as exc:
-                        LOGGER.warning("cached candles %s are unreadable (%s); refetching", path, exc)
-                        existing = pd.DataFrame(columns=CANDLE_COLUMNS)
+                # --force re-fetches requested windows. Preserve all prior
+                # history, including windows outside the current request.
+                if path.exists():
+                    existing = _read_existing_cache(path, "candles")
                 else:
                     existing = pd.DataFrame(columns=CANDLE_COLUMNS)
 
                 existing_times = (
-                    pd.to_datetime(existing["open_time"], utc=True)
+                    pd.to_datetime(existing["open_time"], utc=True, format="mixed")
                     if not existing.empty and "open_time" in existing.columns
                     else pd.Series(dtype="datetime64[ns, UTC]")
                 )
@@ -2000,7 +2263,7 @@ def main() -> None:
             path = item["path"]
             existing = item["existing"]
             pending_windows = item["pending_windows"]
-            wrote_changes = bool(args.force or not path.exists())
+            wrote_changes = not path.exists()
 
             for window_start, window_end in pending_windows:
                 key = window_start.isoformat()

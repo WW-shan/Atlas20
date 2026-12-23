@@ -11,6 +11,10 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Mapping
+import json
+import math
+from pathlib import Path
+import re
 from typing import Any
 
 import pandas as pd
@@ -159,6 +163,69 @@ def _normalise_base(value: Any) -> str:
     return "" if text in {"NAN", "NONE", "<NA>"} else text
 
 
+def is_rwa_contract(contract: Mapping[str, Any]) -> bool:
+    """Reject equity and real-world asset contracts independent of ticker and listing time."""
+    if _normalise_base(contract.get("isRwa")) in {"YES", "TRUE", "1", "1.0"}:
+        return True
+    for field in ("category", "type", "symbolType", "contractType", "underlyingType", "assetType", "productType"):
+        name = _normalise_base(contract.get(field))
+        if set(re.split(r"[^A-Z0-9]+", name)) & {"RWA", "STOCK", "STOCKS", "EQUITY", "EQUITIES"}:
+            return True
+        if name in {"TOKENIZEDSTOCK", "TOKENIZEDEQUITY", "REALWORLDASSET"}:
+            return True
+    return False
+
+
+def cached_contracts(path: Path) -> dict[str, dict[str, Any]]:
+    """Bind an older symbol map to its raw contract identities when present."""
+    if not path.exists():
+        return {}
+    rows = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(rows, list):
+        raise ValueError(f"invalid contract snapshot {path}")
+    contracts: dict[str, dict[str, Any]] = {}
+    for row in rows:
+        symbol = _normalise_base(row.get("symbol")) if isinstance(row, dict) else ""
+        if not symbol or symbol in contracts:
+            raise ValueError(f"missing or duplicate contract identity in {path}")
+        contracts[symbol] = row
+    return contracts
+
+
+PRICE_RATIO_BOUNDS = (0.50, 2.00)
+
+
+def check_mark_to_cmc(
+    panel: pd.DataFrame, asset: str, symbol: str, mark_path: Path, day: object,
+    bounds: tuple[float, float] = PRICE_RATIO_BOUNDS,
+) -> float:
+    """Compare the same completed UTC day's close, normalizing declared lot aliases only."""
+    lower, upper = bounds
+    if not (0 < lower <= upper and math.isfinite(upper)):
+        raise ValueError("invalid price ratio bounds")
+    close_day = pd.Timestamp(str(day))
+    close_day = close_day.tz_localize("UTC") if close_day.tzinfo is None else close_day.tz_convert("UTC")
+    close_day = close_day.normalize()
+    try:
+        rows = panel.loc[panel["coin_id"].eq(asset)]
+        dates = pd.to_datetime(rows["date"], utc=True, format="mixed", errors="coerce")
+        cmc = float(rows.loc[dates.eq(close_day), "price"].item())
+        marks = pd.read_csv(mark_path, usecols=["open_time", "close"])
+        times = pd.to_datetime(marks["open_time"], utc=True, format="mixed", errors="coerce")
+        mark = float(marks.loc[times.eq(close_day + pd.Timedelta(hours=23)), "close"].item())
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        raise ValueError(f"missing or ambiguous {asset} close on {day}") from exc
+    base = symbol.upper().removesuffix("USDT")
+    if base.startswith("1000") and base in COIN_BASE_ALIASES.get(asset, []):
+        mark /= 1000
+    if not (math.isfinite(cmc) and cmc > 0 and math.isfinite(mark) and mark > 0):
+        raise ValueError(f"invalid {asset} mark or CMC close")
+    ratio = mark / cmc
+    if not lower <= ratio <= upper:
+        raise ValueError(f"{asset} Bitget/CMC close ratio {ratio:g} outside [{lower:g}, {upper:g}]")
+    return ratio
+
+
 def _contract_priority(contract: dict[str, Any]) -> tuple[int, int, int, float]:
     status = 0 if str(contract.get("symbolStatus", "")).lower() == "normal" else 1
     quote = 0 if _normalise_base(contract.get("quoteCoin")) == "USDT" else 1
@@ -190,7 +257,7 @@ def _panel_symbols(panel: pd.DataFrame) -> pd.DataFrame:
     # row order: a shuffled or concatenated panel must still select the
     # latest symbol, otherwise TON/GRAM-style rebrands can map backwards.
     if "date" in frame.columns:
-        frame["date"] = pd.to_datetime(frame["date"], utc=True, errors="coerce")
+        frame["date"] = pd.to_datetime(frame["date"], utc=True, format="mixed", errors="coerce")
         frame["_row_order"] = range(len(frame))
         frame = frame.sort_values(
             ["coin_id", "date", "_row_order"],
@@ -207,10 +274,14 @@ def build_symbol_map(panel: pd.DataFrame, contracts: list[dict[str, Any]]) -> pd
     ``GET /api/v2/mix/market/contracts?productType=USDT-FUTURES``.
     """
     by_base: defaultdict[str, list[dict[str, Any]]] = defaultdict(list)
+    excluded: set[str] = set()
     for contract in contracts:
         if not isinstance(contract, dict):
             continue
         base = _normalise_base(contract.get("baseCoin"))
+        if is_rwa_contract(contract):
+            excluded.add(base)
+            continue
         contract_type = str(contract.get("symbolType") or "").strip().lower()
         contract_quote = _normalise_base(contract.get("quoteCoin"))
         contract_status = str(contract.get("symbolStatus") or "").strip().lower()
@@ -254,7 +325,7 @@ def build_symbol_map(panel: pd.DataFrame, contracts: list[dict[str, Any]]) -> pd
                     "bitget_symbol": "",
                     "base_coin": "",
                     "contract_status": "missing",
-                    "reason": "no Bitget USDT-M perpetual",
+                    "reason": "RWA contract excluded" if excluded.intersection(candidates) else "no Bitget USDT-M perpetual",
                     "maker_fee": pd.NA,
                     "taker_fee": pd.NA,
                     "fund_interval": pd.NA,

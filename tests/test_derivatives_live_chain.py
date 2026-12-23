@@ -26,6 +26,8 @@ from atlas20.derivatives.live_chain import (
     DEFAULT_CATCHUP_HOURS,
     DEFAULT_SCHEDULED_UTC,
     LIVE_EXECUTION_UTC,
+    L106_PURELONG_G125_M090_SPEC,
+    execution_state_track_issue,
     execution_utc_text,
     last_completed_utc_day,
     live_execution_hint_for_signal,
@@ -38,6 +40,39 @@ from atlas20.derivatives.live_chain import (
 )
 
 NOW = datetime(2026, 10, 16, 3, 5, tzinfo=timezone.utc)
+
+
+@pytest.mark.parametrize('status', ['partial', 'ok'])
+def test_l106_frozen_quantities_cannot_be_replaced_during_maintenance(status) -> None:
+    spec = L106_PURELONG_G125_M090_SPEC
+    key = f'{spec}|2026-12-20|book|2026-12-21'
+    event = {
+        'track_spec': spec, 'signal_date': '2026-12-20', 'targets_sha256': 'book',
+        'target_quantities': {'BTCUSDT': .1}, 'target_weights': {'bitcoin': .5},
+        'position_status': status,
+    }
+    row = {'key': key, 'status': status, 'target_quantities': {'BTCUSDT': .1}}
+    state = {'last_key': key, 'active_event': event, 'runs': [row]}
+    assert execution_state_track_issue(state, spec) is None
+    event['risk_overlay'] = {'reason': 'risk_cap_scaled', 'target_quantities': {'BTCUSDT': .05}}
+    assert execution_state_track_issue(state, spec) is None
+    event['target_quantities'] = {'BTCUSDT': .2}
+    assert 'target_quantities' in str(execution_state_track_issue(state, spec))
+    event['target_quantities'] = {'BTCUSDT': .1}
+    row['target_quantities'] = {'BTCUSDT': .1, 'btcusdt': .1}
+    assert 'target_quantities' in str(execution_state_track_issue(state, spec))
+
+
+def test_l106_empty_book_has_an_explicit_anchor_and_respects_legacy_rows() -> None:
+    spec = L106_PURELONG_G125_M090_SPEC
+    key = f'{spec}|2026-12-20|book|2026-12-21'
+    event = {'track_spec': spec, 'signal_date': '2026-12-20', 'targets_sha256': 'book',
+             'target_weights': {}, 'target_quantities': {}}
+    state = {'last_key': key, 'active_event': event,
+             'runs': [{'key': key, 'status': 'ok'}, {'key': key, 'status': 'ok', 'target_quantities': {}}]}
+    assert execution_state_track_issue(state, spec) is None
+    del event['target_quantities']
+    assert execution_state_track_issue(state, spec)
 
 
 def _write_panel(path: Path, days: list[str]) -> Path:
@@ -433,3 +468,8 @@ def test_live_track_profile_lookup_accepts_name_or_spec() -> None:
     assert by_name == by_spec
     with pytest.raises(ValueError, match="unknown live track"):
         live_track_profile("not-a-track")
+
+
+def test_manifest_staleness_rejects_nat() -> None:
+    now = datetime(2026, 12, 22, 1, 5, tzinfo=timezone.utc)
+    assert manifest_staleness_hours({"last_mark": "NaT"}, now) == float("inf")

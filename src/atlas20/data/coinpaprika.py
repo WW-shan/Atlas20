@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
 import time
 import unicodedata
 from datetime import date, datetime
@@ -27,7 +28,9 @@ import pandas as pd
 import requests
 
 from atlas20.config import CoinPaprikaConfig
-from atlas20.data.cache_merge import describe_conflicts, fetch_ordered, merge_by_fetch_order
+from atlas20.data.cache_merge import describe_conflicts
+from atlas20.data.raw_windows import EPOCH_ORDINAL, CacheDir, WindowRows, cached_daily_rows, merge_windows, window_index
+from atlas20.data.validation import utc_days
 from atlas20.logging_utils import get_logger
 
 PAPRIKA_COLUMNS = ["date", "pap_price", "pap_volume_usd", "pap_market_cap"]
@@ -40,21 +43,31 @@ def _normalize_name(value: object) -> str:
 
 
 def _to_iso_date(value: str | date | datetime) -> str:
-    if isinstance(value, datetime):
-        return value.date().isoformat()
-    if isinstance(value, date):
-        return value.isoformat()
-    return pd.Timestamp(value).date().isoformat()
+    return str(pd.to_datetime(value, utc=True).date().isoformat())
+
+
+def _write_catalog(path: Path, payload: object) -> None:
+    """Stream the large listing without retaining every indented JSON fragment."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False)
+    staging = Path(temporary.name)
+    try:
+        with temporary:
+            json.dump(payload, temporary, indent=2)
+        staging.replace(path)
+    finally:
+        staging.unlink(missing_ok=True)
 
 
 class CoinPaprikaClient:
     """Cache-aware client for the third-provider validation series."""
 
-    def __init__(self, config: CoinPaprikaConfig, raw_dir: Path) -> None:
+    def __init__(self, config: CoinPaprikaConfig, raw_dir: Path, *, cache_dir: CacheDir = None) -> None:
         self.config = config
         self.base_url = config.base_url.rstrip("/")
         self.raw_dir = raw_dir / "coinpaprika"
-        self.raw_dir.mkdir(parents=True, exist_ok=True)
+        self._index = window_index(self.raw_dir / "history")
+        self._cache_dir = cache_dir
         self.logger = get_logger(self.__class__.__name__)
         self.session = requests.Session()
         self._coins_cache: list[dict[str, Any]] | None = None
@@ -97,7 +110,12 @@ class CoinPaprikaClient:
         *,
         force: bool = False,
     ) -> Any:
-        if cache_path.exists() and not force:
+        history = cache_path.parent == self._index.directory
+        if history and not force:
+            cached = cached_daily_rows(cache_path, pd.Timestamp(params["end"]))
+            if cached is not None:
+                return cached
+        elif cache_path.exists() and not force:
             try:
                 return json.loads(cache_path.read_text(encoding="utf-8"))
             except (json.JSONDecodeError, OSError):
@@ -132,8 +150,11 @@ class CoinPaprikaClient:
                 continue
             if response.ok:
                 payload = response.json()
-                cache_path.parent.mkdir(parents=True, exist_ok=True)
-                cache_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+                if history:
+                    if isinstance(payload, list) and payload:
+                        self._index.write(cache_path, json.dumps(payload, indent=2))
+                else:
+                    _write_catalog(cache_path, payload)
                 if self.config.rate_limit_seconds > 0:
                     time.sleep(self.config.rate_limit_seconds)
                 return payload
@@ -264,7 +285,7 @@ class CoinPaprikaClient:
                 "market_cap": "pap_market_cap",
             }
         )
-        frame["date"] = pd.to_datetime(frame["date"], errors="coerce", utc=True).dt.tz_convert(None).dt.normalize()
+        frame["date"] = utc_days(frame["date"])
         for column in ("pap_price", "pap_volume_usd", "pap_market_cap"):
             if column not in frame.columns:
                 frame[column] = float("nan")
@@ -307,21 +328,16 @@ class CoinPaprikaClient:
         fetch order, see ``fetch_ordered``); copies that disagree are logged
         and counted in ``duplicate_conflicts``.
         """
-        directory = self.raw_dir / "history"
-        if not directory.exists():
-            return pd.DataFrame(columns=PAPRIKA_COLUMNS)
-        frames: list[pd.DataFrame] = []
-        for path in fetch_ordered(directory.glob(f"{coin_id}_*.json")):
-            try:
-                payload = json.loads(path.read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, OSError):
-                continue
+        def rows(payload: list[Any]) -> WindowRows:
             frame = self._frame_from_payload(payload)
-            if not frame.empty:
-                frames.append(frame)
-        result = merge_by_fetch_order(
-            frames, value_columns=["pap_price", "pap_volume_usd", "pap_market_cap"], columns=PAPRIKA_COLUMNS
-        )
+            return WindowRows([
+                (day.toordinal() - EPOCH_ORDINAL, (float(price), float(volume), float(cap)))
+                for day, price, volume, cap in frame.itertuples(index=False, name=None)
+            ])
+
+        result = merge_windows(
+            self._index, coin_id, PAPRIKA_COLUMNS, rows, cache_dir=self._cache_dir,
+        ).result
         self.duplicate_conflicts[coin_id] = result.conflicting_dates
         if result.conflicting_dates:
             self.logger.warning("CoinPaprika %s: %s", coin_id, describe_conflicts(result))

@@ -19,6 +19,8 @@ for path in (PROJECT_ROOT, SRC_DIR):
 import pandas as pd  # noqa: E402
 
 from atlas20.derivatives.data_audit import audit_derivatives_data  # noqa: E402
+from atlas20.derivatives.live_chain import configured_live_profile  # noqa: E402
+from atlas20.derivatives.live_targets import read_target_ledger  # noqa: E402
 from atlas20.logging_utils import atomic_write_text, ensure_dir  # noqa: E402
 
 DEFAULT_RAW_DIR = Path("data/raw/bitget_derivatives/merged_oos_20261112")
@@ -29,39 +31,27 @@ DEFAULT_JSON_OUT = Path("reports/ls45_live_g125/data_audit.json")
 DEFAULT_MARKDOWN_OUT = Path("reports/ls45_live_g125/data_audit.md")
 
 
-def _required_short_assets(path: Path) -> set[str]:
-    frame = _latest_target_rows(path)
-    if frame is None:
+def _latest_target_rows(path: Path, *, require_execution: bool = False) -> pd.DataFrame:
+    frame = read_target_ledger(path, require_execution=require_execution)
+    if frame.empty:
+        return frame
+    return frame.loc[frame["signal_date"] == frame["signal_date"].max()]
+
+
+def _assets_from_rows(frame: pd.DataFrame, *, short_only: bool = False) -> set[str]:
+    if frame.empty:
         return set()
-    weights = pd.to_numeric(frame["target_weight"], errors="coerce")
-    return set(frame.loc[weights < -1e-15, "asset"].astype(str).str.strip().str.lower())
+    weights = frame["target_weight"]
+    mask = weights < -1e-15 if short_only else weights.abs() > 1e-15
+    return set(frame.loc[mask, "asset"])
+
+
+def _required_short_assets(path: Path) -> set[str]:
+    return _assets_from_rows(_latest_target_rows(path), short_only=True)
 
 
 def _target_assets(path: Path) -> set[str]:
-    frame = _latest_target_rows(path)
-    if frame is None:
-        return set()
-    weights = pd.to_numeric(frame["target_weight"], errors="coerce")
-    return set(
-        frame.loc[weights.abs() > 1e-15, "asset"]
-        .astype(str)
-        .str.strip()
-        .str.lower()
-    )
-
-
-def _latest_target_rows(path: Path) -> pd.DataFrame | None:
-    if not path.is_file():
-        return None
-    frame = pd.read_csv(path)
-    required = {"signal_date", "asset", "target_weight"}
-    if not required.issubset(frame.columns) or frame.empty:
-        return None
-    frame["signal_date"] = pd.to_datetime(frame["signal_date"], utc=True, format="mixed", errors="coerce")
-    latest = frame["signal_date"].max()
-    if pd.isna(latest):
-        return None
-    return frame.loc[frame["signal_date"] == latest].copy()
+    return _assets_from_rows(_latest_target_rows(path))
 
 
 def _markdown(report: dict[str, Any]) -> str:
@@ -113,16 +103,16 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--raw-dir", type=Path, default=DEFAULT_RAW_DIR)
     parser.add_argument("--panel", type=Path, default=DEFAULT_PANEL)
     parser.add_argument("--symbol-map", type=Path, default=None)
-    parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
-    parser.add_argument("--targets-file", type=Path, default=DEFAULT_TARGETS)
-    parser.add_argument("--json-out", type=Path, default=DEFAULT_JSON_OUT)
-    parser.add_argument("--markdown-out", type=Path, default=DEFAULT_MARKDOWN_OUT)
+    parser.add_argument("--manifest", type=Path, default=None)
+    parser.add_argument("--targets-file", type=Path, default=None)
+    parser.add_argument("--json-out", type=Path, default=None)
+    parser.add_argument("--markdown-out", type=Path, default=None)
     parser.add_argument("--now", default=None, help="ISO timestamp; defaults to current UTC")
     parser.add_argument("--min-panel-assets", type=int, default=20)
     parser.add_argument(
         "--required-leverage",
         type=float,
-        default=2.0,
+        default=None,
         help="venue leverage that every asset in the latest target book must support",
     )
     parser.add_argument(
@@ -144,9 +134,21 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     args = parser.parse_args(argv)
+    if any(value is None for value in (
+        args.manifest, args.targets_file, args.json_out, args.markdown_out, args.required_leverage,
+    )):
+        profile = configured_live_profile()
+        args.manifest = args.manifest or profile.signal_dir / "manifest.json"
+        args.targets_file = args.targets_file or profile.signal_dir / "oos_targets.csv"
+        args.json_out = args.json_out or profile.signal_dir / "data_audit.json"
+        args.markdown_out = args.markdown_out or profile.signal_dir / "data_audit.md"
+        if args.required_leverage is None:
+            args.required_leverage = profile.venue_leverage
 
     now = datetime.fromisoformat(args.now.replace("Z", "+00:00")) if args.now else datetime.now(timezone.utc)
     required_through = _required_through_for_execution(now, args.execution_utc)
+    latest = _latest_target_rows(args.targets_file, require_execution=True)
+    target_assets = _assets_from_rows(latest)
     report = audit_derivatives_data(
         args.raw_dir,
         args.panel,
@@ -155,9 +157,9 @@ def main(argv: list[str] | None = None) -> int:
         now=now,
         required_through=required_through,
         min_panel_assets=int(args.min_panel_assets),
-        required_short_assets=_required_short_assets(args.targets_file),
-        required_leverage_assets=_target_assets(args.targets_file),
-        required_funding_assets=_target_assets(args.targets_file),
+        required_short_assets=_assets_from_rows(latest, short_only=True),
+        required_leverage_assets=target_assets,
+        required_funding_assets=target_assets,
         required_leverage=float(args.required_leverage),
         require_all_funding_fresh=bool(args.require_all_funding_fresh),
     )

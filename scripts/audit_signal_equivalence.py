@@ -1,14 +1,4 @@
-"""Prove the checked-in long/short target ledger is reproducible from its data.
-
-This audit is deliberately specific to the current live track:
-``PR2026-11-LS45-H5-LS23-PROFITLOCK-STRONGER21``. It rebuilds the ledger with
-``run_ls45_live_signal.py`` at the manifest's frozen end date and compares every
-signed target row (long, short and flat) with the checked-in
-``reports/ls45_live_g125/oos_targets.csv``.
-
-It never places orders. A changed short weight, missing event, changed action,
-or a spec/manifest mismatch makes the audit fail.
-"""
+"""Rebuild the selected frozen ledger and compare its target events and fills."""
 
 # ruff: noqa: E402
 
@@ -17,8 +7,8 @@ from __future__ import annotations
 import argparse
 from datetime import datetime, timezone
 import json
-import math
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -32,7 +22,16 @@ for path in (PROJECT_ROOT, SRC_DIR):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
 
-from atlas20.derivatives.live_chain import live_track_profile  # noqa: E402
+from atlas20.derivatives.live_chain import (
+    LIVE_TRACK_PROFILES,
+    LS45_G125_SPEC,
+    LiveTrackProfile,
+    configured_live_profile,
+    live_track_profile,
+)
+from atlas20.derivatives.target_events import (
+    join_target_events, normalize_target_events, parse_target_csv, read_committed_targets,
+)
 from atlas20.logging_utils import atomic_write_text, ensure_dir  # noqa: E402
 
 from scripts.audit_live_track import (  # noqa: E402
@@ -43,15 +42,6 @@ from scripts.run_ls45_live_signal import build_command  # noqa: E402
 DEFAULT_TARGETS_FILE = Path("reports/ls45_live_g125/oos_targets.csv")
 DEFAULT_MANIFEST_FILE = Path("reports/ls45_live_g125/manifest.json")
 DEFAULT_JSON_OUT = Path("reports/ls45_live_g125_live/signal_equivalence.json")
-_REQUIRED_COLUMNS = {
-    "signal_date",
-    "execution_hint",
-    "asset",
-    "side",
-    "target_weight",
-    "change_weight",
-    "action",
-}
 
 
 def _manifest_readiness_pin(
@@ -90,22 +80,9 @@ def _manifest_readiness_pin(
 
 
 def _normalize_ledger(frame: pd.DataFrame) -> pd.DataFrame:
-    missing = sorted(_REQUIRED_COLUMNS.difference(frame.columns))
-    if missing:
-        raise ValueError(f"target ledger is missing columns: {missing}")
-    normalized = frame.copy()
-    for column in ("signal_date", "execution_hint"):
-        normalized[column] = pd.to_datetime(
-            normalized[column], utc=True, format="mixed", errors="raise"
-        )
-    for column in ("target_weight", "change_weight"):
-        normalized[column] = pd.to_numeric(normalized[column], errors="raise")
-        if not normalized[column].map(math.isfinite).all():
-            raise ValueError(f"target ledger contains a non-finite {column}")
-    normalized["asset"] = normalized["asset"].astype(str).str.lower()
-    normalized["side"] = normalized["side"].astype(str).str.lower()
-    normalized["action"] = normalized["action"].astype(str).str.upper()
-    return normalized.sort_values(["signal_date", "asset"]).reset_index(drop=True)
+    # Read-only callers may supply the older, weights-only seven-column
+    # schema. A full ledger can never be compared to a weights-only one.
+    return normalize_target_events(frame, allow_weights_only=True)
 
 
 def _compare_target_ledgers(
@@ -116,59 +93,47 @@ def _compare_target_ledgers(
 
     left = _normalize_ledger(frozen)
     right = _normalize_ledger(replay)
-    keys = ["signal_date", "execution_hint", "asset"]
-    joined = left.merge(right, on=keys, how="outer", suffixes=("_frozen", "_replay"), indicator=True)
+    joined = join_target_events(left, right)
 
     differences: list[dict[str, object]] = []
-    for row in joined.to_dict("records"):
-        if row["_merge"] == "left_only":
-            differences.append(
-                {
-                    "kind": "missing_from_replay",
-                    "signal_date": str(pd.Timestamp(row["signal_date"]).date()),
-                    "asset": row["asset"],
-                    "frozen_action": row.get("action_frozen"),
-                    "replay_action": None,
-                    "max_weight_delta": None,
-                }
-            )
+    for row in joined.loc[~joined["matches"]].to_dict("records"):
+        identity = {
+            "signal_date": str(pd.Timestamp(row["signal_date"]).date()),
+            "execution_hint": pd.Timestamp(row["execution_hint"]).isoformat(),
+            "asset": row["asset"],
+        }
+        if row["_merge"] != "both":
+            frozen_only = row["_merge"] == "left_only"
+            differences.append({
+                **identity,
+                "kind": "missing_from_replay" if frozen_only else "only_in_replay",
+                "frozen_action": row["action_frozen"] if frozen_only else None,
+                "replay_action": None if frozen_only else row["action_replay"],
+                "max_weight_delta": None,
+                "max_notional_per_1k_delta": None,
+            })
             continue
-        if row["_merge"] == "right_only":
-            differences.append(
-                {
-                    "kind": "only_in_replay",
-                    "signal_date": str(pd.Timestamp(row["signal_date"]).date()),
-                    "asset": row["asset"],
-                    "frozen_action": None,
-                    "replay_action": row.get("action_replay"),
-                    "max_weight_delta": None,
-                }
-            )
-            continue
-        target_delta = abs(float(row["target_weight_frozen"]) - float(row["target_weight_replay"]))
-        change_delta = abs(float(row["change_weight_frozen"]) - float(row["change_weight_replay"]))
-        same_metadata = (
-            str(row["side_frozen"]) == str(row["side_replay"])
-            and str(row["action_frozen"]) == str(row["action_replay"])
-        )
-        max_delta = max(target_delta, change_delta)
-        if max_delta > 1e-12 or not same_metadata:
-            differences.append(
-                {
-                    "kind": "changed",
-                    "signal_date": str(pd.Timestamp(row["signal_date"]).date()),
-                    "asset": row["asset"],
-                    "frozen_side": row["side_frozen"],
-                    "replay_side": row["side_replay"],
-                    "frozen_action": row["action_frozen"],
-                    "replay_action": row["action_replay"],
-                    "frozen_target_weight": row["target_weight_frozen"],
-                    "replay_target_weight": row["target_weight_replay"],
-                    "frozen_change_weight": row["change_weight_frozen"],
-                    "replay_change_weight": row["change_weight_replay"],
-                    "max_weight_delta": max_delta,
-                }
-            )
+
+        def delta(field: str) -> float:
+            return abs(float(row[f"{field}_frozen"]) - float(row[f"{field}_replay"]))
+
+        differences.append({
+            **identity,
+            "kind": "changed",
+            "mismatched_fields": row["mismatched_fields"],
+            "max_weight_delta": max(delta("target_weight"), delta("change_weight")),
+            "max_notional_per_1k_delta": (
+                max(delta("target_notional_per_1k"), delta("change_notional_per_1k"))
+                if "target_notional_per_1k" in left else None
+            ),
+            **{
+                f"{source}_{column}": row[f"{column}_{source}"]
+                for source in ("frozen", "replay")
+                for column in ("side", "action", "target_weight", "change_weight",
+                               "target_notional_per_1k", "change_notional_per_1k")
+                if column in left
+            },
+        })
 
     common = joined.loc[joined["_merge"] == "both"]
     missing = joined.loc[joined["_merge"] == "left_only"]
@@ -270,6 +235,7 @@ def _latest_action_execution_issues(
     *,
     order_skips: pd.DataFrame | None = None,
     allow_provisional_final: bool = False,
+    deferred_signal_date: str | None = None,
 ) -> list[str]:
     """Require the latest target actions to exist in the replay artifacts.
 
@@ -281,6 +247,11 @@ def _latest_action_execution_issues(
     """
 
     ledger = _normalize_ledger(frozen)
+    if deferred_signal_date is not None:
+        # The rebuild alone knows whether T+1 has published. Still verify the
+        # previous event and compare the complete target ledger independently.
+        deferred = pd.Timestamp(deferred_signal_date, tz="UTC")
+        ledger = ledger.loc[ledger["signal_date"] != deferred]
     if ledger.empty:
         return []
     latest_signal = ledger["signal_date"].max()
@@ -316,6 +287,8 @@ def _latest_action_execution_issues(
         action = str(row["action"]).lower()
         if action == "hold":
             continue
+        if action == "decrease":
+            action = "reduce"
         asset = str(row["asset"])
         execution_hint = pd.Timestamp(row["execution_hint"])
         # The engine's floor resolver accepts a mark bar from the preceding
@@ -371,7 +344,9 @@ def _latest_action_execution_issues(
             )
             continue
 
-        if action in {"open", "increase"} or (action == "reduce" and float(row["target_weight"]) != 0.0):
+        # The positions file records entries and increases. Reductions update
+        # the existing position in place and only produce a trade/skip row.
+        if action in {"open", "increase"}:
             matching_positions = position_frame
             if not matching_positions.empty:
                 matching_positions = matching_positions.loc[
@@ -392,7 +367,8 @@ def _rebuild_replay(
     track: str = "ls45-g125",
     top50_readiness: Path | None = None,
     top50_fingerprint: str | None = None,
-) -> dict[str, pd.DataFrame]:
+    frozen_manifest: Mapping[str, object] | None = None,
+) -> tuple[dict[str, pd.DataFrame], str | None]:
     with tempfile.TemporaryDirectory(prefix="atlas20-ls45-audit-") as tmp:
         output_dir = Path(tmp) / "ledger"
         command = build_command(
@@ -406,38 +382,63 @@ def _rebuild_replay(
             top50_fingerprint=top50_fingerprint,
             require_top50_current_inputs=False,
         )
+        if frozen_manifest is not None:
+            # Pass the eligibility evidence to a fresh build. Never seed a
+            # replay with the CSV whose signal decisions it must validate.
+            inputs = Path(tmp) / "signal_inputs.json"
+            inputs.write_text(json.dumps(frozen_manifest), encoding="utf-8")
+            command.extend(["--replay-signal-manifest", str(inputs)])
         subprocess.run(command, cwd=PROJECT_ROOT, check=True)
         path = output_dir / "oos_targets.csv"
         if not path.is_file():
             raise FileNotFoundError(f"replay did not write {path}")
+        replay_manifest = json.loads((output_dir / "manifest.json").read_text(encoding="utf-8"))
+        deferred = end_date if replay_manifest.get("final_execution_deferred") is True else None
         return {
-            "targets": pd.read_csv(path),
+            "targets": read_committed_targets(path, replay_manifest)[1],
             "trades": pd.read_csv(output_dir / "oos_trades.csv"),
             "positions": pd.read_csv(output_dir / "oos_positions.csv"),
             "order_skips": pd.read_csv(output_dir / "oos_order_skips.csv"),
-        }
+        }, deferred
 
 
-def _manifest_execution_model_issues(manifest: Mapping[str, object]) -> list[str]:
-    """Require the promoted ledger to use the same taker fill model as live."""
+def _manifest_execution_model_issues(
+    manifest: Mapping[str, object], *,
+    profile: LiveTrackProfile = LIVE_TRACK_PROFILES["l106-purelong-g125-m090"],
+    require_evidence: bool = False,
+) -> list[str]:
+    """Select the fill evidence from the trusted profile, never the manifest."""
 
     issues: list[str] = []
     if manifest.get("live_parity") is not True:
         issues.append("manifest live_parity is not true")
-    if str(manifest.get("fill_price_source") or "") != "bitget_market_1h_open":
+    expected_model = profile.manifest_top_level["execution_price_model"]
+    if manifest.get("execution_price_model") != expected_model:
         issues.append(
-            "manifest fill_price_source is not bitget_market_1h_open: "
-            f"{manifest.get('fill_price_source')!r}"
-        )
-    if not str(manifest.get("execution_price_model") or "").startswith(
-        "market_1h_open_"
-    ):
-        issues.append(
-            "manifest execution_price_model is not market_1h_open_*: "
+            f"manifest execution_price_model is not {expected_model}: "
             f"{manifest.get('execution_price_model')!r}"
         )
+    source = manifest.get("fill_price_source")
+    if profile.spec == LS45_G125_SPEC:
+        # Historical LS45 manifests predate the explicit fill source field.
+        if source not in (None, "bitget_mark_1h_open"):
+            issues.append(f"manifest fill_price_source contradicts the LS45 mark model: {source!r}")
+        fingerprint_key = "warmup_data_fingerprint"
+    else:
+        if source != "bitget_market_1h_open":
+            issues.append(f"manifest fill_price_source is not bitget_market_1h_open: {source!r}")
+        fingerprint_key = "market_fill_fingerprint"
+    fingerprint = manifest.get(fingerprint_key)
+    # The LS45 command spec can be checked before its mark tree is built.
+    # Every dated ledger and every audit must carry the actual warmup hash.
+    needs_hash = (require_evidence or profile.spec != LS45_G125_SPEC
+                  or fingerprint_key in manifest or "signal_end_date" in manifest or "end_date" in manifest)
+    if needs_hash and (not isinstance(fingerprint, str) or not re.fullmatch(r"sha256:[0-9a-f]{64}", fingerprint)):
+        issues.append(f"manifest has no valid {fingerprint_key}")
+    # Legacy ledgers can omit a counter. An explicitly malformed value must
+    # never become zero through truthiness (e.g. false, null or an empty list).
     try:
-        downgrade_count = int(str(manifest.get("fill_downgrade_count") or 0))
+        downgrade_count = int(str(manifest.get("fill_downgrade_count", 0)))
     except (TypeError, ValueError):
         downgrade_count = -1
     if downgrade_count != 0:
@@ -445,10 +446,8 @@ def _manifest_execution_model_issues(manifest: Mapping[str, object]) -> list[str
             "manifest has unusable market fill downgrades: "
             f"{manifest.get('fill_downgrade_count')!r}"
         )
-    if not str(manifest.get("market_fill_fingerprint") or "").startswith("sha256:"):
-        issues.append("manifest has no market_fill_fingerprint")
     try:
-        stop_count = int(str(manifest.get("stop_event_count") or 0))
+        stop_count = int(str(manifest.get("stop_event_count", 0)))
     except (TypeError, ValueError):
         stop_count = -1
     if stop_count < 0:
@@ -464,14 +463,14 @@ def _manifest_execution_model_issues(manifest: Mapping[str, object]) -> list[str
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--targets-file", type=Path, default=DEFAULT_TARGETS_FILE)
-    parser.add_argument("--manifest-file", type=Path, default=DEFAULT_MANIFEST_FILE)
+    parser.add_argument("--targets-file", type=Path, default=None)
+    parser.add_argument("--manifest-file", type=Path, default=None)
     parser.add_argument("--replay-targets-file", type=Path, default=None)
-    parser.add_argument("--json-out", type=Path, default=DEFAULT_JSON_OUT)
+    parser.add_argument("--json-out", type=Path, default=None)
     parser.add_argument(
         "--track",
         choices=("ls45-g125", "ls104-g175-m090", "l106-purelong-g125-m090"),
-        default="ls45-g125",
+        default=None,
     )
     parser.add_argument(
         "--execution-state-file",
@@ -488,14 +487,24 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     checked_at = datetime.now(timezone.utc)
-    profile = live_track_profile(args.track)
+    profile = live_track_profile(args.track) if args.track else configured_live_profile()
+    args.track = profile.name
+    args.targets_file = args.targets_file or profile.signal_dir / "oos_targets.csv"
+    args.manifest_file = args.manifest_file or profile.signal_dir / "manifest.json"
+    args.json_out = args.json_out or profile.live_dir / "signal_equivalence.json"
     if not args.manifest_file.is_file():
         raise SystemExit(f"manifest not found: {args.manifest_file}")
     if not args.targets_file.is_file():
         raise SystemExit(f"target ledger not found: {args.targets_file}")
-    manifest = json.loads(args.manifest_file.read_text(encoding="utf-8"))
+    try:
+        manifest = json.loads(args.manifest_file.read_text(encoding="utf-8"))
+        if not isinstance(manifest, dict):
+            raise ValueError("expected a JSON object")
+        _, frozen = read_committed_targets(args.targets_file, manifest)
+    except (OSError, ValueError, TypeError) as exc:
+        raise SystemExit(f"invalid frozen target ledger or manifest: {exc}") from exc
     spec = str(manifest.get("tracked_spec") or "")
-    execution_model_issues = _manifest_execution_model_issues(manifest)
+    execution_model_issues = _manifest_execution_model_issues(manifest, profile=profile, require_evidence=True)
     expected_spec = profile.spec
     end_date = str(manifest.get("end_date") or "")
     if not end_date:
@@ -514,17 +523,18 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             raise SystemExit(f"manifest readiness pin is invalid: {exc}") from exc
 
-    frozen = pd.read_csv(args.targets_file)
     execution_issues: list[str] | None = None
+    deferred_signal_date = None
     if args.replay_targets_file is not None:
-        replay = pd.read_csv(args.replay_targets_file)
+        replay = parse_target_csv(args.replay_targets_file.read_bytes())
     else:
         try:
-            replay_bundle = _rebuild_replay(
+            replay_bundle, deferred_signal_date = _rebuild_replay(
                 end_date,
                 track=args.track,
                 top50_readiness=readiness_path,
                 top50_fingerprint=readiness_fingerprint,
+                frozen_manifest=manifest,
             )
         except (subprocess.CalledProcessError, FileNotFoundError, ValueError) as exc:
             raise SystemExit(f"frozen signal replay failed: {exc}") from exc
@@ -534,9 +544,7 @@ def main(argv: list[str] | None = None) -> int:
             replay_bundle["trades"],
             replay_bundle["positions"],
             order_skips=replay_bundle["order_skips"],
-            allow_provisional_final=bool(
-                manifest.get("final_execution_provisional")
-            ),
+            deferred_signal_date=deferred_signal_date,
         )
 
     comparison = _compare_target_ledgers(frozen, replay)
@@ -590,6 +598,7 @@ def main(argv: list[str] | None = None) -> int:
         "checked_at": checked_at.isoformat(),
         **comparison,
         "latest_action_execution_passed": execution_passed,
+        "deferred_signal_date": deferred_signal_date,
         "provisional_latest_execution_allowed": bool(
             manifest.get("final_execution_provisional")
         ),

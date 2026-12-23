@@ -13,17 +13,19 @@ second one, so day-over-day PnL never double counts.
 
 from __future__ import annotations
 
-import io
+import csv
 import json
-from collections.abc import Mapping
+import re
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
-from math import isfinite
+from datetime import date, datetime
+from math import fsum, isclose, isfinite
 from pathlib import Path
 from typing import Any
 
 import pandas as pd
 
+from atlas20.derivatives.execution import settled_dust_quantity
 from atlas20.logging_utils import atomic_write_text
 
 JOURNAL_COLUMNS = [
@@ -47,6 +49,8 @@ JOURNAL_COLUMNS = [
 CAPITAL_FLOW_COLUMNS = ["timestamp_utc", "amount_usdt", "note"]
 DEFAULT_CAPITAL_FLOWS_FILE = Path("reports/derivatives_track_live/capital_flows.csv")
 _FILLED_STATUS = "filled"
+_OPEN_ACTIONS = {"OPEN", "INCREASE", "EXTERNAL_OPEN"}
+_TRADE_ACTIONS = _OPEN_ACTIONS | {"REDUCE", "CLOSE", "EMERGENCY_CLOSE", "EXTERNAL_CLOSE"}
 
 
 def is_close_action(action: object) -> bool:
@@ -81,6 +85,8 @@ class JournalEntry:
     trades: list[dict[str, Any]] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
     reset_symbols: tuple[str, ...] = field(default=(), repr=False, compare=False)
+    # Distinguish a full-day recomputation that nets to zero from missing evidence.
+    funding_observed: bool = field(default=False, repr=False, compare=False)
 
     def as_row(self) -> dict[str, Any]:
         return {
@@ -102,60 +108,285 @@ class JournalEntry:
         }
 
 
+def _read_csv(path: Path, name: str) -> list[dict[str, str]]:
+    # pandas' default parser treats literal NaN/NA as empty cells, renames
+    # duplicate headers and can absorb an extra field into the index.
+    try:
+        with path.open(encoding="utf-8-sig", newline="") as stream:
+            reader = csv.reader(stream, strict=True)
+            columns = next(reader, [])
+            if not columns or len(set(columns)) != len(columns):
+                raise ValueError(f"{name} has a missing or duplicate header")
+            required = set(JOURNAL_COLUMNS) - {"capital_flow"} if name == "journal" else set(CAPITAL_FLOW_COLUMNS)
+            missing = required.difference(columns)
+            if missing:
+                raise ValueError(f"{name} is missing columns: {sorted(missing)}")
+            rows = []
+            for cells in reader:
+                if len(cells) != len(columns):
+                    raise ValueError(f"{name} has invalid field count on line {reader.line_num}")
+                rows.append(dict(zip(columns, cells, strict=True)))
+    except csv.Error as exc:
+        raise ValueError(f"invalid {name} CSV") from exc
+    if not rows and name == "journal":
+        raise ValueError("journal contains no snapshots")
+    return rows
+
+
+def _number(value: Any, field: str, *, positive: bool = False) -> float:
+    try:
+        if isinstance(value, bool):
+            raise ValueError
+        parsed = float(value)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise ValueError(f"journal {field} contains a missing or non-numeric value") from exc
+    if not isfinite(parsed):
+        raise ValueError(f"journal {field} contains a non-finite value")
+    if positive and parsed <= 0.0:
+        raise ValueError(f"journal {field} must be positive")
+    return parsed
+
+
+def _utc_timestamp(value: datetime | str, *, zoned: bool = False) -> pd.Timestamp:
+    # Reject relative dates (today, now) and numeric epoch guesses. Historical
+    # cash-flow records may use a UTC date alone or omit the timezone.
+    if isinstance(value, str):
+        if not re.fullmatch(
+            r"\d{4}-\d\d-\d\d(?:[T ]\d\d:\d\d(?::\d\d(?:\.\d{1,9})?)?"
+            r"(?:Z|[+-](?:[01]\d|2[0-3]):?[0-5]\d)?)?",
+            value,
+        ):
+            raise ValueError("invalid ISO timestamp")
+    elif not isinstance(value, datetime):
+        raise ValueError("invalid timestamp type")
+    try:
+        stamp = pd.Timestamp(value)
+        if pd.isna(stamp) or (zoned and stamp.tzinfo is None):
+            raise ValueError
+        return stamp.tz_localize("UTC") if stamp.tzinfo is None else stamp.tz_convert("UTC")
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise ValueError("invalid UTC timestamp") from exc
+
+
+def _json_array(raw: Any, field: str) -> list[Any]:
+    def unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError("duplicate JSON key")
+        return result
+
+    try:
+        parsed = json.loads(
+            raw, object_pairs_hook=unique_object, parse_constant=lambda n: _number(n, field),
+            parse_float=lambda n: _number(n, field),
+        )
+    except (ValueError, TypeError, RecursionError) as exc:
+        raise ValueError(f"journal {field} is not valid JSON") from exc
+    item_type = str if field == "notes" else dict
+    if not isinstance(parsed, list) or not all(isinstance(item, item_type) for item in parsed):
+        raise ValueError(f"journal {field} has an invalid array or element type")
+    return parsed
+
+
+def _symbol(item: Mapping[str, Any]) -> str:
+    raw = item.get("symbol")
+    if not isinstance(raw, str) or not raw or any(c.isspace() for c in raw):
+        raise ValueError("journal symbol is missing or invalid")
+    return raw.upper()
+
+
+def _positions(row: Mapping[str, Any]) -> list[dict[str, Any]]:
+    records = _json_array(row.get("positions"), "positions")
+    seen: set[str] = set()
+    notionals: list[float] = []
+    for position in records:
+        symbol = _symbol(position)
+        if symbol in seen:
+            raise ValueError("journal contains duplicate position symbols")
+        seen.add(symbol)
+        if str(position.get("side")).lower() not in {"long", "short"}:
+            raise ValueError("journal position side is invalid")
+        qty = _number(position.get("qty", position.get("size")), "position qty", positive=True)
+        if "size" in position and _number(position["size"], "position size") != qty:
+            raise ValueError("journal position qty and size disagree")
+        for key in ("avg_price", "mark_price", "notional", "weight", "unrealised_pnl"):
+            if key in position:
+                _number(position[key], key, positive=key in {"mark_price", "avg_price"})
+        if position.get("funding_cumulative") is not None:
+            _number(position["funding_cumulative"], "funding_cumulative")
+        if "mark_price" in position:
+            value = qty * float(position["mark_price"])
+            if "notional" in position and not isclose(
+                value, float(position["notional"]), abs_tol=1e-6, rel_tol=1e-10,
+            ):
+                raise ValueError("journal position notional disagrees with mark price and quantity")
+            notionals.append(value)
+        elif "notional" in position:
+            notionals.append(_number(position["notional"], "notional", positive=True))
+    if "position_value" in row:
+        total = _number(row["position_value"], "position_value")
+        if total < 0 or bool(records) != (total > 0) or (
+            len(notionals) == len(records)
+            and not isclose(sum(notionals), total, abs_tol=max(1, len(records)) * 1e-6, rel_tol=1e-10)
+        ):
+            raise ValueError("journal position_value disagrees with positions")
+    return records
+
+
+def _identifiers(trade: Mapping[str, Any], key: str) -> set[str]:
+    children = trade.get(f"child_{key}s", [])
+    parent = trade.get(key, "")
+    if not isinstance(children, list) or not isinstance(parent, str) or any(
+        not isinstance(value, str) or not value.strip() or value.strip() != value
+        for value in children
+    ):
+        raise ValueError(f"journal invalid {key} or child identities")
+    if len(set(children)) != len(children) or parent != parent.strip():
+        raise ValueError(f"journal duplicate or malformed {key}")
+    return set(children).union({parent} if parent else set())
+
+
+def check_child_notional(child: Mapping[str, Any], *, price_tick: float | None = None) -> float:
+    """The exchange can truncate a VWAP by up to one venue price tick."""
+    qty = _number(child.get("qty"), "child qty", positive=True)
+    price = _number(child.get("avg_price"), "child avg_price", positive=True)
+    value = _number(child.get("notional"), "child notional", positive=True)
+    tick = _number(child.get("price_tick", 0.0) if price_tick is None else price_tick, "child price tick")
+    # Pre-tick receipts store a truncated VWAP and a separately reported
+    # quote value (e.g. 0.092 * 607.09 vs 55.8522). Permit at most one
+    # 0.0001 USDT unit there, still bounded by two parts per million.
+    legacy = min(0.0001, value * 2e-6) if price_tick is None and "price_tick" not in child else 0.0
+    if tick < 0 or tick > price or abs(value - qty * price) > max(1e-6, qty * tick + 1e-9, value * 1e-8, legacy):
+        raise ValueError("journal child notional conflicts with quantity and price")
+    return value
+
+
+def _check_child_fills(trade: Mapping[str, Any], qty: float) -> None:
+    children = trade.get("child_fills", [])
+    if not isinstance(children, list) or any(not isinstance(c, dict) for c in children):
+        raise ValueError("journal child_fills must be an array of objects")
+    for key in ("order_id", "client_oid"):
+        if trade.get(f"child_{key}s", []) != [c.get(key) for c in children]:
+            raise ValueError(f"journal child {key}s disagree with fills")
+    if not children:
+        if trade.get("execution_mode") == "maker_first" and qty > 0:
+            raise ValueError("journal missing child fills for a filled maker order")
+        return
+    for child in children:
+        check_child_notional(child)
+        if child.get("leg_type") not in {"post_only", "ioc_collar", "market"}:
+            raise ValueError("journal child fill type is invalid")
+    for key, tolerance in (("qty", 1e-12), ("notional", 1e-6), ("fee", 1e-8)):
+        summed = fsum(_number(c.get(key), key, positive=key != "fee") for c in children)
+        parent = qty if key == "qty" else _number(trade.get(key), key)
+        if not isclose(summed, parent, abs_tol=tolerance, rel_tol=1e-15 if key == "qty" else 1e-10):
+            raise ValueError(f"journal child {key} does not match parent")
+    for key, passive in (("maker_filled_qty", True), ("taker_filled_qty", False)):
+        filled = sum(float(c["qty"]) for c in children if (c["leg_type"] == "post_only") == passive)
+        if not isclose(filled, _number(trade.get(key), key), abs_tol=1e-12, rel_tol=1e-10):
+            raise ValueError(f"journal child quantity does not match {key}")
+
+
+def _trades(row: Mapping[str, Any]) -> list[dict[str, Any]]:
+    records = _json_array(row.get("trades"), "trades")
+    identities: dict[str, set[str]] = {"order_id": set(), "client_oid": set()}
+    for trade in records:
+        _symbol(trade)
+        side = str(trade.get("side") or "").lower()
+        action = str(trade.get("action") or "").upper()
+        status = str(trade.get("status") or "").lower()
+        if side not in {"buy", "sell"}:
+            raise ValueError("journal trade side is invalid")
+        if action not in _TRADE_ACTIONS:
+            raise ValueError("journal trade action is invalid")
+        if status not in {"filled", "canceled", "cancelled", "partially_filled", "live", "new"}:
+            raise ValueError("journal trade status is invalid")
+        position_side = str(trade.get("position_side") or "").lower()
+        if action and position_side not in {"", "net"}:
+            long = (side == "buy") == (action in _OPEN_ACTIONS)
+            if position_side != ("long" if long else "short"):
+                raise ValueError("journal trade direction conflicts with position_side")
+        if trade.get("triggered_at") not in (None, ""):
+            _utc_timestamp(trade["triggered_at"], zoned=True)
+        qty = _number(trade.get("qty", trade.get("filled_size")), "trade qty")
+        if qty < 0 or (qty == 0 and status in {"filled", "partially_filled"}):
+            raise ValueError("journal trade qty conflicts with status")
+        if "filled_size" in trade and _number(trade["filled_size"], "filled_size") != qty:
+            raise ValueError("journal trade qty conflicts with filled_size")
+        for key in ("avg_price", "notional", "fee", "maker_filled_qty", "taker_filled_qty"):
+            if key in trade:
+                number = _number(trade[key], key)
+                if (key != "fee" and number < 0) or (qty > 0 and key in {"avg_price", "notional"} and not number):
+                    raise ValueError(f"journal trade {key} is invalid")
+        if not (trade.get("order_id") or trade.get("client_oid")):
+            raise ValueError("journal trade lacks an order identity")
+        for key, seen in identities.items():
+            ids = _identifiers(trade, key)
+            if seen.intersection(ids):
+                raise ValueError(f"journal duplicate trade {key}")
+            seen.update(ids)
+        _check_child_fills(trade, qty)
+    return records
+
+
+def _validated_row(row: dict[str, Any]) -> dict[str, Any]:
+    for key in ("date", "signal_date"):
+        try:
+            if date.fromisoformat(row[key]).isoformat() != row[key]:
+                raise ValueError
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"journal {key} is not an ISO calendar date") from exc
+    try:
+        if _utc_timestamp(row["run_at_utc"], zoned=True).date().isoformat() != row["date"]:
+            raise ValueError
+    except ValueError as exc:
+        raise ValueError("journal run_at_utc is invalid or outside its UTC date") from exc
+    row.setdefault("capital_flow", 0.0)  # Older ledgers predate external-flow tracking.
+    for key in ("capital_flow", "equity", "position_value", "cash", "fees_today", "funding_total", "unrealised_pnl"):
+        row[key] = _number(row[key], key)
+    for key in ("day_pnl", "day_return"):
+        row[key] = None if row[key] in (None, "") else _number(row[key], key)
+    _positions(row)
+    _trades(row)
+    _json_array(row.get("notes"), "notes")
+    return row
+
+
+def _check_fill_dates(rows: Iterable[Mapping[str, Any]]) -> None:
+    """A venue fill belongs to one UTC ledger date, even when grouped under a parent."""
+
+    seen: set[str] = set()
+    for row in rows:
+        for trade in _json_array(row["trades"], "trades"):
+            if float(trade.get("qty", trade.get("filled_size"))) <= 0:
+                continue  # A canceled order may have its first fill reported later.
+            ids = _identifiers(trade, "order_id")
+            if overlap := seen.intersection(ids):
+                raise ValueError(f"journal duplicate filled order_id across dates: {sorted(overlap)}")
+            seen.update(ids)
+
+
+def validate_journal_entry(entry: JournalEntry, *, journal: pd.DataFrame | None = None) -> None:
+    """Validate the next snapshot before publishing any execution artifacts."""
+
+    row = _validated_row(entry.as_row())
+    if journal is not None and not journal.empty:
+        other_days = journal.loc[journal["date"] != entry.date]
+        _check_fill_dates([*other_days.to_dict("records"), row])
+
+
 def load_journal(path: Path) -> pd.DataFrame:
-    """Read the ledger; a missing file is simply an empty ledger."""
+    """Read a validated ledger. Only an absent journal denotes a new track."""
 
     if not Path(path).exists():
         return pd.DataFrame(columns=JOURNAL_COLUMNS)
-    frame = pd.read_csv(path)
-    had_capital_flow = "capital_flow" in frame.columns
-    for column in JOURNAL_COLUMNS:
-        if column not in frame.columns:
-            frame[column] = None
-    dates = frame["date"].astype(str).str.strip()
-    if (dates == "").any() or dates.str.lower().eq("nan").any():
-        raise ValueError("journal contains a missing date")
-    duplicated = dates[dates.duplicated()].unique().tolist()
-    if duplicated:
-        raise ValueError(f"journal contains duplicate date(s): {', '.join(duplicated)}")
-    if had_capital_flow:
-        parsed_flow = pd.to_numeric(frame["capital_flow"], errors="coerce")
-        if parsed_flow.isna().any():
-            raise ValueError("journal capital_flow contains a missing or non-numeric value")
-        if not parsed_flow.map(isfinite).all():
-            raise ValueError("journal capital_flow contains a non-finite value")
-        frame["capital_flow"] = parsed_flow.astype(float)
-    else:
-        frame["capital_flow"] = 0.0
-
-    required_numeric = (
-        "equity",
-        "position_value",
-        "cash",
-        "fees_today",
-        "funding_total",
-        "unrealised_pnl",
-    )
-    for column in required_numeric:
-        parsed = pd.to_numeric(frame[column], errors="coerce")
-        if parsed.isna().any():
-            raise ValueError(
-                f"journal {column} contains a missing or non-numeric value"
-            )
-        if not parsed.map(isfinite).all():
-            raise ValueError(f"journal {column} contains a non-finite value")
-        frame[column] = parsed.astype(float)
-
-    for column in ("day_pnl", "day_return"):
-        raw = frame[column]
-        parsed = pd.to_numeric(raw, errors="coerce")
-        invalid = parsed.isna() & raw.notna() & raw.astype(str).str.strip().ne("")
-        if invalid.any():
-            raise ValueError(f"journal {column} contains a non-numeric value")
-        if not parsed.dropna().map(isfinite).all():
-            raise ValueError(f"journal {column} contains a non-finite value")
-        frame[column] = parsed.astype(float)
-    return frame[JOURNAL_COLUMNS]
+    rows = _read_csv(Path(path), "journal")
+    rows_checked = [_validated_row(dict(row)) for row in rows]
+    frame = pd.DataFrame(rows_checked, columns=JOURNAL_COLUMNS)
+    if frame["date"].duplicated().any():
+        raise ValueError("journal contains duplicate dates")
+    _check_fill_dates(rows_checked)
+    return frame
 
 
 def _short_cycle_state(
@@ -425,13 +656,43 @@ def effective_event_target_quantities(
 ) -> dict[str, Any]:
     """Return the event quantity anchor after any recorded risk-cap overlay."""
 
+    original = active_event.get("target_quantities")
+    adjustments = active_event.get("dust_adjustments", {})
+    if not isinstance(adjustments, dict):
+        raise ValueError("invalid active event dust adjustments")
+    if adjustments:
+        if not isinstance(original, dict):
+            raise ValueError("dust adjustments lack original quantities")
+        original = dict(original)
+        for symbol, receipt in adjustments.items():
+            if symbol not in original or not isinstance(receipt, dict) or receipt.get("symbol") != symbol:
+                raise ValueError("dust adjustment does not match frozen contract")
+            original[symbol] = settled_dust_quantity(receipt, frozen_size=original[symbol])
     overlay = active_event.get("risk_overlay")
-    if isinstance(overlay, dict):
-        quantities = overlay.get("target_quantities")
-        if isinstance(quantities, dict):
-            return quantities
-    quantities = active_event.get("target_quantities")
-    return quantities if isinstance(quantities, dict) else {}
+    if overlay is None:
+        return original if isinstance(original, dict) else {}
+    # A damaged overlay must never silently restore the pre-cap exposure.
+    if not isinstance(overlay, dict) or overlay.get("reason") != "risk_cap_scaled":
+        raise ValueError("active event risk_overlay reason is invalid")
+    quantities = overlay.get("target_quantities")
+    if not isinstance(quantities, dict) or not quantities or not isinstance(original, dict):
+        raise ValueError("active event risk_overlay lacks its original or adjusted quantities")
+    if quantities.keys() != original.keys():
+        raise ValueError("active event risk_overlay does not cover the original target legs")
+    for symbol, raw in quantities.items():
+        before = original[symbol]
+        if isinstance(raw, bool) or isinstance(before, bool):
+            raise ValueError(f"active event risk_overlay has an invalid quantity for {symbol}")
+        try:
+            quantity, anchor = float(raw), float(before)
+        except (TypeError, ValueError, OverflowError) as exc:
+            raise ValueError(f"active event risk_overlay quantity for {symbol} is invalid") from exc
+        if (
+            not isfinite(quantity) or not isfinite(anchor) or quantity < 0.0
+            or anchor <= 0.0 or quantity > anchor + max(1e-12, anchor * 1e-10)
+        ):
+            raise ValueError(f"active event risk_overlay is not a reduction for {symbol}")
+    return quantities
 
 
 def latest_position_quantities(
@@ -442,25 +703,66 @@ def latest_position_quantities(
     latest = latest_row(frame)
     if latest is None:
         return {}
-    try:
-        rows = json.loads(latest.get("positions") or "[]")
-    except (TypeError, json.JSONDecodeError):
-        return {}
-    if not isinstance(rows, list):
-        return {}
-    positions: dict[str, tuple[str, float]] = {}
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        symbol = str(row.get("symbol") or "").upper()
-        side = str(row.get("side") or "").lower()
-        try:
-            qty = float(row.get("qty") or row.get("size") or 0.0)
-        except (TypeError, ValueError):
-            continue
-        if symbol and side in {"long", "short"} and isfinite(qty) and qty > 0.0:
-            positions[symbol] = (side, qty)
-    return positions
+    return {
+        _symbol(row): (str(row["side"]).lower(), float(row["qty"] if "qty" in row else row["size"]))
+        for row in _positions(latest)
+    }
+
+
+def long_position_shortfalls(
+    frame: pd.DataFrame,
+    current: Mapping[str, float],
+    recovered: Iterable[Mapping[str, Any]],
+) -> dict[str, tuple[float, float]]:
+    """Return (minimum confirmed long, observed long) for unexplained losses of size.
+
+    Keep two independent lower bounds. A snapshot remains evidence until a
+    sale is recorded. Net fills also cover purchases missing from every read.
+    Adding late buys to the snapshot could count a single purchase twice.
+    """
+
+    held: dict[str, float] = {}
+    net: dict[str, float] = {}
+    cumulative: dict[str, float] = {}
+
+    def apply_fill(trade: Mapping[str, Any]) -> None:
+        side = str(trade.get("side") or "").lower()
+        action = str(trade.get("action") or "").upper()
+        if str(trade.get("position_side") or "").lower() not in {"", "net", "long"}:
+            return
+        purchase = side == "buy" and action in _OPEN_ACTIONS
+        if not purchase and not (side == "sell" and (action == "REDUCE" or is_close_action(action))):
+            return
+        symbol = _symbol(trade)
+        qty = _number(trade.get("qty", trade.get("filled_size")), "trade qty")
+        if order_id := trade.get("order_id"):
+            previous = cumulative.get(order_id, 0.0)
+            cumulative[order_id] = max(previous, qty)
+            qty -= previous
+        if qty <= 0:
+            return
+        net[symbol] = net.get(symbol, 0.0) + (qty if purchase else -qty)
+        if not purchase:
+            held[symbol] = max(0.0, held.get(symbol, 0.0) - qty)
+
+    if not frame.empty:
+        for row in frame.sort_values("date").to_dict("records"):
+            for trade in _json_array(row["trades"], "trades"):
+                apply_fill(trade)
+            for position in _positions(row):
+                if str(position["side"]).lower() == "long":
+                    symbol = _symbol(position)
+                    qty = _number(position.get("qty", position.get("size")), "position qty")
+                    held[symbol] = max(held.get(symbol, 0.0), qty)
+    for fill in recovered:
+        apply_fill(fill)
+    missing: dict[str, tuple[float, float]] = {}
+    for symbol in sorted(held.keys() | net.keys()):
+        minimum = max(held.get(symbol, 0.0), net.get(symbol, 0.0))
+        observed = current.get(symbol, 0.0)
+        if observed < minimum and not isclose(observed, minimum, rel_tol=1e-9, abs_tol=1e-12):
+            missing[symbol] = (minimum, observed)
+    return missing
 
 
 def latest_short_quantities(frame: pd.DataFrame) -> dict[str, float]:
@@ -473,36 +775,26 @@ def latest_short_quantities(frame: pd.DataFrame) -> dict[str, float]:
     }
 
 
-def _utc_timestamp(value: datetime | str) -> pd.Timestamp:
-    timestamp = pd.Timestamp(value)
-    if pd.isna(timestamp):
-        raise ValueError("capital flow timestamp must be valid")
-    if timestamp.tzinfo is None:
-        return timestamp.tz_localize("UTC")
-    return timestamp.tz_convert("UTC")
-
-
 def load_capital_flows(path: Path) -> pd.DataFrame:
     """Load external deposits/withdrawals (positive = deposit)."""
 
     if not Path(path).exists():
         return pd.DataFrame(columns=CAPITAL_FLOW_COLUMNS)
-    frame = pd.read_csv(path)
-    missing = set(CAPITAL_FLOW_COLUMNS).difference(frame.columns)
-    if missing:
-        raise ValueError(f"capital flows file is missing columns: {sorted(missing)}")
-    frame = frame.loc[:, CAPITAL_FLOW_COLUMNS].copy()
-    frame["timestamp_utc"] = pd.to_datetime(
-        frame["timestamp_utc"],
-        utc=True,
-        format="mixed",
-        errors="coerce",
-    )
-    frame["amount_usdt"] = pd.to_numeric(frame["amount_usdt"], errors="coerce")
-    if frame["timestamp_utc"].isna().any() or not frame["amount_usdt"].map(isfinite).all():
-        raise ValueError("capital flows contain an invalid timestamp or amount")
-    frame["note"] = frame["note"].fillna("").astype(str)
-    return frame.sort_values("timestamp_utc").reset_index(drop=True)
+    rows = _read_csv(Path(path), "capital flows file")
+    validated = []
+    for row in rows:
+        try:
+            stamp = _utc_timestamp(row["timestamp_utc"])
+            amount = _number(row["amount_usdt"], "amount_usdt")
+            if not amount:
+                raise ValueError
+        except ValueError as exc:
+            raise ValueError("capital flows contain an invalid timestamp or amount") from exc
+        validated.append((stamp, amount, row["note"]))
+    frame = pd.DataFrame(validated, columns=CAPITAL_FLOW_COLUMNS)
+    if frame.duplicated().any():
+        raise ValueError("capital flows contain a duplicate transfer")
+    return frame.sort_values("timestamp_utc", kind="stable").reset_index(drop=True)
 
 
 def net_capital_flow(
@@ -511,18 +803,23 @@ def net_capital_flow(
     after: datetime | str | None = None,
     through: datetime | str | None = None,
 ) -> float:
-    """Net external cash flow in ``(after, through]`` in USDT."""
+    """Net external cash flow in (after, through] in USDT."""
 
+    start = _utc_timestamp(after) if after is not None else None
+    end = _utc_timestamp(through) if through is not None else None
+    if start is not None and end is not None and start > end:
+        raise ValueError("capital flow interval is reversed")
     frame = load_capital_flows(path)
     if frame.empty:
         return 0.0
-    timestamps = frame["timestamp_utc"]
-    if after is not None:
-        frame = frame[timestamps > _utc_timestamp(after)]
-        timestamps = frame["timestamp_utc"]
-    if through is not None:
-        frame = frame[timestamps <= _utc_timestamp(through)]
-    return float(frame["amount_usdt"].sum())
+    if start is not None:
+        frame = frame[frame["timestamp_utc"] > start]
+    if end is not None:
+        frame = frame[frame["timestamp_utc"] <= end]
+    try:
+        return fsum(frame["amount_usdt"])
+    except OverflowError as exc:
+        raise ValueError("capital flow total is not finite") from exc
 
 
 def append_capital_flow(
@@ -532,34 +829,38 @@ def append_capital_flow(
     amount_usdt: float,
     note: str = "",
 ) -> pd.DataFrame:
-    """Append one external deposit (positive) or withdrawal (negative)."""
+    """Append a transfer once, identified by its UTC instant, amount and note."""
 
-    amount = float(amount_usdt)
-    if not isfinite(amount) or amount == 0.0:
-        raise ValueError("capital flow amount must be finite and non-zero")
+    amount = _number(amount_usdt, "amount_usdt")
+    if amount == 0.0 or not isinstance(note, str):
+        raise ValueError("capital flow requires a non-zero amount and a text note")
     timestamp = _utc_timestamp(timestamp_utc)
     frame = load_capital_flows(path)
-    row = pd.DataFrame(
-        [{"timestamp_utc": timestamp, "amount_usdt": amount, "note": note}],
-        columns=CAPITAL_FLOW_COLUMNS,
-    )
-    frame = pd.concat([frame, row], ignore_index=True).sort_values("timestamp_utc")
-    buffer = io.StringIO()
-    frame.to_csv(buffer, index=False)
-    atomic_write_text(path, buffer.getvalue())
-    return frame.reset_index(drop=True)
+    if not frame.empty and (
+        (frame["timestamp_utc"] == timestamp) & (frame["amount_usdt"] == amount) & (frame["note"] == note)
+    ).any():
+        return frame
+    row = pd.DataFrame([(timestamp, amount, note)], columns=CAPITAL_FLOW_COLUMNS)
+    frame = pd.concat([frame, row], ignore_index=True) if not frame.empty else row
+    frame = frame.sort_values("timestamp_utc", kind="stable").reset_index(drop=True)
+    atomic_write_text(path, frame.to_csv(index=False))
+    return frame
 
 
 def upsert_entry(path: Path, entry: JournalEntry) -> pd.DataFrame:
-    """Write ``entry`` for its date, replacing any earlier row for that date."""
+    """Replace a day's snapshot only after validating its contents and timestamp."""
 
     frame = load_journal(path)
-    row = pd.DataFrame([entry.as_row()])[JOURNAL_COLUMNS]
+    row = pd.DataFrame([_validated_row(entry.as_row())], columns=JOURNAL_COLUMNS)
     if not frame.empty:
-        frame = frame[frame["date"].astype(str) != str(entry.date)]
+        same_day = frame["date"] == entry.date
+        if same_day.any():
+            previous_stamp = frame.loc[same_day, "run_at_utc"].iloc[0]
+            if _utc_timestamp(entry.run_at_utc) < _utc_timestamp(previous_stamp):
+                raise ValueError("journal update would replace a newer snapshot")
+        frame = frame[~same_day]
     frame = pd.concat([frame, row], ignore_index=True) if not frame.empty else row
+    _check_fill_dates(frame.to_dict("records"))
     frame = frame.sort_values("date").reset_index(drop=True)
-    buffer = io.StringIO()
-    frame.to_csv(buffer, index=False)
-    atomic_write_text(path, buffer.getvalue())
+    atomic_write_text(path, frame.to_csv(index=False))
     return frame

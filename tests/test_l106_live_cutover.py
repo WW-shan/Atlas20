@@ -28,6 +28,7 @@ from scripts import (
     send_derivatives_signal,
 )
 from scripts.live_execution_preparation import publish_preparation
+from tests.live_receipt_inputs import candle_commitments
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 L106_PROFILE_NAME = "l106-purelong-g125-m090"
@@ -73,7 +74,10 @@ def _install_frozen_clock(
 
     import atlas20.derivatives.live_executor as live_executor_mod
 
+    import atlas20.derivatives.quotes as quotes_mod
+
     monkeypatch.setattr(live_executor_mod, "datetime", _FrozenDatetime)
+    monkeypatch.setattr(quotes_mod, "datetime", _FrozenDatetime)
 
     def _ts_now(cls: Any, tz: Any = None) -> pd.Timestamp:
         ts = pd.Timestamp(controller.current)
@@ -645,6 +649,11 @@ def _install_venue_patches(
 
     monkeypatch.setattr(execute_live_plan, "_live_quote_snapshot", _fake_live_quotes)
     monkeypatch.setattr(
+        execute_live_plan,
+        "fetch_single_execution_quote",
+        lambda session, sym: _fake_live_quotes(session, {sym})[1][sym.upper()],
+    )
+    monkeypatch.setattr(
         plan_live_execution,
         "fetch_public_prices",
         lambda _s: {k: float(v) for k, v in venue.prices.items()},
@@ -671,6 +680,7 @@ def _install_venue_patches(
         audit_out: Path | None = None,
         spec: str,
         targets_file: Path,
+        symbol_map: Path,
         manifest_file: Path,
         state_file: Path,
         journal_file: Path,
@@ -685,6 +695,8 @@ def _install_venue_patches(
             str(audit_out),
             "--capital-flows-file",
             str(capital_flows_file),
+            "--symbol-map",
+            str(symbol_map),
             "--targets-file",
             str(targets_file),
             "--manifest-file",
@@ -973,7 +985,7 @@ def test_ops_wrappers_dispatch_l106_and_preserve_1line_ls104_rollback(
 def test_full_ls104_to_l106_short_unwind_cutover_and_day2_purelong_open(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Simulate 2026-12-21 -> 2026-12-22 09:05 cutover + Day-2 Pure-Long OPEN + Day-3 uPnL margin."""
+    """Exercise cutover, long entries, margin maintenance, partial rotation and full exit."""
     # Seed from REAL checked-in artifacts!
     real_latest = json.loads(
         (PROJECT_ROOT / "reports" / "ls45_live_g175_live" / "latest.json").read_text(
@@ -1041,11 +1053,35 @@ def test_full_ls104_to_l106_short_unwind_cutover_and_day2_purelong_open(
             "data_audit_passed": True,
         }
     )
-    # Remove local file-map hashes only where we synthetically advanced data_fingerprint in tmp_path,
-    # while keeping full frozen_config, tracked_spec, and executable_universe commitments intact!
-    manifest_payload.pop("warmup_mark_files", None)
-    manifest_payload.pop("market_fill_files", None)
-    manifest_payload.pop("market_fill_provenance", None)
+    # Bind all three trees to independent, verifiable files in this simulation.
+    manifest_payload.update(candle_commitments(tmp_path))
+
+    from atlas20.derivatives import top50_readiness as readiness
+
+    ready_path = tmp_path / "latest_ready.json"
+    monkeypatch.setattr(execute_live_plan, "DEFAULT_TOP50_READY", ready_path)
+    universe = manifest_payload["executable_universe"]
+    universe["source"] = str(ready_path)
+    universe["input_files"] = {
+        "panel": readiness._file_sha256(execute_live_plan.DEFAULT_PANEL_FILE),
+        "metadata": readiness._file_sha256(execute_live_plan.DEFAULT_PANEL_FILE.with_name("metadata.csv")),
+        "symbol_map": readiness._file_sha256(execute_live_plan.DEFAULT_SYMBOL_MAP),
+    }
+
+    def advance_ready() -> None:
+        members = [dict(row, status="READY", failure_details=[]) for row in universe["members"]]
+        universe["as_of"] = manifest_payload["signal_end_date"]
+        payload = {
+            "ready": True, "as_of": universe["as_of"], "members": members, "top20": members,
+            "audit": {"passed": True, "hard_failures": [], "warnings": []},
+            "source_fingerprint": universe["source_fingerprint"], "skipped": universe["skipped"],
+            "input_files": universe["input_files"],
+        }
+        payload["fingerprint"] = universe["fingerprint"] = readiness._payload_fingerprint(payload)
+        ready_path.write_text(json.dumps(payload), encoding="utf-8")
+        universe["source_sha256"] = readiness._file_sha256(ready_path)
+
+    advance_ready()
     manifest_path.write_text(
         json.dumps(manifest_payload, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
@@ -1222,6 +1258,11 @@ def test_full_ls104_to_l106_short_unwind_cutover_and_day2_purelong_open(
     assert rc_idem == 0
     assert len(venue.placed_orders) == orders_before_idem
 
+    def unrelated_history(**kwargs):
+        pytest.fail("A flat or long L106 account must not depend on strategy order history")
+
+    monkeypatch.setattr(venue, "strategy_order_history", unrelated_history)
+
     # 19:00 Beijing (11:00 UTC) Read-Only Audit & Monitor -> MUST return 0 issues!
     clock.set("2026-12-22T11:00:05+00:00")
     rc_audit_d1 = audit_live_track.main(
@@ -1249,32 +1290,32 @@ def test_full_ls104_to_l106_short_unwind_cutover_and_day2_purelong_open(
     assert rc_audit_d1 == 0
     audit_d1 = json.loads(audit_out.read_text(encoding="utf-8"))
     assert audit_d1["hard_failures"] == 0
+    assert all("止损" not in check["check"] for check in audit_d1["checks"])
 
-    rc_mon_d1 = monitor_live_track.main(
-        [
-            "--quiet",
-            "--spec",
-            L106_SPEC_ID,
-            "--targets-file",
-            str(targets_path),
-            "--manifest-file",
-            str(manifest_path),
-            "--state-file",
-            str(state_path),
-            "--journal-file",
-            str(journal_path),
-            "--capital-flows-file",
-            str(flows_path),
-            "--prior-track-registry",
-            str(real_prior_registry_path),
-            "--acknowledged-restatements",
-            str(real_ack_path),
-            "--out",
-            str(health_out),
-            "--audit-out",
-            str(audit_out),
-        ]
-    )
+    monitor_args = [
+        "--quiet",
+        "--spec",
+        L106_SPEC_ID,
+        "--targets-file",
+        str(targets_path),
+        "--manifest-file",
+        str(manifest_path),
+        "--state-file",
+        str(state_path),
+        "--journal-file",
+        str(journal_path),
+        "--capital-flows-file",
+        str(flows_path),
+        "--prior-track-registry",
+        str(real_prior_registry_path),
+        "--acknowledged-restatements",
+        str(real_ack_path),
+        "--out",
+        str(health_out),
+        "--audit-out",
+        str(audit_out),
+    ]
+    rc_mon_d1 = monitor_live_track.main(monitor_args)
     assert rc_mon_d1 == 0
     assert json.loads(health_out.read_text(encoding="utf-8"))["issues"] == []
 
@@ -1324,6 +1365,7 @@ def test_full_ls104_to_l106_short_unwind_cutover_and_day2_purelong_open(
             "targets_sha256": targets_sha_d2,
         }
     )
+    advance_ready()
     manifest_path.write_text(
         json.dumps(manifest_payload, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
@@ -1338,39 +1380,38 @@ def test_full_ls104_to_l106_short_unwind_cutover_and_day2_purelong_open(
     )
 
     clock.set("2026-12-23T01:05:08+00:00")
-    rc_d2 = execute_live_plan.main(
-        [
-            "--live",
-            "--require-isolated",
-            "--require-prepared",
-            "--prepared-receipt",
-            str(prepared_path),
-            "--spec",
-            L106_SPEC_ID,
-            "--targets-file",
-            str(targets_path),
-            "--manifest-file",
-            str(manifest_path),
-            "--state-file",
-            str(state_path),
-            "--journal-file",
-            str(journal_path),
-            "--capital-flows-file",
-            str(flows_path),
-            "--json-out",
-            str(latest_out),
-            "--kill-switch",
-            str(kill_path),
-            "--lock-file",
-            str(lock_path),
-            "--leverage",
-            "4.0",
-            "--max-gross-multiple",
-            "1.25",
-            "--max-margin-utilization",
-            "0.90",
-        ]
-    )
+    live_args = [
+        "--live",
+        "--require-isolated",
+        "--require-prepared",
+        "--prepared-receipt",
+        str(prepared_path),
+        "--spec",
+        L106_SPEC_ID,
+        "--targets-file",
+        str(targets_path),
+        "--manifest-file",
+        str(manifest_path),
+        "--state-file",
+        str(state_path),
+        "--journal-file",
+        str(journal_path),
+        "--capital-flows-file",
+        str(flows_path),
+        "--json-out",
+        str(latest_out),
+        "--kill-switch",
+        str(kill_path),
+        "--lock-file",
+        str(lock_path),
+        "--leverage",
+        "4.0",
+        "--max-gross-multiple",
+        "1.25",
+        "--max-margin-utilization",
+        "0.90",
+    ]
+    rc_d2 = execute_live_plan.main(live_args)
     assert rc_d2 == 0
     open_d2 = venue.current_positions()
     assert len(open_d2) == 2
@@ -1399,6 +1440,7 @@ def test_full_ls104_to_l106_short_unwind_cutover_and_day2_purelong_open(
             "last_mark": "2026-12-24T00:00:00+00:00",
         }
     )
+    advance_ready()
     manifest_path.write_text(
         json.dumps(manifest_payload, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
@@ -1415,39 +1457,7 @@ def test_full_ls104_to_l106_short_unwind_cutover_and_day2_purelong_open(
     orders_before_d3 = len(venue.placed_orders)
     margin_calls_before_d3 = len(venue.margin_calls)
     clock.set("2026-12-24T01:05:09+00:00")
-    rc_d3 = execute_live_plan.main(
-        [
-            "--live",
-            "--require-isolated",
-            "--require-prepared",
-            "--prepared-receipt",
-            str(prepared_path),
-            "--spec",
-            L106_SPEC_ID,
-            "--targets-file",
-            str(targets_path),
-            "--manifest-file",
-            str(manifest_path),
-            "--state-file",
-            str(state_path),
-            "--journal-file",
-            str(journal_path),
-            "--capital-flows-file",
-            str(flows_path),
-            "--json-out",
-            str(latest_out),
-            "--kill-switch",
-            str(kill_path),
-            "--lock-file",
-            str(lock_path),
-            "--leverage",
-            "4.0",
-            "--max-gross-multiple",
-            "1.25",
-            "--max-margin-utilization",
-            "0.90",
-        ]
-    )
+    rc_d3 = execute_live_plan.main(live_args)
     assert rc_d3 == 0
     # Maintain mode: 0 rebalance orders placed, frozen coin quantities preserved,
     # and 3-term uPnL-aware isolated margin topped up so positionBalance == 0.515*Q*P - uPnL!
@@ -1468,31 +1478,121 @@ def test_full_ls104_to_l106_short_unwind_cutover_and_day2_purelong_open(
 
     # Full 3-day journal + audit + monitor check!
     clock.set("2026-12-24T11:00:05+00:00")
-    rc_mon_d3 = monitor_live_track.main(
-        [
-            "--quiet",
-            "--spec",
-            L106_SPEC_ID,
-            "--targets-file",
-            str(targets_path),
-            "--manifest-file",
-            str(manifest_path),
-            "--state-file",
-            str(state_path),
-            "--journal-file",
-            str(journal_path),
-            "--capital-flows-file",
-            str(flows_path),
-            "--prior-track-registry",
-            str(real_prior_registry_path),
-            "--acknowledged-restatements",
-            str(real_ack_path),
-            "--out",
-            str(health_out),
-            "--audit-out",
-            str(audit_out),
-        ]
-    )
+    rc_mon_d3 = monitor_live_track.main(monitor_args)
     assert rc_mon_d3 == 0
     assert json.loads(health_out.read_text(encoding="utf-8"))["issues"] == []
     assert len(load_journal(journal_path)) == 3
+    audit_d3 = json.loads(audit_out.read_text())
+    assert audit_d3["margin_utilization"] == pytest.approx(
+        sum(float(p["positionBalance"]) for p in venue.current_positions()) / audit_d3["equity"]
+    )
+    assert audit_d3["manifest_sha256"] == hashlib.sha256(manifest_path.read_bytes()).hexdigest()
+    assert audit_d3["targets_sha256"] == hashlib.sha256(targets_path.read_bytes()).hexdigest()
+
+    def prepare_rotation(rows: pd.DataFrame) -> None:
+        day = str(rows.iloc[0]["signal_date"])[:10]
+        pd.concat([pd.read_csv(targets_path), rows], ignore_index=True).to_csv(targets_path, index=False)
+        manifest_payload.update(
+            signal_end_date=day, index_end_date=day, end_date=day,
+            last_mark=f"{day}T23:00:00+00:00",
+            targets_sha256=hashlib.sha256(targets_path.read_bytes()).hexdigest(),
+        )
+        advance_ready()
+        manifest_path.write_text(json.dumps(manifest_payload), encoding="utf-8")
+        publish_preparation(
+            receipt_path=prepared_path, targets_file=targets_path, manifest_file=manifest_path,
+            track=L106_PROFILE_NAME, spec=L106_SPEC_ID, prepared_at=clock.current.isoformat(),
+        )
+
+    handoff_path = work_live_dir / "capital_handoff.json"
+
+    # Day 4. The book rotates out of SOL and increases BTC. The venue returns
+    # every position snapshot without the BTC holding until the manual retry.
+    clock.set("2026-12-25T00:18:00+00:00")
+    day4 = day2_rows.copy()
+    day4["signal_date"] = "2026-12-24 00:00:00+00:00"
+    day4["execution_hint"] = "2026-12-25 01:05:00+00:00"
+    day4["side"] = ["FLAT", "LONG"]
+    day4["target_weight"] = [0.0, 0.65]
+    day4["target_notional_per_1k"] = [0.0, 650.0]
+    day4["change_weight"] = [-0.60, 0.25]
+    day4["change_notional_per_1k"] = [-600.0, 250.0]
+    day4["action"] = ["CLOSE", "INCREASE"]
+    prepare_rotation(day4)
+    clock.set("2026-12-25T01:05:09+00:00")
+    before_d4 = len(venue.placed_orders)
+    prior_state = json.loads(state_path.read_text())
+    read_positions = venue.current_positions
+    original_btc = next(float(p["total"]) for p in read_positions() if p["symbol"] == "BTCUSDT")
+    with monkeypatch.context() as stale:
+        stale.setattr(venue, "current_positions", lambda **kw: [
+            p for p in read_positions(**kw) if p["symbol"] != "BTCUSDT"
+        ])
+        assert execute_live_plan.main(live_args) == 1
+    assert [(o["symbol"], o["side"]) for o in venue.placed_orders[before_d4:]] == [("SOLUSDT", "sell")]
+    partial = json.loads(state_path.read_text())
+    assert partial["last_status"] == "partial"
+    assert json.loads(handoff_path.read_text())["idle_allocatable_usdt"] == 0.0
+    assert partial["stop_reconciliation_through"] == prior_state["stop_reconciliation_through"]
+    assert "long quantity below confirmed minimum" in latest_out.read_text()
+    frozen_btc = partial["active_event"]["target_quantities"]["BTCUSDT"]
+    assert frozen_btc > original_btc
+
+    # A recovered read permits just the frozen difference, once. A changed
+    # quote must not lead to resizing the event against the updated equity.
+    clock.set("2026-12-25T01:10:00+00:00")
+    venue.set_price("BTCUSDT", 43500.0)
+    assert execute_live_plan.main(live_args) == 0
+    assert len(venue.placed_orders) == before_d4 + 2
+    increase = venue.placed_orders[-1]
+    assert (increase["symbol"], increase["side"]) == ("BTCUSDT", "buy")
+    assert float(increase["qty"]) == pytest.approx(frozen_btc - original_btc)
+    assert float(venue.current_positions()[0]["total"]) == pytest.approx(frozen_btc)
+    recovered = load_journal(journal_path)
+    assert len(recovered) == 4
+    assert [t["side"] for t in json.loads(recovered.iloc[-1]["trades"])] == ["sell", "buy"]
+    assert json.loads(state_path.read_text())["last_status"] == "ok"
+    handoff = json.loads(handoff_path.read_text())
+    assert handoff["regime_state"] == "ACTIVE_TREND"
+    assert 0 < handoff["idle_allocatable_usdt"] < handoff["available_usdt"]
+    clock.set("2026-12-25T01:11:00+00:00")
+    assert execute_live_plan.main(live_args) == 0
+    assert len(venue.placed_orders) == before_d4 + 2
+
+    clock.set("2026-12-25T11:00:05+00:00")
+    assert monitor_live_track.main(monitor_args) == 0
+    assert json.loads(health_out.read_text(encoding="utf-8"))["issues"] == []
+    assert json.loads(audit_out.read_text(encoding="utf-8"))["hard_failures"] == 0
+
+    # Day 5. The remaining long goes to cash with no BTC data for the handoff.
+    from atlas20.api.data_access import live_dashboard
+
+    monkeypatch.setattr(live_dashboard, "_load_panel_slice", lambda _path: pd.DataFrame())
+    clock.set("2026-12-26T00:18:00+00:00")
+    day5 = day4.loc[day4["asset"] == "bitcoin"].copy()
+    day5["signal_date"] = "2026-12-25 00:00:00+00:00"
+    day5["execution_hint"] = "2026-12-26 01:05:00+00:00"
+    day5["side"] = "FLAT"
+    day5["target_weight"] = 0.0
+    day5["target_notional_per_1k"] = 0.0
+    day5["change_weight"] = -0.65
+    day5["change_notional_per_1k"] = -650.0
+    day5["action"] = "CLOSE"
+    prepare_rotation(day5)
+    clock.set("2026-12-26T01:05:11+00:00")
+    assert execute_live_plan.main(live_args) == 0
+    assert len(venue.placed_orders) == before_d4 + 3
+    close = venue.placed_orders[-1]
+    assert (close["symbol"], close["side"]) == ("BTCUSDT", "sell")
+    assert float(close["qty"]) == pytest.approx(frozen_btc)
+    assert venue.current_positions() == []
+    assert json.loads(state_path.read_text())["active_event"]["target_quantities"] == {}
+    cash = json.loads(handoff_path.read_text())
+    assert cash["target_gross_exposure"] == cash["current_gross_exposure"] == 0
+    assert cash["regime_state"] == "WARMUP_DRAIN"
+    assert cash["idle_allocatable_usdt"] == 0
+    assert "BTC" in cash["handoff_reason_zh"]
+    clock.set("2026-12-26T11:00:05+00:00")
+    assert monitor_live_track.main(monitor_args) == 0
+    assert len(load_journal(journal_path)) == 5
+    assert json.loads(health_out.read_text(encoding="utf-8"))["issues"] == []

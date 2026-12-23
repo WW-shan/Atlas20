@@ -463,6 +463,7 @@ def test_live_profile_pin_rejects_mutable_safety_controls(
 def test_live_execution_rejects_a_data_fingerprint_mismatch(
     tmp_path: Path, monkeypatch
 ) -> None:
+    monkeypatch.setenv("ATLAS20_TRACK_PROFILE", "ls45-g125")
     from atlas20.derivatives.data_audit import DataAuditReport
     from atlas20.derivatives.live_chain import file_sha256
 
@@ -615,6 +616,7 @@ def test_live_execution_checks_ready_pointer_after_acquiring_the_lock(
 def test_live_execution_parses_targets_from_the_manifest_bound_snapshot(
     tmp_path: Path, monkeypatch
 ) -> None:
+    monkeypatch.setenv("ATLAS20_TRACK_PROFILE", "ls45-g125")
     from atlas20.derivatives.live_chain import file_sha256
 
     targets = tmp_path / "oos_targets.csv"
@@ -659,6 +661,7 @@ def test_live_execution_parses_targets_from_the_manifest_bound_snapshot(
 def test_executor_refuses_restated_target_for_an_already_applied_signal_date(
     tmp_path: Path, monkeypatch, force: bool
 ) -> None:
+    monkeypatch.setenv("ATLAS20_TRACK_PROFILE", "ls104-g175-m090")
     from atlas20.derivatives.live_chain import (
         LS104_G175_M090_FROZEN_CONFIG,
         LS104_G175_M090_MANIFEST_TOP_LEVEL,
@@ -1283,7 +1286,7 @@ def test_live_execution_rejects_offline_market_overrides_before_loading_targets(
 
 
 def test_state_is_persisted_before_notification_and_leaves_telegram_unsent_on_failure(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from atlas20.derivatives.live_chain import LS104_G175_M090_SPEC
 
@@ -1301,6 +1304,12 @@ def test_state_is_persisted_before_notification_and_leaves_telegram_unsent_on_fa
         funding_total=0.0,
         unrealised_pnl=0.0,
     )
+
+    def fail_publication(**kwargs: object) -> None:
+        assert state_path.exists()
+        raise RuntimeError("newer execution evidence")
+
+    monkeypatch.setattr(execute_live_plan, "publish_capital_handoff", fail_publication)
 
     def fail_notification() -> None:
         assert state_path.exists()
@@ -1325,6 +1334,8 @@ def test_state_is_persisted_before_notification_and_leaves_telegram_unsent_on_fa
     assert persisted["last_status"] == "ok"
     assert persisted.get("telegram_sent_key") is None
     assert "telegram unavailable" in persisted["telegram_last_error"]
+    assert "newer execution evidence" in persisted["handoff_publication_warning"]
+    assert len(persisted["runs"]) == 1
 
 
 def test_persisted_state_records_the_bitget_account_fingerprint(tmp_path: Path) -> None:
@@ -1355,6 +1366,8 @@ def test_persisted_state_records_the_bitget_account_fingerprint(tmp_path: Path) 
         account_fp="account-fingerprint",
     )
 
+    latest = json.loads((tmp_path / "latest.json").read_text(encoding="utf-8"))
+    assert latest["run_at_utc"] == entry.run_at_utc
     assert json.loads(state_path.read_text(encoding="utf-8"))["account_fingerprint"] == "account-fingerprint"
 
 
@@ -1417,6 +1430,7 @@ def test_same_day_retry_preserves_the_earlier_filled_trade(tmp_path: Path) -> No
                 "order_id": "order-1",
                 "symbol": "NEARUSDT",
                 "action": "OPEN",
+                "side": "buy",
                 "qty": 10.0,
                 "fee": 0.06,
                 "status": "filled",
@@ -2164,6 +2178,7 @@ def test_manifest_event_freshness_requires_today_s_new_target_row() -> None:
 def test_live_execution_uses_the_daily_manifest_hint_for_an_unchanged_event_book(
     tmp_path: Path, monkeypatch
 ) -> None:
+    monkeypatch.setenv("ATLAS20_TRACK_PROFILE", "ls45-g125")
     from scripts import execute_live_plan
 
     now = datetime.now(timezone.utc)
@@ -2988,6 +3003,7 @@ def test_persisted_state_keeps_the_active_target_event(tmp_path: Path) -> None:
         signal_date="2026-11-13",
         equity=500.0,
         position_value=50.0,
+        positions=[{"symbol": "NEARUSDT", "side": "long", "qty": 10.0}],
         cash=450.0,
         day_pnl=0.0,
         day_return=0.0,
@@ -3209,6 +3225,7 @@ def test_persisted_state_advances_stop_reconciliation_high_water(tmp_path: Path)
         signal_date="2026-11-13",
         equity=500.0,
         position_value=50.0,
+        positions=[{"symbol": "NEARUSDT", "side": "long", "qty": 10.0}],
         cash=450.0,
         day_pnl=0.0,
         day_return=0.0,
@@ -3258,7 +3275,14 @@ def test_dry_run_does_not_write_live_state_or_journal(tmp_path: Path, monkeypatc
     state = tmp_path / "state.json"
     journal = tmp_path / "journal.csv"
     latest = tmp_path / "latest.json"
-    signal_date = pd.Timestamp.now(tz="UTC").normalize() - pd.Timedelta(days=1)
+    # At 00:00–01:04 UTC yesterday's event is legitimately not due yet.
+    class _Due(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls(2026, 12, 22, 1, 5, 1, tzinfo=timezone.utc).astimezone(tz)
+
+    monkeypatch.setattr(execute_live_plan, "datetime", _Due)
+    signal_date = pd.Timestamp("2026-12-21", tz="UTC")
 
     monkeypatch.setenv("ATLAS20_BITGET_API_KEY", "test-key")
     monkeypatch.setenv("ATLAS20_BITGET_SECRET_KEY", "test-secret")
@@ -3325,6 +3349,7 @@ def test_dry_run_does_not_write_live_state_or_journal(tmp_path: Path, monkeypatc
 def test_next_day_partial_event_wires_frozen_quantities_into_the_plan(
     tmp_path: Path, monkeypatch
 ) -> None:
+    monkeypatch.setenv("ATLAS20_TRACK_PROFILE", "ls45-g125")
     from atlas20.derivatives.execution import AccountState, ContractSpec
 
     class _Client:
@@ -3458,6 +3483,7 @@ def test_rolled_back_target_event_is_rejected_before_network_setup(
     passed, so the pre-network guard has to key on an actual rollback: the
     target predating the active event, or a restated hash for the same date.
     """
+    monkeypatch.setenv("ATLAS20_TRACK_PROFILE", "ls45-g125")
 
     from atlas20.derivatives.live_chain import (
         LS45_G125_FROZEN_CONFIG,
@@ -3705,22 +3731,50 @@ def test_event_completion_uses_the_effective_risk_overlay_quantity() -> None:
     assert issues == []
 
 
-def test_risk_overlay_snapshot_records_effective_quantities_for_every_target_leg() -> None:
-    quantities = execute_live_plan._risk_overlay_quantities(
-        {
-            "target_weights": {"near": -0.1, "zcash": -0.07},
-        },
-        positions=[
-            {
-                "symbol": "NEARUSDT",
-                "posSide": "short",
-                "total": "4",
-            }
-        ],
-        symbol_assets={"NEARUSDT": "near", "ZECUSDT": "zcash"},
-    )
+def test_risk_overlay_uses_planned_cap_without_erasing_an_unrelated_missing_leg() -> None:
+    from atlas20.derivatives.execution import ContractSpec, build_execution_plan
 
-    assert quantities == {"NEARUSDT": 4.0, "ZECUSDT": 0.0}
+    event = {"target_weights": {"near": 0.9, "zcash": 0.1},
+             "target_quantities": {"NEARUSDT": 100.0, "ZECUSDT": 7.0}}
+    specs = {symbol: ContractSpec(symbol, quantity_multiplier=1) for symbol in ("NEARUSDT", "ZECUSDT")}
+    assets = {"NEARUSDT": "near", "ZECUSDT": "zcash"}
+    held = PositionState(asset="near", symbol="NEARUSDT", side="long", size=100,
+                         entry_price=2, mark_price=2, margin=103)
+    plan = build_execution_plan(
+        AccountState(equity=100, available_margin=0, positions={"near": held}),
+        event["target_weights"], {a: specs[sym] for sym, a in assets.items()},
+        {"near": 2, "zcash": 3}, target_quantities={"near": 100, "zcash": 7},
+        max_gross_exposure=125, rebalance_to_target=False,
+    )
+    assert plan.risk_cap_quantities == {"near": 62.0}
+    quantities = execute_live_plan._risk_overlay_quantities(
+        event, capped_quantities=plan.risk_cap_quantities, symbol_assets=assets,
+    )
+    assert quantities == {"NEARUSDT": 62.0, "ZECUSDT": 7.0}
+    event["risk_overlay"] = {"reason": "risk_cap_scaled", "target_quantities": quantities}
+    issues = execute_live_plan._event_completion_issues(
+        event, positions=[{"symbol": "NEARUSDT", "posSide": "long", "total": "95"}],
+        symbol_assets=assets, specs_by_symbol=specs,
+    )
+    assert any("NEARUSDT" in issue for issue in issues)
+    assert any("ZECUSDT" in issue for issue in issues)
+
+
+def test_risk_overlay_does_not_erase_cash_starved_orders_or_raise_a_prior_cap() -> None:
+    from atlas20.derivatives.execution import ContractSpec, build_execution_plan
+
+    plan = build_execution_plan(
+        AccountState(equity=100, available_margin=10), {"near": 1.0},
+        {"near": ContractSpec("NEARUSDT", quantity_multiplier=1)}, {"near": 2},
+        max_gross_exposure=80, max_margin_utilization=0.9,
+    )
+    assert plan.signed_target_notional["near"] < 80
+    assert plan.risk_cap_quantities == {"near": 40}
+    event = {"target_weights": {"near": 1.0}, "target_quantities": {"NEARUSDT": 50},
+             "risk_overlay": {"reason": "risk_cap_scaled", "target_quantities": {"NEARUSDT": 30}}}
+    assert execute_live_plan._risk_overlay_quantities(
+        event, capped_quantities=plan.risk_cap_quantities, symbol_assets={"NEARUSDT": "near"},
+    ) == {"NEARUSDT": 30.0}
 
 
 def test_protect_only_completes_a_stopped_leg_that_the_overlay_already_zeroed() -> None:
@@ -3895,7 +3949,7 @@ def test_reconcile_only_imports_a_post_execution_stop_once_and_attributes_fundin
         ],
         trades=[
             {
-                "order_id": "near-open",
+                "order_id": "near-open-prior-day",
                 "symbol": "NEARUSDT",
                 "action": "OPEN",
                 "side": "sell",
@@ -4349,6 +4403,7 @@ def test_stale_restated_target_is_not_executable_on_a_later_manifest_day() -> No
 def test_stale_restated_target_is_rejected_before_network_setup(
     tmp_path: Path, monkeypatch
 ) -> None:
+    monkeypatch.setenv("ATLAS20_TRACK_PROFILE", "ls104-g175-m090")
     from atlas20.derivatives.live_chain import (
         LS104_G175_M090_FROZEN_CONFIG,
         LS104_G175_M090_MANIFEST_TOP_LEVEL,
@@ -4478,6 +4533,7 @@ def test_delayed_newer_target_is_executable_despite_changed_identity() -> None:
 def test_stale_event_identity_fails_before_timing_checks(
     tmp_path: Path, monkeypatch
 ) -> None:
+    monkeypatch.setenv("ATLAS20_TRACK_PROFILE", "ls104-g175-m090")
     from atlas20.derivatives.live_chain import (
         LS104_G175_M090_FROZEN_CONFIG,
         LS104_G175_M090_MANIFEST_TOP_LEVEL,
@@ -4708,7 +4764,9 @@ def test_target_ahead_of_the_manifest_is_still_pending() -> None:
 def test_scheduled_execution_requires_the_exact_preparation_receipt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from atlas20.derivatives.live_chain import LS104_G175_M090_SPEC
     from scripts.live_execution_preparation import publish_preparation
+    from tests.live_receipt_inputs import candle_commitments
     monkeypatch.setenv("ATLAS20_TRACK_PROFILE", "ls104-g175-m090")
     args = execute_live_plan.parse_args(
         [
@@ -4716,7 +4774,7 @@ def test_scheduled_execution_requires_the_exact_preparation_receipt(
             "--require-isolated",
             "--require-prepared",
             "--spec",
-            "spec",
+            LS104_G175_M090_SPEC,
             "--targets-file",
             str(tmp_path / "targets.csv"),
             "--manifest-file",
@@ -4731,7 +4789,11 @@ def test_scheduled_execution_requires_the_exact_preparation_receipt(
     manifest = {
         "signal_end_date": "2026-12-09",
         "targets_sha256": hashlib.sha256(b"targets").hexdigest(),
-        "data_fingerprint": "sha256:data",
+        **candle_commitments(tmp_path),
+        "tracked_spec": LS104_G175_M090_SPEC,
+        "index_end_date": "2026-12-09",
+        "data_audit_passed": True,
+        "data_fingerprint": "sha256:" + "d" * 64,
     }
     (tmp_path / "manifest.json").write_text(json.dumps(manifest))
     publish_preparation(
@@ -4739,31 +4801,46 @@ def test_scheduled_execution_requires_the_exact_preparation_receipt(
         targets_file=targets,
         manifest_file=tmp_path / "manifest.json",
         track="ls104-g175-m090",
-        spec="spec",
+        spec=LS104_G175_M090_SPEC,
         prepared_at="2026-12-10T00:20:00+00:00",
     )
     execute_live_plan._require_prepared_inputs(
         args,
         manifest=manifest,
         execution_hint=pd.Timestamp("2026-12-10T01:05:00Z"),
+        now=pd.Timestamp("2026-12-10T01:05:00Z"),
     )
+    for when in ("2026-12-11T01:05:00Z", "2026-12-10T00:19:59Z"):
+        with pytest.raises(SystemExit, match="execution day|future"):
+            execute_live_plan._require_prepared_inputs(
+                args, manifest=manifest, execution_hint=pd.Timestamp("2026-12-10T01:05:00Z"),
+                now=pd.Timestamp(when),
+            )
+    with pytest.raises(SystemExit, match="manifest.*changed"):
+        execute_live_plan._require_prepared_inputs(
+            args, manifest=manifest, execution_hint=pd.Timestamp("2026-12-10T01:05:00Z"),
+            manifest_sha256="0" * 64, now=pd.Timestamp("2026-12-10T01:05:00Z"),
+        )
     (tmp_path / "prepared.json").unlink()
     with pytest.raises(SystemExit, match="prepared receipt"):
         execute_live_plan._require_prepared_inputs(
             args,
             manifest=manifest,
             execution_hint=pd.Timestamp("2026-12-10T01:05:00Z"),
+            now=pd.Timestamp("2026-12-10T01:05:00Z"),
         )
 
 
 def test_manual_catchup_may_use_a_receipt_refreshed_after_the_fill(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from atlas20.derivatives.live_chain import LS104_G175_M090_SPEC
     from scripts.live_execution_preparation import publish_preparation
+    from tests.live_receipt_inputs import candle_commitments
     monkeypatch.setenv("ATLAS20_TRACK_PROFILE", "ls104-g175-m090")
     args = execute_live_plan.parse_args(
         [
-            "--live", "--require-isolated", "--require-prepared", "--allow-late-execution", "--spec", "spec",
+            "--live", "--require-isolated", "--require-prepared", "--allow-late-execution", "--spec", LS104_G175_M090_SPEC,
             "--targets-file", str(tmp_path / "targets.csv"),
             "--manifest-file", str(tmp_path / "manifest.json"),
             "--prepared-receipt", str(tmp_path / "prepared.json"),
@@ -4774,18 +4851,23 @@ def test_manual_catchup_may_use_a_receipt_refreshed_after_the_fill(
     manifest = {
         "signal_end_date": "2026-12-09",
         "targets_sha256": hashlib.sha256(b"targets").hexdigest(),
-        "data_fingerprint": "sha256:data",
+        **candle_commitments(tmp_path),
+        "tracked_spec": LS104_G175_M090_SPEC,
+        "index_end_date": "2026-12-09",
+        "data_audit_passed": True,
+        "data_fingerprint": "sha256:" + "d" * 64,
     }
     (tmp_path / "manifest.json").write_text(json.dumps(manifest))
     publish_preparation(
         receipt_path=tmp_path / "prepared.json",
         targets_file=tmp_path / "targets.csv",
         manifest_file=tmp_path / "manifest.json",
-        track="ls104-g175-m090", spec="spec",
+        track="ls104-g175-m090", spec=LS104_G175_M090_SPEC,
         prepared_at="2026-12-10T12:00:00+00:00",
     )
     execute_live_plan._require_prepared_inputs(
-        args, manifest=manifest, execution_hint=pd.Timestamp("2026-12-10T01:05:00Z")
+        args, manifest=manifest, execution_hint=pd.Timestamp("2026-12-10T01:05:00Z"),
+        now=pd.Timestamp("2026-12-10T12:00:01Z"),
     )
 
 
@@ -4849,3 +4931,679 @@ def test_execution_lock_wait_succeeds_when_lock_releases_within_budget(
 
     assert handle is fake_handle
     assert attempts == 3
+
+
+def test_below_floor_suppresses_margin_only_topups() -> None:
+    plan = ExecutionPlan(
+        equity=10.0, leverage=4.0, target_margin_ratio=0.515,
+        orders=[], margin_intents=[MarginIntent("near", "NEARUSDT", "long", "add", 1.0, "test")],
+        warnings=[], target_notional={"near": 5.0}, expected_gross_notional=5.0, expected_margin=2.575,
+    )
+    filtered, blocked = execute_live_plan._apply_equity_floor(plan, floor_usdt=20.0)
+    assert not blocked
+    assert not filtered.margin_intents
+    assert filtered.warnings
+
+
+def test_bootstrap_cannot_trade_ledger_ahead_of_manifest() -> None:
+    assert execute_live_plan._event_plan_mode(
+        fresh_target_event=False, active_event=None, bootstrap_track=True,
+        target_signal_date="2026-12-22", manifest_signal_end_date="2026-12-21",
+    ) == "pending"
+
+
+def test_same_day_missing_event_hash_cannot_authorize_completion() -> None:
+    assert execute_live_plan._event_plan_mode(
+        fresh_target_event=True, active_event={"signal_date": "2026-12-21", "position_status": "partial"},
+        target_signal_date="2026-12-21", target_identity="new-book", manifest_signal_end_date="2026-12-21",
+    ) == "stale"
+
+
+def test_collar_rechecks_wall_time_without_explicit_clock() -> None:
+    stamp = pd.Timestamp.now(tz="UTC") - pd.Timedelta(minutes=10)
+    old = ExecutionQuote("XUSDT", 1, 1, 1, 1, 10, 10, stamp, stamp)
+    assert not execute_live_plan._fresh_collar_quotes({"XUSDT": old}, max_age_seconds=120)
+
+
+def test_optional_quote_outage_preserves_full_exit(monkeypatch: pytest.MonkeyPatch) -> None:
+    def outage(*args, **kwargs):
+        raise QuoteError("ticker offline")
+
+    monkeypatch.setattr(execute_live_plan, "fetch_execution_quotes", outage)
+    prices, quotes, warnings = execute_live_plan._live_quote_snapshot(
+        object(), {"XUSDT"}, required_symbols=set(),  # type: ignore[arg-type]
+    )
+    assert prices == quotes == {}
+    assert warnings
+    with pytest.raises(QuoteError, match="ticker offline"):
+        execute_live_plan._live_quote_snapshot(object(), {"XUSDT"})  # type: ignore[arg-type]
+
+
+def test_direct_l106_uses_isolated_artifacts_and_requires_receipt_even_with_force(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from atlas20.derivatives.live_chain import L106_PURELONG_G125_M090_SPEC
+
+    monkeypatch.delenv("ATLAS20_TRACK_PROFILE", raising=False)
+    args = execute_live_plan.parse_args(["--live", "--spec", L106_PURELONG_G125_M090_SPEC, "--force"])
+    assert args.state_file == Path("data/l106_g125_execution_state.json")
+    assert args.journal_file == Path("reports/l106_live_g125_live/journal.csv")
+    assert args.json_out == Path("reports/l106_live_g125_live/latest.json")
+    assert args.prepared_receipt == Path("reports/l106_live_g125_live/prepared.json")
+    assert args.kill_switch == Path("data/l106_g125_execution.KILL")
+    assert args.targets_file == Path("reports/l106_live_g125/oos_targets.csv")
+    assert args.manifest_file == Path("reports/l106_live_g125/manifest.json")
+    assert args.lock_file == Path("data/derivatives_execution.lock")
+    assert args.require_prepared
+
+
+def test_current_live_profile_requires_pinned_ready_inputs(tmp_path: Path) -> None:
+    from atlas20.derivatives.live_chain import L106_PURELONG_G125_M090_SPEC
+    from atlas20.derivatives.top50_readiness import load_ready_top20
+    from scripts.run_derivatives_shadow import _executable_universe_evidence
+    from tests.test_top50_readiness import _write_ready_payload
+
+    ready_path, panel, metadata, symbol_map = _write_ready_payload(tmp_path)
+    manifest = {"tracked_spec": L106_PURELONG_G125_M090_SPEC, "signal_end_date": "2026-11-15"}
+    check = execute_live_plan._executable_universe_commitment_issue
+    assert check(manifest, current_ready_path=ready_path)
+    evidence = _executable_universe_evidence(load_ready_top20(ready_path))
+    manifest["executable_universe"] = evidence
+    kwargs = dict(current_ready_path=ready_path, panel_path=panel, symbol_map_path=symbol_map)
+    assert check(manifest, **kwargs) is None
+    assert check({**manifest, "signal_end_date": "2026-11-16"}, **kwargs)
+    assert check({**manifest, "executable_universe": {**evidence, "members": []}}, **kwargs)
+    metadata.write_text("coin_id\nchanged\n")
+    assert check(manifest, **kwargs)
+
+
+@pytest.mark.parametrize("changes", [
+    {"target_quantities": {"NEARUSDT": -1}},
+    {"target_quantities": {"NEARUSDT": True}},
+    {"target_quantities": {"NEARUSDT": 1, "ETHUSDT": 1}},
+    {"target_quantities": {"NEARUSDT": 0}},
+    {"target_weights": {"near": True}},
+    {"risk_overlay": "corrupt"},
+    {"risk_overlay": {"reason": "other", "target_quantities": {"NEARUSDT": 1}}},
+    {"risk_overlay": {"reason": "risk_cap_scaled", "target_quantities": {"NEARUSDT": 2}}},
+])
+def test_execution_cannot_complete_an_invalid_frozen_event(changes) -> None:
+    event = {"target_weights": {"near": .1}, "target_quantities": {"NEARUSDT": 1}, **changes}
+    with pytest.raises(ValueError):
+        execute_live_plan._signed_event_target_quantities(
+            event, {"near": "NEARUSDT", "eth": "ETHUSDT"}, {}
+        )
+
+
+def test_documented_hard_risk_exit_can_flatten_a_long_leg() -> None:
+    event = {"target_weights": {"near": .1}, "target_quantities": {"NEARUSDT": 1},
+             "prices": {"near": 5}, "stopped_symbols": {}, "risk_overlay": {
+                 "reason": "risk_cap_scaled", "applied_at": "2026-11-15T01:07:00Z",
+                 "target_quantities": {"NEARUSDT": 0},
+             }}
+    assert not execute_live_plan._event_completion_issues(
+        event, positions=[], symbol_assets={"NEARUSDT": "near"},
+        specs_by_symbol={"NEARUSDT": execute_live_plan.ContractSpec("NEARUSDT")},
+    )
+
+
+def _long_close_fill(**overrides):
+    fields = dict(
+        asset="near", symbol="NEARUSDT", action="CLOSE", side="sell", position_side="long",
+        requested_size=10.0, filled_size=10.0, avg_price=6.1, notional=61.0, fee=0.0366,
+        fee_coin="USDT", order_id="closed-1", stop_loss=None, status="filled",
+        triggered_at="2026-11-15T00:00:00+00:00",
+    )
+    return OrderFill(**{**fields, **overrides})
+
+
+def _entry_for_reconciliation(*, positions=None, fills=None, previous=None, closed=None, prior_trades=None):
+    return execute_live_plan._journal_entry(
+        ExecutionReport(
+            signal_date="2026-11-13", equity_before=100.0, equity_after=100.0,
+            positions_after=positions or [], fills=fills or [],
+        ),
+        signal_date="2026-11-13", run_at=datetime(2026, 11, 15, 9, tzinfo=timezone.utc),
+        prev_equity=100.0, capital_flow=0.0, warnings=[], previous=previous,
+        closed_position_funding=closed, prior_trades=prior_trades,
+    )
+
+
+@pytest.mark.parametrize(("status", "filled"), [("canceled", 0.0), ("partially_filled", 2.0)])
+@pytest.mark.parametrize("retry", [False, True])
+def test_unfinished_close_keeps_the_funding_baseline(status, filled, retry) -> None:
+    previous = {"positions": json.dumps([{
+        "symbol": "NEARUSDT", "side": "long", "qty": 10, "funding_cumulative": -0.40,
+    }])}
+    positions = [{"symbol": "NEARUSDT", "posSide": "long", "total": str(10 - filled),
+                  "totalFunding": "-0.45", "avgPrice": "5", "markPrice": "5"}]
+    fill = _long_close_fill(status=status, filled_size=filled, requested_size=10)
+    earlier = _entry_for_reconciliation(fills=[fill])
+    entry = _entry_for_reconciliation(
+        previous=previous, positions=positions, fills=[] if retry else [fill],
+        prior_trades=earlier.trades if retry else [],
+    )
+    if retry:
+        entry = execute_live_plan._merge_same_day_entry(earlier.as_row(), entry)
+    assert entry.funding_total == pytest.approx(-0.05)
+    assert entry.reset_symbols == ()
+    assert execute_live_plan._closed_funding_from_history(
+        [], previous=previous, current_positions=positions, fills=[fill],
+        previous_run_at="2026-11-14T09:00:00Z", run_at=entry.run_at_utc,
+    ) == ({}, [])
+
+
+def test_closed_funding_is_scoped_to_evidenced_cycles_and_each_symbols_window() -> None:
+    def cycle(symbol, when, amount):
+        return {"symbol": symbol, "posSide": "long", "totalFunding": amount,
+                "updatedTime": pd.Timestamp(when).value // 10**6}
+
+    funding, notes = execute_live_plan._closed_funding_from_history(
+        [cycle("NEARUSDT", "2026-11-15T00:00:00Z", 0.1),
+         cycle("BTCUSDT", "2026-11-15T08:30:00Z", 10),
+         cycle("ETHUSDT", "2026-11-15T04:00:00Z", 20),
+         cycle("ETHUSDT", "2026-11-15T08:15:00Z", 0.2)],
+        previous={"positions": "[]"}, current_positions=[],
+        fills=[_long_close_fill(), _long_close_fill(symbol="ETHUSDT", triggered_at="")],
+        previous_run_at="2026-11-15T08:00:00Z", run_at="2026-11-15T09:00:00Z",
+    )
+    assert notes == []
+    assert funding == pytest.approx({"NEARUSDT": 0.1, "ETHUSDT": 0.2})
+
+
+def test_same_day_reconciliation_can_explicitly_net_funding_to_zero() -> None:
+    previous = _entry_for_reconciliation(closed={"NEARUSDT": -0.04})
+    current = _entry_for_reconciliation(closed={"NEARUSDT": -0.04, "ETHUSDT": 0.04})
+    assert execute_live_plan._merge_same_day_entry(previous.as_row(), current).funding_total == 0.0
+
+
+@pytest.mark.parametrize("parent_first", [True, False])
+def test_same_day_recovered_child_preserves_complete_maker_parent(parent_first) -> None:
+    from dataclasses import replace
+
+    parent = {"order_id": "b", "client_oid": "c-b", "symbol": "NEARUSDT", "side": "buy",
+              "qty": 10, "fee": 0.06, "child_order_ids": ["a", "b"],
+              "child_client_oids": ["c-a", "c-b"]}
+    children = [{"order_id": "b", "client_oid": "c-b", "symbol": "NEARUSDT", "side": "buy",
+                 "qty": 4, "fee": 0.02},
+                {"client_oid": "c-a", "symbol": "NEARUSDT", "side": "buy", "qty": 6, "fee": 0.04}]
+    entry = _entry_for_reconciliation()
+    first, last = ([parent], children) if parent_first else (children, [parent])
+    merged = execute_live_plan._merge_same_day_entry(
+        replace(entry, trades=first).as_row(), replace(entry, trades=last),
+    )
+    assert merged.trades == [parent]
+    assert merged.fees_today == pytest.approx(0.06)
+
+
+def test_same_day_merge_refuses_conflicting_trade_identities() -> None:
+    from dataclasses import replace
+
+    entry = _entry_for_reconciliation(fills=[_long_close_fill()])
+    with pytest.raises(ValueError, match="conflict"):
+        execute_live_plan._merge_same_day_entry(
+            entry.as_row(), replace(entry, trades=[dict(entry.trades[0], symbol="BTCUSDT")]),
+        )
+
+
+def test_older_retry_does_not_overwrite_latest_before_rejecting_journal(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    latest = tmp_path / "latest.json"
+    entry = _entry_for_reconciliation()
+    kwargs = dict(json_out=latest, journal_file=tmp_path / "journal.csv",
+                  state_file=tmp_path / "state.json", key="SPEC|2026-11-13|2026-11-15",
+                  status="ok", report=ExecutionReport(signal_date=entry.signal_date))
+    execute_live_plan._persist_run_result(**kwargs, payload={"result": "fresh"}, entry=entry)
+    before = latest.read_bytes()
+    with pytest.raises(ValueError, match="newer"):
+        execute_live_plan._persist_run_result(
+            **kwargs, payload={"result": "older"},
+            entry=replace(entry, run_at_utc="2026-11-15T08:59:59+00:00"),
+        )
+    assert latest.read_bytes() == before
+
+
+@pytest.mark.parametrize("status", [None, "unknown", "OK", ""])
+def test_invalid_active_position_status_cannot_authorize_reopening(status) -> None:
+    assert execute_live_plan._event_plan_mode(
+        active_event={"signal_date": "2026-11-13", "targets_sha256": "t", "position_status": status},
+        fresh_target_event=False, target_signal_date="2026-11-13", target_identity="t",
+        manifest_signal_end_date="2026-11-14",
+    ) == "stale"
+
+
+@pytest.mark.parametrize(("status", "qty"), [("filled", 2), ("canceled", 1), ("cancelled", 0)])
+def test_daily_long_only_reconciles_actual_external_sales_without_strategy_history(status, qty) -> None:
+    class Venue:
+        def order_history_all(self, **kwargs):
+            return [{
+                "orderId": "manual-1", "clientOid": "external-1", "symbol": "NEARUSDT",
+                "posSide": "long", "side": "sell", "reduceOnly": "YES", "orderStatus": status,
+                "qty": "2", "cumExecQty": str(qty), "avgPrice": "5",
+                "feeDetail": [{"feeCoin": "USDT", "fee": "-0.003"}],
+            }]
+
+    fills, errors = execute_live_plan._recover_venue_stop_fills(
+        Venue(), journal=pd.DataFrame(), state={}, symbol_assets={"NEARUSDT": "near"},
+        run_at=datetime(2026, 12, 22, 1, 5, tzinfo=timezone.utc), long_only=True,
+    )
+    assert not errors
+    if not qty:
+        assert not fills
+    else:
+        assert len(fills) == 1
+        assert fills[0].action == "EXTERNAL_CLOSE"
+        assert fills[0].position_side == "long"
+        assert fills[0].filled_size == qty
+        assert fills[0].requested_size == 2
+        assert fills[0].fee == pytest.approx(-.003)
+        assert bool(execute_live_plan._completed_close_symbol(fills[0])) == (qty == 2)
+
+
+@pytest.mark.parametrize(('filled', 'requested'), [(True, 1), (2, False), (2, 0), (1, -1), (None, 1)])
+def test_invalid_close_sizes_cannot_prove_funding_cycle_completion(filled, requested) -> None:
+    trade = {
+        'action': 'CLOSE', 'status': 'filled', 'symbol': 'NEARUSDT',
+        'filled_size': filled, 'requested_size': requested,
+    }
+    assert not execute_live_plan._completed_close_symbol(trade)
+
+
+def test_manual_fill_deduplication_does_not_confuse_client_and_venue_ids() -> None:
+    class Venue:
+        def order_history_all(self, **kwargs):
+            return [{"orderId": "earlier-client", "clientOid": "other", "symbol": "NEARUSDT",
+                     "posSide": "long", "side": "sell", "orderStatus": "filled", "qty": "1",
+                     "avgPrice": "5", "feeCoin": "USDT", "fee": "0.003"}]
+
+    trades = [{"order_id": "original-order", "client_oid": "earlier-client"}]
+    journal = pd.DataFrame([{"trades": json.dumps(trades), "positions": "[]",
+                             "date": "2026-12-21", "run_at_utc": "2026-12-21T01:05:00Z"}])
+    fills, errors = execute_live_plan._recover_venue_stop_fills(
+        Venue(), journal=journal, state={"last_run_at": "2026-12-21T01:05:00Z"},
+        symbol_assets={"NEARUSDT": "near"},
+        run_at=datetime(2026, 12, 22, 1, 5, tzinfo=timezone.utc), long_only=True,
+    )
+    assert not errors
+    assert [fill.order_id for fill in fills] == ["earlier-client"]
+
+
+def test_history_failure_preserves_fresh_long_event_and_only_executes_sales() -> None:
+    from atlas20.derivatives.execution import ContractSpec, build_execution_plan
+
+    held = {
+        asset: PositionState(asset=asset, symbol=symbol, side="long", size=4,
+                             entry_price=5, mark_price=5, margin=10.30)
+        for asset, symbol in (("near", "NEARUSDT"), ("other", "OTHERUSDT"))
+    }
+    specs = {a: ContractSpec(p.symbol, quantity_multiplier=1) for a, p in held.items()}
+    prices = {a: 5.0 for a in held}
+    weights = {"near": 0.6}
+    plan = build_execution_plan(
+        AccountState(equity=100, available_margin=75, positions=held), weights, specs, prices,
+        block_new_risk=True, rebalance_to_target=True, max_gross_multiple=1.25,
+    )
+    assert [(o.asset, o.side, o.size) for o in plan.orders] == [("other", "sell", 4)]
+    assert not plan.margin_intents
+    assert plan.expected_margin == pytest.approx(10.30)
+    assert plan.signed_target_notional == {"near": 20.0}
+    record = execute_live_plan._active_event_record(
+        plan, weights, specs, prices, track_spec=execute_live_plan.L106_PURELONG_G125_M090_SPEC,
+        signal_date=pd.Timestamp("2026-12-21T00:00:00Z"), target_identity="t1",
+        execution_hint=pd.Timestamp("2026-12-22T01:05:00Z"),
+        applied_at="2026-12-22T01:05:00Z", failures=[{"action": "VERIFY"}],
+    )
+    assert record["position_status"] == "partial"
+    assert record["target_quantities"] == {"NEARUSDT": 12}
+    quantities = execute_live_plan._signed_event_target_quantities(
+        record, {a: p.symbol for a, p in held.items()}, {}, expected_weights=weights,
+    )
+    retry = build_execution_plan(
+        AccountState(equity=95, available_margin=82, positions={"near": held["near"]}),
+        weights, specs, prices, target_quantities=quantities, max_gross_multiple=1.25,
+    )
+    assert [(o.action, o.side, o.size) for o in retry.orders] == [("INCREASE", "buy", 8)]
+
+
+def _previous_long_order(action="OPEN", tag="m", *, attempt=0, client_account="account-a"):
+    from atlas20.derivatives.live_executor import _child_client_oid, _client_oid
+
+    key = execute_live_plan._execution_key(
+        execute_live_plan.L106_PURELONG_G125_M090_SPEC, "2026-12-21", "2026-12-22", "target-a",
+    )
+    prefix = execute_live_plan._attempt_client_oid_prefix(key, {}, account_fp=client_account)
+    buy = action in {"OPEN", "INCREASE"}
+    kwargs = dict(symbol="NEARUSDT", action=action, side="buy" if buy else "sell",
+                  pos_side="long", reduce_only=not buy)
+    if tag == "o":
+        oid = _client_oid(prefix, purpose="order", **kwargs)
+    else:
+        oid = _child_client_oid(prefix, tag_char=tag, attempt=attempt, **kwargs)
+    state = {
+        "account_fingerprint": "account-a", "last_key": key,
+        "last_run_at": "2026-12-22T01:06:00Z", "attempt_counts": {key: 1},
+        "runs": [{"key": key, "status": "partial", "mode": "execution", "maker_max_reprices": 7},
+                 {"key": key, "status": "partial", "mode": "reconcile_only"}],
+    }
+    row = {"orderId": "late1", "clientOid": oid, "symbol": "NEARUSDT", "posSide": "long",
+           "side": kwargs["side"], "orderStatus": "canceled", "qty": "12", "cumExecQty": "8",
+           "avgPrice": "5", "feeDetail": [{"feeCoin": "USDT", "fee": "-0.008"}],
+           "updatedTime": str(int(pd.Timestamp("2026-12-22T01:05:45Z").timestamp() * 1000))}
+    return state, row
+
+
+def _recover_late_orders(state, rows, prior_trades=None):
+    class Venue:
+        def order_history_all(self, **kwargs):
+            return rows
+
+    journal = pd.DataFrame([{"trades": json.dumps(prior_trades or []), "positions": "[]",
+                             "date": "2026-12-22", "run_at_utc": "2026-12-22T01:06:00Z"}])
+    return execute_live_plan._recover_venue_stop_fills(
+        Venue(), journal=journal, state=state, symbol_assets={"NEARUSDT": "near"},
+        run_at=datetime(2026, 12, 22, 1, 10, tzinfo=timezone.utc), long_only=True,
+    )
+
+
+@pytest.mark.parametrize(("action", "tag", "attempt"), [
+    ("OPEN", "m", 0), ("INCREASE", "m", 7), ("REDUCE", "c", 0), ("CLOSE", "k", 0),
+    ("INCREASE", "c", 3), ("CLOSE", "k", 4),
+    ("INCREASE", "o", 0),
+])
+def test_previous_long_attempt_recovers_delayed_order_exactly_once(action, tag, attempt) -> None:
+    state, row = _previous_long_order(action, tag, attempt=attempt)
+    fills, errors = _recover_late_orders(state, [row, row])
+    assert not errors
+    assert len(fills) == 1
+    fill = fills[0]
+    assert (fill.action, fill.position_side, fill.status) == (action, "long", "partially_filled")
+    assert (fill.requested_size, fill.filled_size, fill.notional) == (12, 8, 40)
+    assert fill.fee == pytest.approx(-0.008)
+    assert fill.triggered_at == "2026-12-22T01:05:45+00:00"
+    assert not execute_live_plan._completed_close_symbol(fill)
+    assert _recover_late_orders(state, [row], [fill.as_dict()]) == ([], [])
+    parent = {"order_id": "parent", "child_order_ids": ["late1"], "child_client_oids": [row["clientOid"]]}
+    assert _recover_late_orders(state, [row], [parent]) == ([], [])
+
+
+def test_prior_long_history_ignores_another_account_track_and_uncommitted_attempt() -> None:
+    state, row = _previous_long_order()
+    _, unrelated = _previous_long_order(client_account="another-account")
+    key = state["last_key"]
+    other = key.replace(execute_live_plan.L106_PURELONG_G125_M090_SPEC, "OTHER")
+    state["runs"].append({"key": other, "status": "partial", "mode": "execution"})
+    next_oid = execute_live_plan._attempt_client_oid_prefix(key, state, account_fp="account-a")
+    other_oid = execute_live_plan._attempt_client_oid_prefix(other, {}, account_fp="account-a")
+    assert _recover_late_orders(state, [
+        unrelated, {**row, "orderId": "current", "clientOid": next_oid + row["clientOid"][23:]},
+        {**row, "orderId": "other", "clientOid": other_oid + row["clientOid"][23:]},
+    ]) == ([], [])
+
+
+@pytest.mark.parametrize("corrupt", [{"feeDetail": []}, {"side": "sell"}, {"qty": "1"},
+                                     {"cumExecQty": "nan"}, {"avgPrice": "NaN"}])
+def test_inconsistent_prior_attempt_cannot_be_recorded_as_a_free_or_wrong_trade(corrupt) -> None:
+    state, row = _previous_long_order()
+    fills, errors = _recover_late_orders(state, [{**row, **corrupt}])
+    assert not fills
+    assert len(errors) == 1 and errors[0]["action"] == "VERIFY"
+
+
+def test_old_attempt_state_excludes_reconcile_only_and_respects_truncated_history() -> None:
+    state, row = _previous_long_order()
+    key = state["last_key"]
+    assert execute_live_plan._prior_attempt_count({"runs": state["runs"]}, key) == 1
+    state["attempt_counts"][key] = 45
+    prefix = execute_live_plan._attempt_client_oid_prefix(
+        key, {"attempt_counts": {key: 44}}, account_fp="account-a",
+    )
+    fills, errors = _recover_late_orders(state, [{**row, "clientOid": prefix + row["clientOid"][23:]}])
+    assert not errors and len(fills) == 1
+
+
+@pytest.mark.parametrize('corrupt', [
+    {'cumExecQty': None}, {'cumExecQty': ''}, {'cumExecQty': False},
+    {'qty': 0}, {'avgPrice': 0, 'price': '7'},
+])
+def test_prior_fill_must_have_real_quantity_and_execution_price(corrupt) -> None:
+    state, row = _previous_long_order()
+    fills, errors = _recover_late_orders(state, [{**row, **corrupt}])
+    assert not fills and errors
+
+
+def test_previously_zero_fill_does_not_hide_a_late_sale() -> None:
+    state, row = _previous_long_order('REDUCE')
+    previous = {'order_id': 'late1', 'client_oid': row['clientOid'], 'qty': 0, 'status': 'canceled'}
+    fills, errors = _recover_late_orders(state, [row], [previous])
+    assert not errors and len(fills) == 1
+    assert fills[0].filled_size == 8 and fills[0].fee == pytest.approx(-0.008)
+
+
+def test_same_day_partial_receipt_is_replaced_by_the_final_cumulative_quantity() -> None:
+    state, row = _previous_long_order()
+    previous = {'order_id': 'late1', 'client_oid': row['clientOid'], 'qty': 4,
+                'status': 'partially_filled', 'symbol': 'NEARUSDT', 'side': 'buy', 'fee': -0.004}
+    fills, errors = _recover_late_orders(state, [row], [previous])
+    assert not errors and len(fills) == 1
+    updated = _entry_for_reconciliation(fills=fills)
+    merged = execute_live_plan._merge_same_day_entry({'trades': json.dumps([previous])}, updated)
+    assert [trade['qty'] for trade in merged.trades] == [8]
+    assert merged.fees_today == pytest.approx(-0.008)
+
+
+@pytest.mark.parametrize('manual', [True, False])
+@pytest.mark.parametrize('retry', [True, False])
+def test_filled_sale_with_a_residual_long_preserves_prior_funding_without_cycle_evidence(manual, retry) -> None:
+    previous = {'positions': json.dumps([{
+        'symbol': 'NEARUSDT', 'side': 'long', 'qty': 10, 'funding_cumulative': -0.40,
+    }])}
+    positions = [{'symbol': 'NEARUSDT', 'posSide': 'long', 'total': '8',
+                  'totalFunding': '-0.45', 'avgPrice': '5', 'markPrice': '5'}]
+    fill = _long_close_fill(action='EXTERNAL_CLOSE' if manual else 'CLOSE',
+                            reason='external_venue_order' if manual else 'prior_execution_receipt',
+                            requested_size=2, filled_size=2)
+    earlier = _entry_for_reconciliation(fills=[fill])
+    entry = _entry_for_reconciliation(
+        previous=previous, positions=positions, fills=[] if retry else [fill],
+        prior_trades=earlier.trades if retry else [],
+    )
+    if retry:
+        entry = execute_live_plan._merge_same_day_entry(earlier.as_row(), entry)
+    assert entry.funding_total == pytest.approx(-0.05)
+    assert entry.reset_symbols == ()
+
+
+def test_a_net_sale_on_the_long_book_is_a_reduction_even_without_reduce_only_flag() -> None:
+    state, row = _previous_long_order('REDUCE')
+    fills, errors = _recover_late_orders(state, [{**row, 'clientOid': 'manual', 'posSide': 'net'}])
+    assert not errors and len(fills) == 1
+    assert fills[0].action == 'EXTERNAL_CLOSE' and fills[0].position_side == 'long'
+
+
+@pytest.mark.parametrize("qty", ["0.0", "0.00", "0.000", "0E-8"])
+def test_formatted_zero_prior_child_needs_no_price(qty):
+    state, row = _previous_long_order()
+    assert _recover_late_orders(state, [dict(row, cumExecQty=qty, avgPrice="")]) == ([], [])
+
+
+@pytest.mark.parametrize("tag", ["o", "c", "k"])
+def test_cutover_short_close_must_match_previous_intent(tag):
+    from atlas20.derivatives.live_executor import _child_client_oid, _client_oid
+
+    state, row = _previous_long_order()
+    prefix = row["clientOid"][:23]
+    identity = dict(symbol="NEARUSDT", action="CLOSE", side="buy", pos_side="short", reduce_only=True)
+    oid = (_client_oid(prefix, purpose="order", **identity) if tag == "o" else
+           _child_client_oid(prefix, tag_char=tag, attempt=1, **identity))
+    row.update(clientOid=oid, posSide="short", side="buy", reduceOnly="no")
+    fills, errors = _recover_late_orders(state, [row])
+    assert not errors and [(f.action, f.position_side, f.side) for f in fills] == [("CLOSE", "short", "buy")]
+    for invalid in (dict(row, side="sell"), dict(row, posSide="long")):
+        fills, errors = _recover_late_orders(state, [invalid])
+        assert not fills and errors
+
+
+def _maker_race_fixture():
+    state, maker = _previous_long_order()
+    _, taker = _previous_long_order(tag="c")
+    taker.update(orderId="sibling", qty="2", cumExecQty="2", orderStatus="filled",
+                 feeDetail=[{"feeCoin": "USDT", "fee": "-0.002"}])
+    children = [
+        {"order_id": r["orderId"], "client_oid": r["clientOid"], "qty": qty, "leg_type": leg,
+         "avg_price": 5, "notional": qty * 5, "fee": -qty * 0.001, "fee_coin": "USDT"}
+        for r, qty, leg in [(maker, 4, "post_only"), (taker, 2, "ioc_collar")]
+    ]
+    trade = {
+        "order_id": "sibling", "client_oid": taker["clientOid"], "symbol": "NEARUSDT",
+        "action": "OPEN", "side": "buy", "position_side": "long", "execution_mode": "maker_first",
+        "qty": 6, "requested_size": 10, "avg_price": 5, "notional": 30, "fee": -0.006,
+        "maker_filled_qty": 4, "taker_filled_qty": 2, "status": "partially_filled",
+        "child_order_ids": [c["order_id"] for c in children], "child_fills": children,
+        "child_client_oids": [c["client_oid"] for c in children],
+    }
+    return state, maker, taker, trade
+
+
+@pytest.mark.parametrize("changed", [0, 1])
+@pytest.mark.parametrize("use_client", [True, False])
+def test_maker_conflict_omits_only_changed_child_including_parent_alias(changed, use_client):
+    _, maker, taker, trade = _maker_race_fixture()
+    history = [dict(maker, cumExecQty="4"), taker]
+    history[changed]["cumExecQty"] = "1.5"  # smaller is also a conflict
+    if use_client:
+        del history[changed]["orderId"]
+    journal = pd.DataFrame([{"date": "2026-12-22", "trades": json.dumps([trade])}])
+    known = execute_live_plan._recorded_long_orders(journal, history, "2026-12-22")
+    sibling = trade["child_fills"][1 - changed]
+    assert known == ({sibling["order_id"]}, {sibling["client_oid"]})
+    with pytest.raises(ValueError, match="conflicting cumulative quantity"):
+        execute_live_plan._recorded_long_orders(journal, history, "2026-12-23")
+
+
+def test_maker_quantity_tolerance_and_missing_venue_history_keep_both_siblings():
+    _, maker, _, trade = _maker_race_fixture()
+    journal = pd.DataFrame([{"date": "2026-12-22", "trades": json.dumps([trade])}])
+    history = [dict(maker, cumExecQty="4.0000000009")]
+    assert execute_live_plan._recorded_long_orders(journal, history, "2026-12-23") == (
+        set(trade["child_order_ids"]), set(trade["child_client_oids"]),
+    )
+
+
+@pytest.mark.parametrize("bad", [
+    {"cumExecQty": v} for v in (True, -1, "nan", "inf", "", None)
+] + [{"symbol": "BTCUSDT"}, {"side": "sell"}, {"clientOid": "wrong"}, {"orderId": "wrong"}])
+def test_maker_child_conflicting_evidence_fails_closed(bad):
+    _, maker, _, trade = _maker_race_fixture()
+    journal = pd.DataFrame([{"date": "2026-12-22", "trades": json.dumps([trade])}])
+    with pytest.raises(ValueError):
+        execute_live_plan._recorded_long_orders(journal, [{**maker, **bad}], "2026-12-22")
+
+
+def test_maker_race_refreshes_parent_and_journal_once_with_cumulative_venue_evidence():
+    state, maker, taker, trade = _maker_race_fixture()
+    maker.update(avgPrice="5.5", cumExecValue="44")
+    fills, errors = _recover_late_orders(state, [maker, taker, maker], [trade])
+    assert not errors and len(fills) == 1
+    updated = _entry_for_reconciliation(fills=fills)
+    merged = execute_live_plan._merge_same_day_entry({"trades": json.dumps([trade])}, updated)
+    assert len(merged.trades) == 1
+    final = merged.trades[0]
+    assert final["order_id"] == "sibling" and final["status"] == "filled"
+    assert [child["qty"] for child in final["child_fills"]] == [8, 2]
+    assert final["child_fills"][1] == trade["child_fills"][1]
+    assert (final["qty"], final["maker_filled_qty"], final["taker_filled_qty"]) == (10, 8, 2)
+    assert (final["avg_price"], final["notional"]) == (5.4, 54.0)
+    assert merged.fees_today == pytest.approx(-0.010)
+    assert _recover_late_orders(state, [maker, taker], merged.trades) == ([], [])
+    execute_live_plan.validate_journal_entry(merged)
+
+
+def test_later_receipt_is_not_reimported_due_to_an_earlier_zero_fill():
+    _, row = _previous_long_order()
+    receipt = {"order_id": row["orderId"], "client_oid": row["clientOid"], "qty": 8}
+    journal = pd.DataFrame([
+        {"date": "2026-12-21", "trades": json.dumps([{**receipt, "qty": 0}])},
+        {"date": "2026-12-22", "trades": json.dumps([receipt])},
+    ])
+    assert execute_live_plan._recorded_long_orders(journal, [row], "2026-12-23") == (
+        {row["orderId"]}, {row["clientOid"]},
+    )
+
+
+@pytest.mark.parametrize("case", ["side", "different_ids", "different_clients", "different_qty", "missing_size"])
+def test_ambiguous_maker_recovery_never_picks_a_history_row_by_page_order(case):
+    state, maker, taker, trade = _maker_race_fixture()
+    history = [maker, taker]
+    if case == "side":
+        maker["posSide"] = "short"
+        maker["cumExecQty"] = "4"
+    elif case == "missing_size":
+        del trade["requested_size"]
+    else:
+        change = {"different_ids": {"orderId": "conflicting"},
+                  "different_clients": {"clientOid": "conflicting"},
+                  "different_qty": {"cumExecQty": "4"}}[case]
+        history.append({**maker, **change})
+    with pytest.raises(ValueError):
+        _recover_late_orders(state, history, [trade])
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_two_late_maker_children_replace_one_parent_and_preserve_cash_and_position_evidence(reverse):
+    state, maker, taker, trade = _maker_race_fixture()
+    maker.update(cumExecQty="7", avgPrice="6", cumExecValue="42", feeDetail=[{"feeCoin": "USDT", "fee": "-0.007"}])
+    taker.update(qty="3", cumExecQty="3", feeDetail=[{"feeCoin": "USDT", "fee": "-0.003"}])
+    fills, errors = _recover_late_orders(state, [taker, maker] if reverse else [maker, taker], [trade])
+    assert not errors and len(fills) == 1
+    fill = fills[0]
+    assert (fill.filled_size, fill.avg_price, fill.notional) == (10, 5.7, 57.0)
+    assert (fill.maker_filled_qty, fill.taker_filled_qty) == (7, 3)
+    assert fill.fee == pytest.approx(-0.01)
+    assert fill.order_id == taker["orderId"] and fill.client_oid == taker["clientOid"]
+    journal = pd.DataFrame([{"date": "2026-12-22", "trades": json.dumps([trade]), "positions": "[]"}])
+    for held in (9.0, 10.0):
+        assert bool(execute_live_plan.long_position_shortfalls(
+            journal, {"NEARUSDT": held}, [fill.as_dict()],
+        )) == (held < 10)
+    merged = execute_live_plan._merge_same_day_entry(journal.iloc[0].to_dict(), _entry_for_reconciliation(fills=fills))
+    execute_live_plan.validate_journal_entry(merged)
+    assert _recover_late_orders(state, [maker, taker], merged.trades) == ([], [])
+
+
+def test_native_fee_and_overfill_on_a_late_child_block_new_risk_without_losing_execution():
+    state, maker, taker, trade = _maker_race_fixture()
+    maker.update(cumExecQty="9", feeDetail=[{"feeCoin": "BGB", "fee": "-0.02"}])
+    fills, errors = _recover_late_orders(state, [maker, taker], [trade])
+    assert len(errors) == 2 and all(err["action"] == "VERIFY" for err in errors)
+    assert len(fills) == 1 and fills[0].filled_size == 11
+    assert fills[0].fee == pytest.approx(-0.002)
+    assert fills[0].unvalued_fees == fills[0].child_fills[0]["unvalued_fees"] == {"BGB": -0.02}
+    merged = execute_live_plan._merge_same_day_entry(
+        {"trades": json.dumps([trade])}, _entry_for_reconciliation(fills=fills),
+    )
+    execute_live_plan.validate_journal_entry(merged)
+    assert merged.trades[0]["unvalued_fees"] == {"BGB": -0.02}
+
+
+@pytest.mark.parametrize("change", [
+    {"cumExecQty": "3"}, {"cumExecValue": "500"}, {"cumExecValue": "NaN"},
+    {"orderStatus": "live"}, {"feeDetail": []}, {"orderStatus": "filled", "qty": "12"},
+])
+def test_unverified_maker_updates_cannot_pass_reconciliation(change):
+    state, maker, taker, trade = _maker_race_fixture()
+    with pytest.raises(ValueError):
+        _recover_late_orders(state, [{**maker, **change}, taker], [trade])
+
+
+def test_new_child_cumulative_fill_invalidates_previous_dust_receipt():
+    state, maker, taker, trade = _maker_race_fixture()
+    trade["dust_adjustment"] = {"settled_size": 6, "child_fills": trade["child_fills"]}
+    fills, errors = _recover_late_orders(state, [maker, taker], [trade])
+    assert len(errors) == 1 and errors[0]["action"] == "VERIFY"
+    merged = execute_live_plan._merge_same_day_entry(
+        {"trades": json.dumps([trade])}, _entry_for_reconciliation(fills=fills),
+    )
+    assert merged.trades[0]["qty"] == 10
+    assert "dust_adjustment" not in merged.trades[0]
+    execute_live_plan.validate_journal_entry(merged)

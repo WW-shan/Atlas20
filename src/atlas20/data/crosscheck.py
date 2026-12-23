@@ -25,6 +25,8 @@ from dataclasses import dataclass, field
 import numpy as np
 import pandas as pd
 
+from atlas20.data.validation import utc_days
+
 # CoinGecko's daily point for day D is its 00:00 UTC snapshot of D+1, i.e. D's
 # close (see ``atlas20.data.coingecko.daily_closes_from_market_chart``).
 # Thresholds calibrated on the live universe. Across 95 healthy assets the
@@ -118,15 +120,12 @@ def _daily_closes(frame: pd.DataFrame, price_column: str) -> pd.Series:
     prepared = frame[["date", price_column]].copy()
     # Providers mix timezone-aware UTC timestamps with naive dates.  Normalize
     # both to naive UTC dates before merging or pandas refuses to align them.
-    prepared["date"] = (
-        pd.to_datetime(prepared["date"], errors="coerce", utc=True)
-        .dt.tz_convert(None)
-        .dt.normalize()
-    )
+    prepared["date"] = utc_days(prepared["date"])
     prepared[price_column] = pd.to_numeric(prepared[price_column], errors="coerce")
     prepared = prepared.dropna()
     prepared = prepared[prepared[price_column] > 0]
-    series = prepared.sort_values("date").groupby("date")[price_column].last()
+    # Grouping sorts the day keys while preserving provider order within a day.
+    series = prepared.groupby("date")[price_column].last()
     return series.astype(float)
 
 
