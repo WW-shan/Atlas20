@@ -1622,6 +1622,20 @@ def _unjournaled_order_ids(
     return sorted(set(missing))
 
 
+def _child_notional_matches_venue(child: Mapping[str, Any], venue: Mapping[str, Any]) -> bool:
+    venue_issue = _finite_number_issue(venue.get("cumExecValue"), "cumExecValue")
+    child_issue = _finite_number_issue(child.get("notional"), "child notional")
+    if venue_issue is not None or child_issue is not None:
+        return False
+    history = float(venue["cumExecValue"])
+    recorded = float(child["notional"])
+    if history <= 0 or recorded <= 0:
+        return False
+    standard_tolerance = max(1e-6, history * 1e-8)
+    bitget_quote_tolerance = min(0.0001, history * 2e-6)
+    return abs(history - recorded) <= max(standard_tolerance, bitget_quote_tolerance)
+
+
 def _venue_order_reconciliation(
     trade: dict[str, Any],
     by_id: Mapping[str, dict[str, Any]],
@@ -1749,9 +1763,7 @@ def _venue_order_reconciliation(
                 if flag_missing_recent:
                     missing_ids.append(c_id)
                 continue
-            if (_finite_number_issue(venue_child.get("cumExecValue"), "cumExecValue") is not None
-                    or _finite_number_issue(child.get("notional"), "child notional") is not None
-                    or abs(float(venue_child["cumExecValue"]) - float(child["notional"])) > 1e-6):
+            if not _child_notional_matches_venue(child, venue_child):
                 mismatches.append(f"{parent_id}[child {c_id}]: notional differs from venue cumExecValue")
             c_sym = str(venue_child.get("symbol") or symbol).upper()
             c_spec = specs_by_symbol.get(c_sym)

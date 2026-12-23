@@ -40,6 +40,7 @@ from scripts.audit_live_track import (
     _target_hash_audit,
     _trade_mismatch,
     _unfilled_order_issues,
+    _venue_order_reconciliation,
 )
 
 
@@ -2875,9 +2876,45 @@ def test_venue_trade_must_match_order_identity_even_if_numbers_coincide(field, b
     assert _trade_mismatch(trade, {**venue, field: bad})
 
 
-def test_child_order_inherits_symbol_and_side_from_the_parent_in_venue_audit() -> None:
-    from scripts.audit_live_track import _venue_order_reconciliation
+@pytest.mark.parametrize("qty,price,recorded,history,accepted", [
+    # 55.8522 is truncation toward zero. Nearest 4dp rounding gives 55.8523.
+    pytest.param(0.092, 607.09, 55.8522, "55.85228", True, id="zec-cutover"),
+    (0.01, 501.239, 5.0123, "5.01239", False),
+    (0.01, 1.239, 0.0123, "0.01239", False),
+    (0.092, 607.09, 55.85228, "55.85228", True),
+    (0.092, 607.09, 55.8523, "55.85228", True),
+    (8, 1, 99999.0, "8.0", False),
+    (8, 1, 8.0, "8.00005", False),
+    (0.092, 607.09, 55.8500, "55.85228", False),
+    (0.092, 607.09, 55.86, "55.85228", False),
+    (0.092, 607.09, 55.8520, "55.85228", False),
+    (0.092, 607.09, 55.85233, "55.85228", True),
+    (0.092, 607.09, 55.85225, "55.85228", True),
+    (1, 1, 0.0, "0", False),
+    (1, 1, -1.0, "-1", False),
+    (1, 1, float("nan"), "1", False),
+    (1, 1, 1.0, "inf", False),
+])
+def test_child_notional_reconciles_with_bitget_quote_tolerance(
+    qty, price, recorded, history, accepted,
+) -> None:
+    order_id = "1519074757356666880"
+    child = {"order_id": order_id, "qty": qty, "avg_price": price, "notional": recorded,
+             "fee": 0.0, "price_tick": 0.01}
+    trade = {**child, "symbol": "ZECUSDT", "side": "sell", "child_fills": [child],
+             "child_order_ids": [order_id]}
+    venue = {"orderId": order_id, "symbol": "ZECUSDT", "side": "sell", "cumExecQty": str(qty),
+             "avgPrice": str(price), "cumExecValue": history, "fee": "0", "feeCoin": "USDT"}
+    issues, mismatches, _ = _venue_order_reconciliation(
+        trade, {order_id: venue}, specs_by_symbol={}, flag_missing_recent=True,
+    )
+    if accepted:
+        assert issues == []
+    else:
+        assert any("cumExecValue" in issue for issue in mismatches)
 
+
+def test_child_order_inherits_symbol_and_side_from_the_parent_in_venue_audit() -> None:
     child = {"order_id": "x", "client_oid": "cx", "qty": 2, "avg_price": 5, "fee": -0.003}
     trade = {**child, "symbol": "NEARUSDT", "side": "buy", "position_side": "long",
              "child_order_ids": ["x"], "child_fills": [child]}

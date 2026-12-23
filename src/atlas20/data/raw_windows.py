@@ -55,7 +55,6 @@ def cached_daily_rows(
     if end < latest_completed_utc_day():
         return rows
     target = end.toordinal() - EPOCH_ORDINAL
-    has_valid_target = False
     latest_valid_day: int | None = None
     has_recent_or_future_row = False
     for row in rows:
@@ -72,30 +71,24 @@ def cached_daily_rows(
                 if not isinstance(row, list) or not row:
                     continue
                 day = int(row[0]) // units_per_day
-                # Gate.io and KuCoin use epoch seconds and put the close at index 2.
-                if units_per_day == 86_400 and (len(row) == 3 or len(row) >= 7):
-                    raw_close = row[2]
-                else:
-                    raw_close = row[4] if len(row) >= 5 else None
+                # Gate.io and KuCoin use seconds, Binance uses milliseconds.
+                close_index = 2 if units_per_day == 86_400 else 4
+                raw_close = row[close_index] if len(row) > close_index else None
             if day >= target - 7:
                 has_recent_or_future_row = True
-            if raw_close is None or isinstance(raw_close, bool):
+            if day > target or raw_close is None or isinstance(raw_close, bool):
                 continue
             close = float(raw_close)
         except (ValueError, TypeError, OverflowError):
             continue
         if np.isfinite(close) and close > 0 and 1 <= day + EPOCH_ORDINAL <= date.max.toordinal():
-            if day == target:
-                has_valid_target = True
             if latest_valid_day is None or day > latest_valid_day:
                 latest_valid_day = day
 
-    # Keep historical windows for delisted pairs, but retry recently lagging venues.
-    if has_valid_target or (
-        latest_valid_day is not None
-        and latest_valid_day < target - 7
-        and not has_recent_or_future_row
-    ):
+    if latest_valid_day == target:
+        return rows
+    # A recent timestamp, even without a usable close, rules out a delisted pair.
+    if latest_valid_day is not None and latest_valid_day < target - 7 and not has_recent_or_future_row:
         return rows
     return None
 

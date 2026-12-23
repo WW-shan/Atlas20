@@ -146,11 +146,11 @@ def publish_handoff_documents(
         for _, path in staged:
             existing = _json(_bytes(path)) or {}
             if path != handoff_path:
-                existing = existing.get("handoff") or {}
+                embedded = existing.get("handoff")
+                existing = embedded if isinstance(embedded, dict) else {}
             # Only reauthorization may supersede a newer wall-clock revocation.
             reauthorizing = (
-                isinstance(existing, dict)
-                and existing.get("regime_state") not in _AUTHORIZING_STATES
+                existing.get("regime_state") not in _AUTHORIZING_STATES
                 and handoff.get("regime_state") in _AUTHORIZING_STATES
             )
             if isinstance(existing, dict) and not reauthorizing:

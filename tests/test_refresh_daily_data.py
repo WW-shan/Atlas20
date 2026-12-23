@@ -922,13 +922,18 @@ def test_secondary_cache_requires_a_valid_target_when_any_row_is_recent(tmp_path
 
     old = [target - 8 * day, 0, "10"]
     today = [target, 0, "11"]
-    future = [target + day, 0, "NaN"]
+    future = [target + day, 0, "12"]
     assert cached(old) == [old]
     assert cached([target - 8 * day, 0, 0]) is None
     assert cached([target - 7 * day], old) is None
+    assert cached(old, [target]) is None
     assert cached(old, [target, 0, True]) is None
+    assert cached(old, [target + day, 0, "NaN"]) is None
+    assert cached(future) is None
     assert cached(old, future) is None
     assert cached(today, future, old) == [today, future, old]
+    # Gate.io's low cannot stand in for a missing close on a short candle.
+    assert cached(old, [target, 0, "NaN", 12, 9]) is None
 
 
 @pytest.mark.parametrize(("age", "hole", "force", "ended", "span"), [

@@ -491,6 +491,26 @@ def test_audit_revocation_and_repair_replace_the_published_cash_budget(tmp_path:
     assert json.loads(receipt.read_text()) == ready
 
 
+@pytest.mark.parametrize("existing_state", ["WARMUP_DRAIN", "IDLE_CASH_READY"])
+def test_stale_drain_preserves_newer_handoff_and_dashboard(tmp_path: Path, existing_state: str) -> None:
+    from atlas20.derivatives.capital_handoff import publication_generation, publish_handoff_documents
+
+    receipt = tmp_path / "capital_handoff.json"
+    snapshot = tmp_path / "dashboard_snapshot.json"
+
+    def publish(state: str, at: str) -> None:
+        handoff = {"active_track": TRACK, "regime_state": state, "as_of_utc": at}
+        publish_handoff_documents(
+            publication_generation(receipt, snapshot), receipt, handoff, dashboard=(snapshot, {"handoff": handoff}),
+        )
+
+    publish(existing_state, "2026-12-23T01:06:00Z")
+    before = receipt.read_bytes(), snapshot.read_bytes()
+    with pytest.raises(RuntimeError, match="refusing to replace newer handoff evidence"):
+        publish("WARMUP_DRAIN", "2026-12-23T00:18:30Z")
+    assert (receipt.read_bytes(), snapshot.read_bytes()) == before
+
+
 def test_paired_handoff_cannot_predate_its_own_account_snapshot(tmp_path: Path) -> None:
     from atlas20.derivatives.capital_handoff import publication_generation, publish_handoff_documents
 
