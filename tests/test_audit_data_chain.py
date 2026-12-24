@@ -577,17 +577,21 @@ def _friction(policy: str, max_carry_days: int = 3) -> FrictionConfig:
     )
 
 
-@pytest.mark.parametrize("policy", ["carry", "error"])
+@pytest.mark.parametrize("policy", ["carry", "error", "fill"])
 def test_the_engine_probe_passes_for_the_real_engine(policy: str) -> None:
     ok, detail = audit.engine_missing_return_probe(_friction(policy))
 
     assert ok, detail
-    assert "ended feed liquidated=True" in detail
+    assert "future-print prefix decision stable=True" in detail
     if policy == "carry":
         assert "1-day interior gap carried and recorded in gap_carries=True" in detail
-    else:
+    elif policy == "error":
         assert "1-day interior gap refused=True" in detail
-    assert "4-day gap refused=True" in detail
+    else:
+        assert "1-day interior gap filled (fill policy)" in detail
+        assert "4-day gap refused=False (fill policy fills it)" in detail
+    if policy in {"carry", "error"}:
+        assert "4-day gap refused=True" in detail
 
 
 def _lenient_engine(
@@ -613,7 +617,7 @@ def test_the_engine_probe_fails_when_the_engine_is_lenient(
     audit.check("engine probe", ok, detail)
 
     assert _status() == "FAIL"
-    assert "ended feed liquidated=False" in detail
+    assert "future-print prefix decision stable=False" in detail
     assert "4-day gap refused=False" in detail
 
 

@@ -642,12 +642,13 @@ def audit_processed_build(
 #
 # Three explicit policies exist. ``error`` aborts on any missing return of a
 # held coin. ``carry`` marks a held coin at its last close through a provider
-# gap *inside its printed range* for at most ``missing_return_max_carry_days``
+# gap after a prior observed print for at most ``missing_return_max_carry_days``
 # and records every carried day in ``BacktestResult.gap_carries`` - CMC has no
 # row for chainlink on 2022-07-31 and six pipeline strategies hold it that day.
 # ``fill`` substitutes ``missing_return_fill``; it is an opt-in for
-# sensitivity work and the only policy reported as a WARN. Under every policy
-# an ended feed is sold at its last print rather than carried flat.
+# sensitivity work and the only policy reported as a WARN. None infers a
+# delisting from future silence; an actual delisting exit needs an explicit
+# dated event and executable exit price.
 
 
 def _probe_friction(friction: FrictionConfig) -> FrictionConfig:
@@ -663,27 +664,27 @@ def missing_return_policy(friction: FrictionConfig) -> tuple[bool, str, bool]:
         description = "any missing return of a held coin aborts the run"
     elif policy == "carry":
         description = (
-            f"a held coin is marked at its last close through a provider gap inside its printed range "
-            f"for at most {friction.missing_return_max_carry_days} day(s), every carried day is recorded "
-            "in gap_carries, a longer gap aborts the run"
+            f"a held coin with a prior observed return is marked at its last close for at most "
+            f"{friction.missing_return_max_carry_days} day(s) with missing returns, every carried day is recorded "
+            "in gap_carries, an unobserved or longer gap aborts the run"
         )
     else:
         description = (
             f"missing returns are replaced by missing_return_fill={friction.missing_return_fill} "
             "(explicit sensitivity opt-in)"
         )
-    detail = f"policy={policy}: {description}; ended feeds are sold at their last print"
+    detail = f"policy={policy}: {description}; no future-window delisting inference"
     return True, detail, policy == "fill"
 
 
 def engine_missing_return_probe(friction: FrictionConfig) -> tuple[bool, str]:
     """Probe the engine under the configured policy with synthetic holdings.
 
-    (a) a holding whose feed ends is liquidated at its last print; (b) a
-    one-day gap inside the printed range is carried and recorded (``carry``)
-    or aborts the run (``error``); (c) a gap one day longer than
-    ``missing_return_max_carry_days`` aborts the run. ``fill`` replaces
-    missing returns by design, so (b) and (c) expect the run to complete.
+    (a) extending a history after a missing row cannot change the decision on
+    that row; (b) a one-day gap is carried and recorded (``carry``) or aborts
+    (``error``); and (c) a gap one day longer than
+    ``missing_return_max_carry_days`` aborts. ``fill`` intentionally fills
+    missing returns and should also remain prefix-invariant.
     """
     policy = friction.missing_return_policy
     probe_friction = _probe_friction(friction)
@@ -694,16 +695,52 @@ def engine_missing_return_probe(friction: FrictionConfig) -> tuple[bool, str]:
     def _run(returns: pd.DataFrame) -> Any:
         return run_backtest("probe", returns, targets, sectors, probe_friction, 100.0)
 
-    try:
-        ended = _run(
-            pd.DataFrame({"a": [0.0, 0.10, float("nan"), float("nan")]}, index=dates)
+    causal_returns = pd.DataFrame(
+        {"a": [0.0, 0.10, float("nan"), -0.50]}, index=dates
+    )
+    prefix = causal_returns.iloc[:3]
+    if policy == "error":
+        decisions: list[str | None] = []
+        for window in (prefix, causal_returns):
+            try:
+                _run(window)
+            except ValueError as exc:
+                decisions.append(str(exc))
+            else:
+                decisions.append(None)
+        causal_stable = all(
+            decision is not None and str(dates[2].date()) in decision
+            for decision in decisions
         )
-        liquidated = float(ended.weights.loc[dates[2], "a"]) == 0.0
-    except Exception as exc:  # noqa: BLE001 - a raise is the finding
-        liquidated = False
-        LOGGER.warning("Ended-feed probe failed: %s", exc)
+    else:
+        try:
+            prefix_result = _run(prefix)
+            full_result = _run(causal_returns)
+            pd.testing.assert_series_equal(
+                prefix_result.daily_returns,
+                full_result.daily_returns.iloc[: len(prefix)],
+                check_names=False,
+            )
+            pd.testing.assert_series_equal(
+                prefix_result.turnover,
+                full_result.turnover.iloc[: len(prefix)],
+                check_names=False,
+            )
+            pd.testing.assert_frame_equal(
+                prefix_result.weights,
+                full_result.weights.iloc[: len(prefix)],
+            )
+            prefix_carries = prefix_result.gap_carries
+            full_carries = full_result.gap_carries[
+                full_result.gap_carries["date"] <= dates[2]
+            ].reset_index(drop=True)
+            prefix_carries = prefix_carries.reset_index(drop=True)
+            pd.testing.assert_frame_equal(prefix_carries, full_carries)
+            causal_stable = True
+        except (AssertionError, AttributeError, ValueError):
+            causal_stable = False
 
-    parts = [f"ended feed liquidated={liquidated}"]
+    parts = [f"future-print prefix decision stable={causal_stable}"]
     one_day_ok = False
     try:
         carried_run = _run(
@@ -756,7 +793,7 @@ def engine_missing_return_probe(friction: FrictionConfig) -> tuple[bool, str]:
         label if policy in ("error", "carry") else f"{label} (fill policy fills it)"
     )
     return bool(
-        liquidated and one_day_ok and long_ok
+        causal_stable and one_day_ok and long_ok
     ), f"policy={policy}; " + ", ".join(parts)
 
 
@@ -1453,8 +1490,8 @@ def ended_feed_verdict(
     ]
     detail = (
         f"{len(early_end)} ended feed(s): {', '.join(labels) or 'none'}. "
-        "Every feed ending is classified from a provider-end condition; the engine "
-        "liquidation check below proves the terminal hold is sold, not carried flat."
+        "Every feed ending is classified from provider evidence; this data-coverage "
+        "label alone does not establish an executable liquidation price."
     )
     if unclassified:
         detail += "; unclassified " + ", ".join(
@@ -1898,9 +1935,9 @@ def main(argv: list[str] | None = None) -> int:
     early_end = early_end[early_end < last_date]
     ended_ok, ended_detail = ended_feed_verdict(early_end, quality, symbol_by_coin)
     check(
-        "feed: ended feeds are explicitly classified and liquidated",
+        "feed: ended series are explicitly classified",
         ended_ok,
-        ended_detail,
+        f"{ended_detail}; backtest liquidation needs explicit dated event data",
     )
 
     # Interior provider gaps: short, named outage days WARN; a broken feed FAILs,
@@ -2082,8 +2119,8 @@ def main(argv: list[str] | None = None) -> int:
         observed = market.raw_price.loc[backtest_returns.index, column]
         last_observed = observed.last_valid_index()
         if last_observed is not None:
-            # Returns after the last observed provider print are the dangerous
-            # tail case: a delisted/halted asset must not be carried flat.
+            # Report terminal missing cells for investigation only. Their
+            # existence cannot classify any historical row as a delisting.
             terminal_missing += int(
                 backtest_returns.loc[last_observed:, column].isna().sum()
             )
@@ -2096,12 +2133,11 @@ def main(argv: list[str] | None = None) -> int:
         f"{policy_detail}; terminal missing return cells={terminal_missing}",
         warn=policy_warn,
     )
-    # Terminal missing returns are only safe when the engine actually exits
-    # them, and interior gaps only when the configured policy really carries
-    # (and records) or refuses them. Probe the engine under that policy.
+    # Test prefix invariance for a missing row with and without a later print,
+    # as well as the configured short-gap and carry-limit behavior.
     probe_ok, probe_detail = engine_missing_return_probe(config.frictions)
     check(
-        "engine: ended feeds are liquidated, interior gaps follow the configured policy",
+        "engine: missing-return decisions are causal and follow the configured policy",
         probe_ok,
         f"terminal missing return cells={terminal_missing}; {probe_detail}",
     )

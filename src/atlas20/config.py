@@ -136,12 +136,12 @@ class FrictionConfig(BaseModel):
     # default is to abort the backtest and force a data repair.  ``fill`` is an
     # explicit opt-in for sensitivity work; ``missing_return_fill`` is then
     # applied, with a conservative -100% default rather than the old silent 0%.
-    # ``carry`` is for provider gaps inside a live series (CMC skipped
-    # chainlink, curve and kucoin-shares around 2022-07-31): a held coin keeps
-    # its last close for at most ``missing_return_max_carry_days`` and the
-    # move is booked on the next print, measured from the last one.  Every
-    # carried holding and every trade priced at a carried close is reported
-    # in ``BacktestResult.gap_carries``; a longer gap still aborts.
+    # ``carry`` is for provider gaps after a held coin has printed: the coin
+    # keeps its last close for at most ``missing_return_max_carry_days`` and
+    # the move is booked on the next print, measured from the last one. An
+    # unobserved or longer gap aborts. Future silence is never treated as a
+    # delisting; every carried holding and stale-priced trade is reported in
+    # ``BacktestResult.gap_carries``.
     missing_return_policy: Literal["error", "fill", "carry"] = "error"
     missing_return_fill: float = -1.0
     missing_return_max_carry_days: int = Field(default=3, ge=1)

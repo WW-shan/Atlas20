@@ -117,6 +117,7 @@ def test_benchmark_runs_uncapped_while_strategies_keep_the_cap(tmp_path, monkeyp
         "build_strategy_definitions",
         lambda config: [
             SimpleNamespace(name="BTC_BH__always_on", family="benchmark"),
+            SimpleNamespace(name="TOP20_EQ__always_on", family="equal_weight"),
             SimpleNamespace(name="TOP20_MOM_top6_monthly__always_on", family="momentum"),
         ],
     )
@@ -134,6 +135,7 @@ def test_benchmark_runs_uncapped_while_strategies_keep_the_cap(tmp_path, monkeyp
     pipeline.run_research_pipeline(config)
 
     assert captured["BTC_BH__always_on"] == (1.0, 1.0)
+    assert captured["TOP20_EQ__always_on"] == (1.0, 1.0)
     assert captured["TOP20_MOM_top6_monthly__always_on"] == (
         config.frictions.max_weight_per_coin,
         config.frictions.max_weight_per_sector,

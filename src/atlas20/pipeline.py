@@ -76,12 +76,12 @@ def run_research_pipeline(config: ResearchConfig, refresh_raw: bool = False) -> 
 
     for strategy in strategy_definitions:
         targets, _ = build_rebalance_targets(strategy, market, universe, regime_frame, config)
-        # A buy-and-hold benchmark is a single full position in the reference
-        # asset by definition, so the portfolio's per-coin diversification cap
-        # must not apply to it - otherwise "BTC buy & hold" silently becomes
-        # "35% BTC and 65% cash" and every strategy is flattered against it.
+        # Benchmarks are baselines, not constrained strategy portfolios.
+        # BTC/ETH buy-and-hold and the equal-weight Top20 index all retain their
+        # stated exposure; applying the strategy caps would silently turn the
+        # benchmark into a partially-cash portfolio.
         friction = config.frictions
-        if getattr(strategy, "family", None) == "benchmark":
+        if getattr(strategy, "family", None) in {"benchmark", "equal_weight"}:
             friction = config.frictions.model_copy(deep=True)
             friction.max_weight_per_coin = 1.0
             friction.max_weight_per_sector = 1.0

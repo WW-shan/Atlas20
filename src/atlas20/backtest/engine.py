@@ -243,28 +243,10 @@ def run_backtest(
         # apply to the new book as usual.
         fill_split = pre_fill.where(pre_fill.notna(), returns).fillna(0.0)
 
-    # The last day each asset actually printed. A feed that ends mid-window is
-    # a delisting or a token migration (MATIC stops on 2025-03-24, EOS and MKR
-    # migrate to Vaulta and SKY), not a gap the provider will fill later: the
-    # position has to be sold rather than carried at a price nobody quotes.
-    last_print: dict[object, pd.Timestamp | None] = {
-        column: returns[column].last_valid_index() for column in columns
-    }
-    first_print: dict[object, pd.Timestamp | None] = {
-        column: returns[column].first_valid_index() for column in columns
-    }
-
-    def live_on(day: pd.Timestamp) -> pd.Series:
-        """True for assets whose printed range covers ``day`` (not ended, not unborn)."""
-        return pd.Series(
-            [
-                first_print[column] is not None
-                and last_print[column] is not None
-                and first_print[column] <= day <= last_print[column]
-                for column in columns
-            ],
-            index=columns,
-        )
+    # Track only observations seen so far. Whether an asset prints again later
+    # in this input window is not knowable at the current date and must not be
+    # used to infer a delisting or force a historical liquidation.
+    printed_assets: set[object] = set()
 
     carry_gaps = friction.missing_return_policy == "carry"
     gap_days: dict[object, int] = {}
@@ -282,6 +264,9 @@ def run_backtest(
     previous_date: pd.Timestamp | None = None
 
     for date in returns.index:
+        observed_before = pd.Series(
+            [asset in printed_assets for asset in columns], index=columns
+        )
         if previous_date is not None and previous_date in rebalance_targets:
             signal_day = pd.Timestamp(previous_date).date()
             raw_target = rebalance_targets[previous_date].astype(float)
@@ -329,7 +314,7 @@ def run_backtest(
                 else:
                     current_weights = current_weights * 0.0
             if carry_gaps and previous_date is not None:
-                unpriced = returns.loc[previous_date].reindex(columns).isna() & live_on(previous_date)
+                unpriced = returns.loc[previous_date].reindex(columns).isna() & observed_before
                 traded = (pending_target - current_weights).abs() > 1e-12
                 for asset in columns[unpriced & traded]:
                     gap_events.append(
@@ -347,6 +332,7 @@ def run_backtest(
             pending_target = None
 
         raw_day_ret = returns.loc[date].reindex(columns)
+        printed_today = raw_day_ret.notna()
         if split is not None:
             # The new book only earns the move from the fill to the close.
             remaining = 1.0 + split
@@ -356,30 +342,10 @@ def run_backtest(
         missing = raw_day_ret.isna()
         if missing.any():
             held_missing = missing & (current_weights.abs() > 1e-12)
-            # A holding whose feed has ended can never print again. Mark it at
-            # its last observed close (return 0 for the day it is sold), pay
-            # the exit cost and move the proceeds to cash - the alternative,
-            # aborting the whole run, makes any strategy that ever held a
-            # delisted name unrunnable.
-            ended = pd.Series(
-                [last_print[column] is not None and date > last_print[column] for column in columns],
-                index=columns,
-            )
-            forced_exit = held_missing & ended
-            if forced_exit.any():
-                exit_turnover = float(current_weights[forced_exit].abs().sum())
-                turnover.loc[date] = float(turnover.loc[date]) + exit_turnover
-                cost_return += exit_turnover * fee_rate
-                current_weights = current_weights.copy()
-                current_weights[forced_exit] = 0.0
-                raw_day_ret = raw_day_ret.copy()
-                raw_day_ret[forced_exit] = 0.0
-                missing = raw_day_ret.isna()
-                held_missing = missing & (current_weights.abs() > 1e-12)
-            carried = held_missing & live_on(date) if carry_gaps else held_missing & False
+            carried = held_missing & observed_before if carry_gaps else held_missing & False
             if carried.any():
-                # Inside its printed range, so not an ended feed: a provider
-                # gap. Mark the holding at its last close for the day.
+                # A previously observed holding may be carried over a bounded
+                # provider gap. Future rows cannot classify today's missing value.
                 raw_day_ret = raw_day_ret.copy()
                 for asset in columns[carried]:
                     gap_days[asset] = gap_days.get(asset, 0) + 1
@@ -411,6 +377,8 @@ def run_backtest(
             day_ret = raw_day_ret.fillna(friction.missing_return_fill)
         else:
             day_ret = raw_day_ret
+
+        printed_assets.update(columns[printed_today])
 
         if carry_gaps:
             for asset in [asset for asset in gap_days if pd.notna(returns.at[date, asset])]:

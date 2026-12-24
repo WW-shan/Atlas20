@@ -264,14 +264,13 @@ frictions:
   slippage_bps: 10.0
   max_weight_per_coin: 0.35
   max_weight_per_sector: 0.50
-  # A held coin with no provider print is never marked flat silently. Ended
-  # feeds (delistings, migrations) are sold at their last print. A gap inside a
-  # live series (CMC skipped chainlink, curve and kucoin-shares around
-  # 2022-07-31) is carried at the last close for at most
+  # A held coin with no provider print is never marked flat silently. A gap
+  # after an observed print is carried at the last close for at most
   # missing_return_max_carry_days - the same limit the market-data builder
-  # carries prices - and the move is booked on the next print. Every carried
-  # holding and every trade priced at a carried close is listed in the
-  # backtest's gap_carries and logged; a longer gap aborts the backtest.
+  # carries prices - and the move is booked on the next print. Future silence
+  # does not prove delisting; use a separately dated event/price source to
+  # model an actual delisting. Every carried holding and stale-priced trade is
+  # listed in the backtest's gap_carries; a longer gap aborts the backtest.
   missing_return_policy: carry
   missing_return_fill: -1.0
   missing_return_max_carry_days: 3

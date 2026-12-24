@@ -24,23 +24,23 @@ and a React/Vite console for reviewing results.
 
 ## Current Live Track and Research Record
 
-The current live default is
-**`PR2026-11-LS104-H5-LS23-PROFITLOCK-STRONGER21-S050-G175-M090`**
-on Bitget USDT-M: a signed long/short H5 book, 1.75x maximum gross notional,
-4x isolated venue leverage per leg with a 50% initial buffer and an explicit
-0.90 portfolio isolated-margin cap, plus a 20% mark-price market stop on every
-short entry/increase. The non-secret active profile is versioned at
-`config/track.env`; both live wrappers fail closed if it is missing or empty.
-Bitget and Telegram credentials remain in the external private config
-directory and are never committed. Signal generation,
-live-parity research and live execution now share one fill clock: 09:05 Beijing /
-01:05 UTC (T+1 +1h5m). The production job prepares and audits the frozen inputs at
-08:05, then only the receipt-bound executor runs at 09:05. Legacy 03:00 UTC reports are retained only for
-comparison. The live executor also requires a passing CMC/mark/funding/contract
-data audit and a manifest input fingerprint; the primary run and its retries
-are documented in the live runbook. The target book may be 100% cash, and
-today's daily run still reconciles even when the latest strategy event is
-several days old.
+The current live track is
+**`PR2026-12-L106-PURELONG-SMOOTH-G125-M090`**
+(`l106-purelong-g125-m090`) on Bitget USDT-M: the L106-Smooth pure long-only
+trend engine, with a 1.25x target-gross cap, 0.90 portfolio isolated-margin
+utilization cap, isolated venue margin, 4x venue leverage and 50% initial
+buffers per leg. The short sleeve is 0.0x. The target book may be empty, in
+which case the live plan is 100% cash. The independent LS104 and LS45 profiles
+remain rollback tracks and do not share live state, journals or kill switches.
+The non-secret active profile is versioned at `config/track.env`; both live
+wrappers fail closed if it is missing or empty. Bitget and Telegram credentials
+remain in the external private config directory and are never committed.
+Preparation publishes and audits frozen inputs at 00:18 UTC / 08:18 Beijing;
+the single daily execution attempt is at 01:05 UTC / 09:05 Beijing, with an
+independent read-only health monitor at 11:00 UTC / 19:00 Beijing. Signal
+generation and execution are receipt-bound and require passing CMC/mark/funding/
+contract audits, data-freshness, isolated-mode, preflight, reconciliation and
+idempotency gates. Runtime details and recovery steps are in the live runbook.
 
 The current live decision is a direct owner-approved live test, not a claim of
 long-run out-of-sample validation. `RESEARCH.md` sections 00.152–00.155 are the
@@ -523,7 +523,8 @@ Using the cached public-data run included in this workspace (2021-01-01 through
 - Best sector variant by Sharpe: `TOP20_SECTOR_top4_biweekly__bull_only` -
   +211.9% total, CAGR about 21.4%, Sharpe 0.63, max drawdown -71.7%
 - BTC buy-and-hold CAGR: about 17.2% (+153.4% total)
-- Top-20 equal-weight CAGR: about 14.4% (+119.3% total)
+- Top-20 equal-weight CAGR: about 14.4% (+119.3% total; legacy snapshot with
+  the old sector cap, not the current uncapped index benchmark)
 
 Read those honestly. The momentum book beats BTC buy-and-hold on cumulative
 return, Sharpe and drawdown (-56.0% versus -76.6%), but most of that advantage
@@ -534,11 +535,13 @@ champion is documented in `RESEARCH.md`; the standalone snapshots in
 strategy verdict.
 
 **The benchmark corrections are engine fixes, not strategy changes.** `BTC_BH`
-and `ETH_BH` were subject to the 50% sector cap, so a supposed "buy-and-hold"
-benchmark was silently half invested in cash; the pipeline now lifts both the
-per-coin and per-sector cap for benchmarks (`max_weight_per_coin` and
-`max_weight_per_sector` = 1.0). The Top-20 equal-weight benchmark also enters at
-the first close of the evaluation window instead of staying in cash until the
+   and `ETH_BH` were subject to the 50% sector cap, so a supposed "buy-and-hold"
+   benchmark was silently half invested in cash; the pipeline now disables both
+   the per-coin and per-sector caps for BTC/ETH buy-and-hold and the Top-20
+   equal-weight index (both caps = 1.0). Otherwise a concentrated index can
+   silently become a partial-cash portfolio. The Top-20 equal-weight benchmark
+   also enters at the
+first close of the evaluation window instead of staying in cash until the
 first month-end. Every number in this section is generated from
 `reports/latest/` by the pipeline and pinned by
 `tests/test_checked_in_report_snapshot.py`.
@@ -621,23 +624,25 @@ Two biases had to be removed before any of these numbers meant anything:
    unverified; with the new default it is refused rather than silently
    admitted.
 
-4. **Missing returns are not silently flat.** A provider gap inside a live
-   series leaves the gap days without a return, and the first print after the
-   gap is measured from the last one. A coin whose market cap is only carried
-   that day is not ranked that day. The production policy
-   (`frictions.missing_return_policy: carry`) keeps a held coin at its last
-   close through such a gap for at most `missing_return_max_carry_days` (3) and
+4. **Missing returns are not silently flat.** A provider gap leaves its daily
+   return missing; when a later price arrives, that return spans from the last
+   observed price. A coin whose market cap is only carried that day is not
+   ranked that day. The research policy (`frictions.missing_return_policy:
+   carry`) keeps a held coin at its last close for at most
+   `missing_return_max_carry_days` (3) after a prior observation and
    lists every carried holding and every trade priced at a carried close in
    the backtest's `gap_carries` (written to `gap_carries.csv`); a longer gap
-   aborts the run. A feed that has ended (delisting, migration) is sold at its
-   last print. `error` refuses any held gap; `fill` is only for a labelled
-   sensitivity run and defaults to a -100% write-down.
+   aborts the run. A missing tail does not prove delisting: exit a genuine
+   delisting only with a dated event and an executable exit-price source.
+   Separately, a coin that leaves the point-in-time Top20 is removed by the
+   next strategy target. `error` refuses any held gap; `fill` is only for a
+   labelled sensitivity run and defaults to a -100% write-down.
 
 `scripts/audit_data_chain.py` re-checks the whole chain - provider cache
 integrity, panel sanity, price-level corruption, latest-date independent-source
 coverage, terminal missing-return handling, feed continuity, point-in-time
 ranking, real point-in-time Top-N membership and execution freshness - and
-prints PASS/WARN/FAIL. Current state: 52 PASS, 0 WARN, 0 FAIL.
+prints PASS/WARN/FAIL. Current state: 53 PASS, 0 WARN, 0 FAIL.
 
 The previously reported conditions now have source-level handling rather than
 silenced labels:

@@ -44,6 +44,38 @@ def test_carry_marks_a_held_coin_flat_through_a_gap_and_books_the_move_on_resume
     assert carries["weight"].tolist() == pytest.approx([1.0])
 
 
+@pytest.mark.parametrize("policy", ["carry", "fill", "error"])
+def test_missing_return_decision_uses_only_the_available_prefix(policy: str) -> None:
+    dates = pd.date_range("2022-07-29", periods=5, freq="D")
+    returns = pd.DataFrame({"a": [0.0, 0.10, np.nan, -0.50, 0.02]}, index=dates)
+    targets = {dates[0]: pd.Series({"a": 1.0})}
+    friction = FrictionConfig(
+        fee_bps=0.0,
+        slippage_bps=0.0,
+        max_weight_per_coin=1.0,
+        missing_return_policy=policy,
+        missing_return_fill=-0.02,
+        missing_return_max_carry_days=3,
+    )
+
+    if policy == "error":
+        with pytest.raises(ValueError, match=f"{dates[2].date()}"):
+            run_backtest("prefix", returns.iloc[:3], targets, pd.Series({"a": "x"}), friction, 1.0)
+        with pytest.raises(ValueError, match=f"{dates[2].date()}"):
+            run_backtest("full", returns, targets, pd.Series({"a": "x"}), friction, 1.0)
+        return
+
+    prefix = run_backtest("prefix", returns.iloc[:3], targets, pd.Series({"a": "x"}), friction, 1.0)
+    full = run_backtest("full", returns, targets, pd.Series({"a": "x"}), friction, 1.0)
+
+    pd.testing.assert_series_equal(prefix.daily_returns, full.daily_returns.iloc[:3], check_names=False)
+    pd.testing.assert_series_equal(prefix.weights["a"], full.weights["a"].iloc[:3], check_names=False)
+    pd.testing.assert_series_equal(prefix.turnover, full.turnover.iloc[:3], check_names=False)
+    prefix_events = prefix.gap_carries.loc[prefix.gap_carries["date"] <= dates[2]].reset_index(drop=True)
+    full_events = full.gap_carries.loc[full.gap_carries["date"] <= dates[2]].reset_index(drop=True)
+    pd.testing.assert_frame_equal(prefix_events, full_events)
+
+
 def test_an_unheld_coin_with_a_gap_is_not_reported() -> None:
     dates = pd.date_range("2022-07-29", periods=4, freq="D")
     returns = pd.DataFrame({"a": [0.0, 0.01, 0.01, 0.01], "b": [0.0, 0.02, np.nan, 0.03]}, index=dates)
@@ -81,15 +113,13 @@ def test_a_trade_priced_at_a_carried_close_is_recorded_as_a_stale_fill() -> None
     assert result.daily_returns.loc[dates[3]] == pytest.approx(0.05)
 
 
-def test_an_ended_feed_is_still_sold_at_its_last_print_under_carry() -> None:
-    dates = pd.date_range("2022-07-29", periods=4, freq="D")
-    returns = pd.DataFrame({"a": [0.0, 0.10, np.nan, np.nan]}, index=dates)
+def test_missing_tail_is_not_classified_as_an_ended_feed_from_future_silence() -> None:
+    dates = pd.date_range("2022-07-29", periods=6, freq="D")
+    returns = pd.DataFrame({"a": [0.0, 0.10, np.nan, np.nan, np.nan, np.nan]}, index=dates)
     targets = {dates[0]: pd.Series({"a": 1.0})}
 
-    result = run_backtest("t", returns, targets, pd.Series({"a": "x"}), _friction(), 1.0)
-
-    assert result.weights.loc[dates[2], "a"] == 0.0
-    assert result.gap_carries.empty
+    with pytest.raises(ValueError, match="beyond missing_return_max_carry_days=3"):
+        run_backtest("t", returns, targets, pd.Series({"a": "x"}), _friction(), 1.0)
 
 
 def test_the_error_policy_still_aborts_on_a_held_gap() -> None:

@@ -197,32 +197,31 @@ def test_missing_return_fill_requires_an_explicit_policy() -> None:
     assert result.equity_curve.loc[dates[1]] == pytest.approx(0.0)
 
 
-def test_ended_feed_is_liquidated_at_its_last_price() -> None:
-    """A delisted holding is sold, not carried at a price nobody quotes.
-
-    MATIC's feed stops on 2025-03-24 when the token migrates to POL. A strategy
-    holding it that day can still sell at the last print, so the position is
-    marked there, the exit cost is charged, and the proceeds sit in cash
-    instead of aborting the run or being marked flat forever.
-    """
+def test_missing_tail_is_not_assumed_to_be_a_delisting() -> None:
+    """Future silence does not force-sell a held asset at its last print."""
     dates = pd.date_range("2024-01-01", periods=4, freq="D")
     returns = pd.DataFrame({"a": [0.0, 0.10, float("nan"), float("nan")]}, index=dates)
     targets = {dates[0]: pd.Series({"a": 1.0})}
-    friction = FrictionConfig(fee_bps=10.0, slippage_bps=10.0, max_weight_per_coin=1.0)
+    friction = FrictionConfig(
+        fee_bps=10.0,
+        slippage_bps=10.0,
+        max_weight_per_coin=1.0,
+        missing_return_policy="carry",
+    )
 
     result = run_backtest("t", returns, targets, pd.Series({"a": "x"}), friction, 100.0)
 
     # Day 1: the entry is executed at the day-0 signal, so +10% net of the
     # 20bps entry cost.
     assert result.daily_returns.loc[dates[1]] == pytest.approx((1 - 0.002) * 1.10 - 1)
-    # Day 2: the feed has ended, so the position is sold at the last close.
-    # The only cost is the exit (2 * 10bps on a full position).
-    assert result.daily_returns.loc[dates[2]] == pytest.approx(-0.002)
-    # Day 3: in cash.
+    # Days 2 and 3: both rows are treated as missing data, not as evidence of
+    # a delisting. The configured bounded carry keeps the holding unchanged.
     assert result.daily_returns.loc[dates[3]] == pytest.approx(0.0)
-    assert result.weights.loc[dates[2], "a"] == pytest.approx(0.0)
-    assert result.turnover.loc[dates[2]] == pytest.approx(1.0)
-    assert result.holdings_count.loc[dates[3]] == 0
+    assert result.daily_returns.loc[dates[2]] == pytest.approx(0.0)
+    assert result.weights.loc[dates[2], "a"] == pytest.approx(1.0)
+    assert result.weights.loc[dates[3], "a"] == pytest.approx(1.0)
+    assert result.turnover.loc[dates[2]] == pytest.approx(0.0)
+    assert result.gap_carries["event"].tolist() == ["carried", "carried"]
 
 
 def test_caps_bind_on_nav_weights_when_the_book_is_partly_invested() -> None:
