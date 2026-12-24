@@ -1204,6 +1204,11 @@ export interface components {
             /** Locked Margin Usdt */
             locked_margin_usdt: number;
             /**
+             * Margin Cap Bound
+             * @default false
+             */
+            margin_cap_bound: boolean;
+            /**
              * Next Execute Utc
              * @default 01:05:00Z
              */
@@ -1215,6 +1220,8 @@ export interface components {
             next_prepare_utc: string;
             /** Prepared Manifest Ok */
             prepared_manifest_ok: boolean;
+            /** Raw Required Margin Fraction */
+            raw_required_margin_fraction?: number | null;
             /**
              * Regime State
              * @enum {string}

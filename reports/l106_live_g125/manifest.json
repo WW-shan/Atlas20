@@ -8,17 +8,17 @@
   "data_audit_passed": true,
   "data_audit_required": true,
   "data_audit_warnings": [],
-  "data_fingerprint": "sha256:8a654389ba05dce0a1ac8db1aca8ae3e4a3553a4d749250017ea3cd3b57707a9",
-  "end_date": "2026-12-21 00:00:00+00:00",
+  "data_fingerprint": "sha256:69fda66c025c80d2f08930b4509d73ea72f7b59fef08f266e0c6f73387232afb",
+  "end_date": "2026-12-23 00:00:00+00:00",
   "engine_capital": 500.0,
-  "engine_end": "2026-12-22 01:05:01+00:00",
+  "engine_end": "2026-12-24 01:05:01+00:00",
   "executable_universe": {
-    "as_of": "2026-12-21",
-    "fingerprint": "sha256:a48c82140aad12f3a27ae5ef856a6a699cb82fed47588d5af6be73b71e0e1db1",
+    "as_of": "2026-12-23",
+    "fingerprint": "sha256:eef491c546fa5a0725eac04c57a53850ca2e92478243c104703a678748f63a5e",
     "input_files": {
-      "metadata": "sha256:9b14ad339852ff05ae139cad2eeec67053959be868b2bbd2155104a593cea387",
-      "panel": "sha256:10b2ee80cda172f4c6a06f21bcd4ad1df297890fbe2fcae1ff5554db8989d8bc",
-      "symbol_map": "sha256:e014186f186e00aff7205ff88523bcf1007f300ceae0638a357b53674cef3f1f"
+      "metadata": "sha256:8add0eab4c8ae02dc3c2bf4e20bd96f8da377354a19e010bffeba537b0dc4cd7",
+      "panel": "sha256:c0561512837fb53b6557f369558e019f89acfe2d9e07fad0a58020ac8bf7df43",
+      "symbol_map": "sha256:53031fbe2143188d42aac91e6423a1d6463cea1de87f4d6d3fda1be1fd3557ec"
     },
     "members": [
       {
@@ -126,76 +126,76 @@
         "symbol": "BCH"
       },
       {
-        "bitget_symbol": "LTCUSDT",
-        "coin_id": "litecoin",
+        "bitget_symbol": "BTWUSDT",
+        "coin_id": "bitway",
         "final_rank": 14,
         "original_rank": 14,
+        "panel_symbol": "BTW",
+        "symbol": "BTW"
+      },
+      {
+        "bitget_symbol": "LTCUSDT",
+        "coin_id": "litecoin",
+        "final_rank": 15,
+        "original_rank": 15,
         "panel_symbol": "LTC",
         "symbol": "LTC"
       },
       {
         "bitget_symbol": "NEARUSDT",
         "coin_id": "near",
-        "final_rank": 15,
-        "original_rank": 15,
+        "final_rank": 16,
+        "original_rank": 16,
         "panel_symbol": "NEAR",
         "symbol": "NEAR"
       },
       {
         "bitget_symbol": "UNIUSDT",
         "coin_id": "uniswap",
-        "final_rank": 16,
-        "original_rank": 16,
+        "final_rank": 17,
+        "original_rank": 17,
         "panel_symbol": "UNI",
         "symbol": "UNI"
       },
       {
         "bitget_symbol": "AVAXUSDT",
         "coin_id": "avalanche-2",
-        "final_rank": 17,
-        "original_rank": 17,
+        "final_rank": 18,
+        "original_rank": 18,
         "panel_symbol": "AVAX",
         "symbol": "AVAX"
       },
       {
         "bitget_symbol": "SUIUSDT",
         "coin_id": "sui",
-        "final_rank": 18,
-        "original_rank": 18,
+        "final_rank": 19,
+        "original_rank": 19,
         "panel_symbol": "SUI",
         "symbol": "SUI"
       },
       {
         "bitget_symbol": "GRAMUSDT",
         "coin_id": "the-open-network",
-        "final_rank": 19,
-        "original_rank": 19,
-        "panel_symbol": "GRAM",
-        "symbol": "GRAM"
-      },
-      {
-        "bitget_symbol": "HBARUSDT",
-        "coin_id": "hedera-hashgraph",
         "final_rank": 20,
         "original_rank": 20,
-        "panel_symbol": "HBAR",
-        "symbol": "HBAR"
+        "panel_symbol": "GRAM",
+        "symbol": "GRAM"
       }
     ],
     "skipped": [
       {
         "coin_id": "htx-dao",
-        "original_rank": 30,
+        "original_rank": 32,
         "reason": "VENUE_UNAVAILABLE",
         "symbol": "HTX"
       }
     ],
     "source": "reports/top50_data_readiness/latest_ready.json",
-    "source_fingerprint": "sha256:58e626184cfcf97527dc8cfc5193cefb0eb3df2592b8cbd17641af178e1a0e90",
-    "source_sha256": "sha256:40f62fad56819ff24c49aac40ae40cc4d91d615170fc5ecb37820ca61e0c7e92"
+    "source_fingerprint": "sha256:2044b8e4b252588e82184ce09ca21c8bcd94d8fcb1d514950ec7a0bc8752b5da",
+    "source_sha256": "sha256:2ff0aa89178ef71df9a7e84ab45556da2aef0b633594aa28bacd90ce55eae9f6"
   },
   "executable_universe_history": {
-    "coverage_end": "2026-12-21",
+    "coverage_end": "2026-12-23",
     "coverage_start": "2026-11-15",
     "snapshots": [
       {
@@ -7171,6 +7171,370 @@
         "source": "reports/top50_data_readiness/ready/2026-12-21.json",
         "source_fingerprint": "sha256:58e626184cfcf97527dc8cfc5193cefb0eb3df2592b8cbd17641af178e1a0e90",
         "source_sha256": "sha256:40f62fad56819ff24c49aac40ae40cc4d91d615170fc5ecb37820ca61e0c7e92"
+      },
+      {
+        "as_of": "2026-12-22",
+        "fingerprint": "sha256:d639f8c292992bd1c62daa665cc3db8c4ccc136231d1ea98780498eab1758720",
+        "input_files": {
+          "metadata": "sha256:8add0eab4c8ae02dc3c2bf4e20bd96f8da377354a19e010bffeba537b0dc4cd7",
+          "panel": "sha256:b0b2eda1f0a3e71a9391ad318b26f6e33865476b38193eeadf0c31f33402f9b4",
+          "symbol_map": "sha256:53031fbe2143188d42aac91e6423a1d6463cea1de87f4d6d3fda1be1fd3557ec"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          },
+          {
+            "bitget_symbol": "GRAMUSDT",
+            "coin_id": "the-open-network",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "GRAM",
+            "symbol": "GRAM"
+          },
+          {
+            "bitget_symbol": "HBARUSDT",
+            "coin_id": "hedera-hashgraph",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "HBAR",
+            "symbol": "HBAR"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 30,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-12-22.json",
+        "source_fingerprint": "sha256:4c1a32c5d6f7db92114e732c31460b12b4cb26554d8a56657aa8036d9dab08d7",
+        "source_sha256": "sha256:4df52c5c23e4454ba51cd9bd8e1d9f25cd3f15b0af82df3e56b238e151c85394"
+      },
+      {
+        "as_of": "2026-12-23",
+        "fingerprint": "sha256:eef491c546fa5a0725eac04c57a53850ca2e92478243c104703a678748f63a5e",
+        "input_files": {
+          "metadata": "sha256:8add0eab4c8ae02dc3c2bf4e20bd96f8da377354a19e010bffeba537b0dc4cd7",
+          "panel": "sha256:c0561512837fb53b6557f369558e019f89acfe2d9e07fad0a58020ac8bf7df43",
+          "symbol_map": "sha256:53031fbe2143188d42aac91e6423a1d6463cea1de87f4d6d3fda1be1fd3557ec"
+        },
+        "members": [
+          {
+            "bitget_symbol": "BTCUSDT",
+            "coin_id": "bitcoin",
+            "final_rank": 1,
+            "original_rank": 1,
+            "panel_symbol": "BTC",
+            "symbol": "BTC"
+          },
+          {
+            "bitget_symbol": "ETHUSDT",
+            "coin_id": "ethereum",
+            "final_rank": 2,
+            "original_rank": 2,
+            "panel_symbol": "ETH",
+            "symbol": "ETH"
+          },
+          {
+            "bitget_symbol": "BNBUSDT",
+            "coin_id": "binancecoin",
+            "final_rank": 3,
+            "original_rank": 3,
+            "panel_symbol": "BNB",
+            "symbol": "BNB"
+          },
+          {
+            "bitget_symbol": "XRPUSDT",
+            "coin_id": "ripple",
+            "final_rank": 4,
+            "original_rank": 4,
+            "panel_symbol": "XRP",
+            "symbol": "XRP"
+          },
+          {
+            "bitget_symbol": "SOLUSDT",
+            "coin_id": "solana",
+            "final_rank": 5,
+            "original_rank": 5,
+            "panel_symbol": "SOL",
+            "symbol": "SOL"
+          },
+          {
+            "bitget_symbol": "TRXUSDT",
+            "coin_id": "tron",
+            "final_rank": 6,
+            "original_rank": 6,
+            "panel_symbol": "TRX",
+            "symbol": "TRX"
+          },
+          {
+            "bitget_symbol": "HYPEUSDT",
+            "coin_id": "hyperliquid",
+            "final_rank": 7,
+            "original_rank": 7,
+            "panel_symbol": "HYPE",
+            "symbol": "HYPE"
+          },
+          {
+            "bitget_symbol": "ZECUSDT",
+            "coin_id": "zcash",
+            "final_rank": 8,
+            "original_rank": 8,
+            "panel_symbol": "ZEC",
+            "symbol": "ZEC"
+          },
+          {
+            "bitget_symbol": "DOGEUSDT",
+            "coin_id": "dogecoin",
+            "final_rank": 9,
+            "original_rank": 9,
+            "panel_symbol": "DOGE",
+            "symbol": "DOGE"
+          },
+          {
+            "bitget_symbol": "LINKUSDT",
+            "coin_id": "chainlink",
+            "final_rank": 10,
+            "original_rank": 10,
+            "panel_symbol": "LINK",
+            "symbol": "LINK"
+          },
+          {
+            "bitget_symbol": "ADAUSDT",
+            "coin_id": "cardano",
+            "final_rank": 11,
+            "original_rank": 11,
+            "panel_symbol": "ADA",
+            "symbol": "ADA"
+          },
+          {
+            "bitget_symbol": "XLMUSDT",
+            "coin_id": "stellar",
+            "final_rank": 12,
+            "original_rank": 12,
+            "panel_symbol": "XLM",
+            "symbol": "XLM"
+          },
+          {
+            "bitget_symbol": "BCHUSDT",
+            "coin_id": "bitcoin-cash",
+            "final_rank": 13,
+            "original_rank": 13,
+            "panel_symbol": "BCH",
+            "symbol": "BCH"
+          },
+          {
+            "bitget_symbol": "BTWUSDT",
+            "coin_id": "bitway",
+            "final_rank": 14,
+            "original_rank": 14,
+            "panel_symbol": "BTW",
+            "symbol": "BTW"
+          },
+          {
+            "bitget_symbol": "LTCUSDT",
+            "coin_id": "litecoin",
+            "final_rank": 15,
+            "original_rank": 15,
+            "panel_symbol": "LTC",
+            "symbol": "LTC"
+          },
+          {
+            "bitget_symbol": "NEARUSDT",
+            "coin_id": "near",
+            "final_rank": 16,
+            "original_rank": 16,
+            "panel_symbol": "NEAR",
+            "symbol": "NEAR"
+          },
+          {
+            "bitget_symbol": "UNIUSDT",
+            "coin_id": "uniswap",
+            "final_rank": 17,
+            "original_rank": 17,
+            "panel_symbol": "UNI",
+            "symbol": "UNI"
+          },
+          {
+            "bitget_symbol": "AVAXUSDT",
+            "coin_id": "avalanche-2",
+            "final_rank": 18,
+            "original_rank": 18,
+            "panel_symbol": "AVAX",
+            "symbol": "AVAX"
+          },
+          {
+            "bitget_symbol": "SUIUSDT",
+            "coin_id": "sui",
+            "final_rank": 19,
+            "original_rank": 19,
+            "panel_symbol": "SUI",
+            "symbol": "SUI"
+          },
+          {
+            "bitget_symbol": "GRAMUSDT",
+            "coin_id": "the-open-network",
+            "final_rank": 20,
+            "original_rank": 20,
+            "panel_symbol": "GRAM",
+            "symbol": "GRAM"
+          }
+        ],
+        "skipped": [
+          {
+            "coin_id": "htx-dao",
+            "original_rank": 32,
+            "reason": "VENUE_UNAVAILABLE",
+            "symbol": "HTX"
+          }
+        ],
+        "source": "reports/top50_data_readiness/ready/2026-12-23.json",
+        "source_fingerprint": "sha256:2044b8e4b252588e82184ce09ca21c8bcd94d8fcb1d514950ec7a0bc8752b5da",
+        "source_sha256": "sha256:2ff0aa89178ef71df9a7e84ab45556da2aef0b633594aa28bacd90ce55eae9f6"
       }
     ]
   },
@@ -7193,6 +7557,7 @@
   "execution_utc": "01:05",
   "fill_downgrade_count": 0,
   "fill_price_source": "bitget_market_1h_open",
+  "final_execution_deferred": false,
   "final_execution_mark_lag_minutes": null,
   "final_execution_provisional": false,
   "frozen_config": {
@@ -7269,139 +7634,139 @@
     "vol_window": 60,
     "weight_tolerance": 0.05
   },
-  "funding_last": "2026-12-22 00:00:00+00:00",
+  "funding_last": "2026-12-24 01:00:00+00:00",
   "funding_missing_policy": "error",
   "funding_multiplier": 1.0,
   "funding_source": "bitget-exact",
   "funding_stress": "none",
-  "index_end_date": "2026-12-21",
-  "last_mark": "2026-12-21 23:00:00+00:00",
+  "gross_guard_schedule": "execution_hour_only",
+  "index_end_date": "2026-12-23",
+  "last_mark": "2026-12-24 00:00:00+00:00",
   "live_execution": false,
   "live_parity": true,
   "mark_carry_count": 0,
   "mark_coverage": {
-    "assets": 106,
+    "assets": 105,
     "assets_with_gaps": 0,
-    "assets_with_observations": 106,
-    "expected_asset_hours_sum": 225216,
-    "expected_hours": 2184,
+    "assets_with_observations": 105,
+    "expected_asset_hours_sum": 230121,
+    "expected_hours": 2233,
     "gap_event_count": 0,
     "max_gap_hours": 1.0,
     "missing_hours": 0,
     "two_hour_gap_count": 0,
-    "window_end": "2026-12-22 00:00:00+00:00",
+    "window_end": "2026-12-24 01:00:00+00:00",
     "window_start": "2026-09-22 00:00:00+00:00"
   },
   "mark_missing_max_carry_hours": 3,
   "mark_missing_policy": "carry",
   "mark_source": "bitget_mark",
-  "market_fill_asset_count": 106,
+  "market_fill_asset_count": 105,
   "market_fill_files": {
-    "execution/candles/1INCHUSDT_market.csv": "71fcd59f432f7d899c74c0a76241d9e6701407365f14cba7d5b8675d1c96f063",
-    "execution/candles/AAVEUSDT_market.csv": "60db30c47fad91c28f80298924200bf704b856d749488af910fea5d3aeddc936",
-    "execution/candles/ADAUSDT_market.csv": "eddee0dc02afcbe43f7b1dbb37182a133af690c847b354fdaffb4f4cdbc3a2c2",
-    "execution/candles/ADIUSDT_market.csv": "a8b82baa0ae88278680a5d661a075bfc3f556c8551d6b89d90aab41453a68df7",
-    "execution/candles/AEROUSDT_market.csv": "235db4d563ab165c8f8fff79e759f089b593d573cfb336c992111dd98add57d7",
-    "execution/candles/ALGOUSDT_market.csv": "671a2b3dc3d0855c06349a40dbbe3b55c1420d702592aa56b824322ab0ede257",
-    "execution/candles/APEUSDT_market.csv": "da57dbb8c18470921dab6481a4db32bf232402bcb1c79b9339fe59ba0f0ad52b",
-    "execution/candles/APTUSDT_market.csv": "9ef8aa8627edc938af4563fe232705bc1bb59df926339ef85103944fae639c19",
-    "execution/candles/ARBUSDT_market.csv": "0940d3a272d94f23300a2bfbd1ce64d2cea9524edb35de730f976305c55cd18e",
-    "execution/candles/ASTERUSDT_market.csv": "35215f2cb3fecde6a1fa3c54e806b822591386a26446e95ecd8a7af64f98cf69",
-    "execution/candles/ATOMUSDT_market.csv": "655f35f8e66d8d33ecea938bfd034c752c7541bcd372c2ca46ac4a63fa317e08",
-    "execution/candles/AVAXUSDT_market.csv": "1a552786f52a4e29236c7db6fce9ad79e2b18beef627e464b37a6a502e5e314d",
-    "execution/candles/AXSUSDT_market.csv": "8c846158ba5960844efc2546414705d91bcfc3d30e6d7efaf20b6eca268fbb71",
-    "execution/candles/BATUSDT_market.csv": "e9cb0f7e8552d694ecce3fcd56916108a5b7892b4ecb2f0bb1846f90e37f47d8",
-    "execution/candles/BCHUSDT_market.csv": "c32be4ffa004b13d4039f211ce99e8c4186d38300b90a6508f1c076161ddc32d",
-    "execution/candles/BGBUSDT_market.csv": "b4c4b8f8d3c1cfa617d4fd6a9764e72a3c1fcaad0077eaf8062aa7b9c8e088ce",
-    "execution/candles/BNBUSDT_market.csv": "6abb402fdf3a6d3a3ce95d543bd167047adba5f454d57c74c8cef70353a6e05a",
-    "execution/candles/BSVUSDT_market.csv": "8c1dad2bd56dbac48fe9b634ead6c634501ce7a21dc532b4b23cc714aa1ab776",
-    "execution/candles/BTCUSDT_market.csv": "bc000fec0d3e428641022f0c8977d355b672f926e2a7cf0887f192389f6e9585",
-    "execution/candles/BTWUSDT_market.csv": "c190eb1e6d110a23d75abc549b8b30c10b15907d65bac392fc471c3e5de3cf75",
-    "execution/candles/CAKEUSDT_market.csv": "bdc8b5b5a161526b0483dc29d05e60ee736132c0991df2d4c2859f103987dfb2",
-    "execution/candles/CCUSDT_market.csv": "5ff20ab2b349c2992c3b2b3196580f575cd0286a1e4f3f5595d3a6fae16e12f1",
-    "execution/candles/CHZUSDT_market.csv": "59ba69292a68828600ab5bb515734f44b1c38ce634b0f7efec5e5c99be35a0ab",
-    "execution/candles/COMPUSDT_market.csv": "920e49806f186449c668be268e89608a49ae82eb507975a41f919756e3d458c0",
-    "execution/candles/CROUSDT_market.csv": "1408649bf2977973575674c73d4dcf0221b73a6e2c2a8248918f605bc4e27fa0",
-    "execution/candles/CRVUSDT_market.csv": "1da2a34c5f7264f1f353f9b9e8720af1c27c1113a44a68804303104ef11cb309",
-    "execution/candles/DASHUSDT_market.csv": "9600f1a2adf78d2a7caab3f7a54d13dad9e42527bb33831203bdd2519e512c51",
-    "execution/candles/DOGEUSDT_market.csv": "c02918e5c7123fa8215be46c7eef3b803aa0a9296474fe3136f3868fa84de316",
-    "execution/candles/DOTUSDT_market.csv": "3be4c3a291c5f271eaebd78bb380681b5ca2c4f49a467360b64b6575600b013e",
-    "execution/candles/DYDXUSDT_market.csv": "5b75782933ac7555d1acfbff3511e44d3b3cede48b8c75e2a6e829b863b038ac",
-    "execution/candles/EGLDUSDT_market.csv": "2143cf540dd48d00af88ceb4ee8e86a768dee4e4f4ba3919b48f942e227c8ad6",
-    "execution/candles/ENAUSDT_market.csv": "d52facaf3ac1f9b8e2978cfdf26f3f335e379781fa162ccc4ea141d2bb01f038",
-    "execution/candles/ENJUSDT_market.csv": "d8b065d5abf6457f2365ccaa913fd6804b36a10df92326c0807418e16488b666",
-    "execution/candles/ENSUSDT_market.csv": "f0e539ea7f7aa65116447e7e43651d9cbcceeae11d04474a3108fe346688b58e",
-    "execution/candles/ETCUSDT_market.csv": "7a17ce682d926b5b8617c8145b6e8f05b0f62d8fcd98adbc6795bfab08dc7094",
-    "execution/candles/ETHFIUSDT_market.csv": "c960e795829b8282aada6e8bdf91ab3d8e273175b80b0c4fc65b441aed2bc278",
-    "execution/candles/ETHUSDT_market.csv": "926fd9b9c9bcbb5b543dc6b327694526a6adcdc51919307427e04b1bd3ce6794",
-    "execution/candles/FFUSDT_market.csv": "fa1fa3631953f8c23e89b33595736d851943102ea5d11b12be3c69d991dcd58b",
-    "execution/candles/FILUSDT_market.csv": "4dd7f51ac168beab2ff67577ed846824455c08ba5e80ead37b43fc9ec628e0b1",
-    "execution/candles/GALAUSDT_market.csv": "1a7a8adf4eb6e3b0b1db1f44bc23f358537dda234cc47bd67db53cec53fb17cd",
-    "execution/candles/GMTUSDT_market.csv": "939e6e3643e3d176b360730a3d59df3d40963914387ba054cc33f84e0d70e1f9",
-    "execution/candles/GRAMUSDT_market.csv": "e13b12f991b61af2d6d3e599f7ab5a63b4e86ca4f57d3ca6bd6f2dfb3da682b2",
-    "execution/candles/GRTUSDT_market.csv": "7d5de4f6c55f45278c1798d1bd0a75bead64f32aeb90bda7d2042e082aa1163a",
-    "execution/candles/HBARUSDT_market.csv": "e19e37fe39180768a2a96f14815c2ec2efaee5af18815a5f8bbb461152d19da5",
-    "execution/candles/HYPEUSDT_market.csv": "e625466b562dc5aac16ca76a676007309ade96833cc1fedbe70f8a8c783c01b9",
-    "execution/candles/ICPUSDT_market.csv": "9288d5f70ac56facd4a10a67d7fb99f2f644810fbe612690b3e4b2be06b932ea",
-    "execution/candles/IMXUSDT_market.csv": "31ae0fc95568475baca4a9f4336f21ee5d9ca9808d8ac36dc7553d5d253e0d21",
-    "execution/candles/INJUSDT_market.csv": "c8a7fdd7a82152e65f3f549fe76a98f548f6d2876d06424b3505b3a578c02b3d",
-    "execution/candles/JSTUSDT_market.csv": "dce57705d968166cd0d27f331201f609720300926fd6be3ae5fc9b08809b6a60",
-    "execution/candles/JUPUSDT_market.csv": "bcfecddc72f41106373b72cc232c089076dede3b1ea17c74ac5c031f71b62f09",
-    "execution/candles/KASUSDT_market.csv": "7ff992d7a3ded10708a212966c488a5f2bd94337cab0d1f8348c35ee38a21492",
-    "execution/candles/KITEUSDT_market.csv": "ba0cfb93dd8249754c5199ddd177c65029e30f927b5e52b986d85056b859f0fd",
-    "execution/candles/LDOUSDT_market.csv": "0af400c76e83d07cdc32aaf54812c7d34722abe4be3def0d440fde4ff1d30dd1",
-    "execution/candles/LINKUSDT_market.csv": "36319bc372ce8d0331c5aaae438ea02409e7ae50e71b98fc3ad2eefe8a5987f0",
-    "execution/candles/LITUSDT_market.csv": "edf7282a7f03f6e73726ac07a2fd1e7fd0dc62dd647a54c51d7bbcfb50aef824",
-    "execution/candles/LTCUSDT_market.csv": "e679a1cfeee3fc80ce867a34e002d391e0f492c8c515a678d5b93307db855c3d",
-    "execution/candles/LUNAUSDT_market.csv": "d6eed00844138b3317ff2301b99535f9d5c8905ca8172fbf714d415fb1900478",
-    "execution/candles/LUNCUSDT_market.csv": "b5acca2f876135d33c45a1853d5ffc55b133848fa1aaa1b438efe3f458290196",
-    "execution/candles/MANAUSDT_market.csv": "83132c19a9cc4c2105f5c5a7fafc4e128e3937fda30fda4e1658f5625c49a2f4",
-    "execution/candles/MORPHOUSDT_market.csv": "2d7c1a98b85af3cf081e6f36ed2acb49b56edd8d597a4bb524bc3aed3ebc0e38",
-    "execution/candles/MUSDT_market.csv": "0da3335efb9ebf5b1b69c94fcef88f0deb021844cd371720e7f7bb6a303dd2c3",
-    "execution/candles/NEARUSDT_market.csv": "b0b4e433b8ec0022307f57b6478b292e42370ea5289b3d82d8b97a7b3757086a",
-    "execution/candles/NEOUSDT_market.csv": "02dce9ae30b99f61ad4123e895819efdd6c39d0cd5a890f7111db0bfe8f2fe49",
-    "execution/candles/NIGHTUSDT_market.csv": "f25c680000090f9c561f620d20c2d2b03fb4171a1a99699dd1b02e2fed4097f7",
-    "execution/candles/ONDOUSDT_market.csv": "48b4ad23a1b97898b8caac4315cd362b47af344b91c6aef0112c6678ef3e30e3",
-    "execution/candles/OPUSDT_market.csv": "abf4cfcb1bcfa968af80ac97b2cc13ebeaada4d41be7ce4fd555a7cb420523e8",
-    "execution/candles/PEPEUSDT_market.csv": "96f982749222a3149f349ffa8c089c8c1f54baf16002c947cef428254e9f3eba",
-    "execution/candles/PIEVERSEUSDT_market.csv": "9970628d4b81481bb880dec3d75815fb97aef2fd824683d05a25460999caeb76",
-    "execution/candles/PIUSDT_market.csv": "9d4496ee226d3ea7a8afd35a612d3ea4c2827d4475cc760160f30cfb080ac2b7",
-    "execution/candles/POLUSDT_market.csv": "3ae463fc5c518ea37c7c4dec0c3cdfdd7df59db84ee250a681800045ee0e78a5",
-    "execution/candles/PUMPUSDT_market.csv": "9591232653eadccfe1dfda506b0f5c8172c26a8f6f7d4822467ae33cf39b77ba",
-    "execution/candles/PYTHUSDT_market.csv": "352886c6b65ff846666943ebdcda9f1438e69d3707ccd396ea60067b62570de4",
-    "execution/candles/QNTUSDT_market.csv": "3445d6f1da6612efb02772601c0c09bf4fa468ffeb146f589776c2f1d320a8f8",
-    "execution/candles/RAYUSDT_market.csv": "6259bf25fca90ce061101dda39ee52dd8940bb934c76044862a8bff81c024f23",
-    "execution/candles/RENDERUSDT_market.csv": "68476b459e0e5bdc495632dcc4cdcfd5dcb6e699f7dce86f592fe6efe743160a",
-    "execution/candles/RUNEUSDT_market.csv": "b70df2137723558e9466852532ef561db8dd91e764c0a1f0b2ee647222118565",
-    "execution/candles/SANDUSDT_market.csv": "0f4ef8fd2e3c855321840b018fa76bcba8581010de8bb9292dc7c74d58de0486",
-    "execution/candles/SEIUSDT_market.csv": "feb12ea2000f1060f8b9ff42315bfb38116fed7a5d37ffb330616101ddd30f43",
-    "execution/candles/SHIBUSDT_market.csv": "425c96b2647f8d15a5fff905ee7b2374dfa8be56e466bc7c53f65a9cad408c75",
-    "execution/candles/SKYUSDT_market.csv": "b49aca9044694accd9bd86abfd04c0b73e9879074fb9960bace4071bbc663238",
-    "execution/candles/SNXUSDT_market.csv": "b29af6c212a7956522132293b4a53ab5fe07ec2915df0bb3a931985c674d3f6b",
-    "execution/candles/SOLUSDT_market.csv": "2bc0251368aa353e6bcfa38c489e41265335b59f5845327d1f52239af3fadda3",
-    "execution/candles/STABLEUSDT_market.csv": "a663bbcf8a575efbd22d6a69afa0472f314851efba75bedca6b344f1a4df8974",
-    "execution/candles/STRKUSDT_market.csv": "f5f0e79bf39c847699030f57a04139c4bf8c89a7526455d6676e01576ad82f96",
-    "execution/candles/STXUSDT_market.csv": "ad5ac8bba3ce5508bc6e50dddf04c108958203fac62f2e5cceb73fe1dcb81ded",
-    "execution/candles/SUIUSDT_market.csv": "9bba8b7de81886fb403d410423f2ce3b1452734405aba842db07121d1195a9c3",
-    "execution/candles/SUSDT_market.csv": "8e5e948c7b4d4ba3660182aae360395b10347e8aabdac03473f8449cab0e1758",
-    "execution/candles/SUSHIUSDT_market.csv": "215886c50855627fca333b74815e268803185ff91d07bdb1562b820fe4eab1a4",
-    "execution/candles/TAOUSDT_market.csv": "e329e84ae538de32d002a4217e1de015df5ae87e1600725be9422aca4ed6be9b",
-    "execution/candles/THETAUSDT_market.csv": "aca0427b883e04deb2e7f44ae9140bcd803827bcf6d597bef0e5313e69019aeb",
-    "execution/candles/TIAUSDT_market.csv": "7cd1d267d275b96a96b6a4d27c95746f98f0c4fe2484cf6567d13e700fb04977",
-    "execution/candles/TRUMPUSDT_market.csv": "b1440f9a151e89714e11463d37eb587039830e24b468f003f843b7b76456f13f",
-    "execution/candles/TRXUSDT_market.csv": "785bd2dc9b9db1d0ce856abb8be2b4ecf7879d79d88af030ca91cb5e86e416b7",
-    "execution/candles/UNIUSDT_market.csv": "db1aa1423f19715c4e5a849aa869df69501863a4e35d65b305a13afbd73f3e22",
-    "execution/candles/VETUSDT_market.csv": "a8ccec8d545d4512f536d725587d4f356562b3b72d564bc630692e4d6a1a14e5",
-    "execution/candles/VVVUSDT_market.csv": "ce53aaaf17e3425ef605c762c449b2ceabeaee2f9ee2f9dfc6836505483f090f",
-    "execution/candles/WLDUSDT_market.csv": "9cd39ba29aa6bbbf84341749fd8dac058e2d32c73b687e4558d33060b70bba0d",
-    "execution/candles/WLFIUSDT_market.csv": "7b173c08e468607451324078fad2b0e3206a56905da4c79f2daefa59882b3141",
-    "execution/candles/XLMUSDT_market.csv": "4ed15d31612e7ebea94cbaaa02054d7a701eae6a76c5dde04fa71a600861284e",
-    "execution/candles/XMRUSDT_market.csv": "aadba4f5be7c5c560ac5a869fa0f077000fe1485517c31f0c5889325debc4272",
-    "execution/candles/XRPUSDT_market.csv": "69b78e7d07abe3742ff7f2d491f952745e18364495c8e680527849df3fd88520",
-    "execution/candles/XTZUSDT_market.csv": "21acf25e578c71525178d55cdc27084472ec89007a1961065f5b36ef70729068",
-    "execution/candles/ZECUSDT_market.csv": "77c762946478d4f8c81b7b3023af3a0c45a1ef060c03a06730fcfb06795e2209",
-    "execution/candles/ZILUSDT_market.csv": "cacb40cfe91a64132e0a1eebf347a8847bcb65ea6a52778b77d5ccef8726b691",
-    "execution/candles/ZROUSDT_market.csv": "71aba0127686cbcaa9c99d257190e9599655e68f87bfd44c4550a34fa19b3bc2",
+    "execution/candles/1INCHUSDT_market.csv": "723fa2ec839a20bda891c2aaa80b7a93eed574d8b83109e6d84b8937e4be8452",
+    "execution/candles/AAVEUSDT_market.csv": "9736c8941ba0b9504946a590be58575f2d84a36f69211c9347563ac75542fe45",
+    "execution/candles/ADAUSDT_market.csv": "de4c8e85272666de96c81e1a1fd13f62a830a54c13223735f9554096b74abf45",
+    "execution/candles/AEROUSDT_market.csv": "371cdf9ad3efd4ebafda5f11af9620910abc34437d6e758b2896706b84f8d502",
+    "execution/candles/ALGOUSDT_market.csv": "7faa8154cca8f33334b707edb1d3c21c914fa3856982338d3d74ec88b9213859",
+    "execution/candles/APEUSDT_market.csv": "c758d42d131b7111daf5f90c15b6e43a201d866858c82dc0442207ced53634c4",
+    "execution/candles/APTUSDT_market.csv": "b294e87461fd5e881e8266189932b5bc57b8ce085f7a6d9293b36ebb8bd14ad2",
+    "execution/candles/ARBUSDT_market.csv": "df1409e029efdc43eb72bd874fd8c54dff2c1e158b973e8face196a119a922d2",
+    "execution/candles/ASTERUSDT_market.csv": "318e203dd378fd19fe908c0e3de7ef5311ffd014c2005b5a992a2230e1c72cb9",
+    "execution/candles/ATOMUSDT_market.csv": "d394d5c61e42a324ba7bb699c10304968846c422e4b7795493677058d30a0e50",
+    "execution/candles/AVAXUSDT_market.csv": "d658faaddfc685f1f76073dbd73595c3d2c038370d1d95dc86893211a7a1fcfa",
+    "execution/candles/AXSUSDT_market.csv": "8d828e361608178fa14d86642be154eb16bfb78c652721ecae66673bf2771df0",
+    "execution/candles/BATUSDT_market.csv": "ae36fbc987e33a1d55cb19b9aee3ef0398b84e2003a85212fc0f88d77a0ecedf",
+    "execution/candles/BCHUSDT_market.csv": "835f6635f87e4f7b78753ceb0e1b961defdb82de3133082fb4a7b9d760acfac5",
+    "execution/candles/BGBUSDT_market.csv": "4bde960d3074abf0f8c74e918808c1a128b9ca31a8f069dc29056b44331529aa",
+    "execution/candles/BNBUSDT_market.csv": "fe119aeb8320ad61a9e1b5b4d419f7f0c6447eca18ff561dd483b2072a184d1a",
+    "execution/candles/BSVUSDT_market.csv": "7a6148c1812b23fd595d526a7577793542b9421311bfc2162447e74f81ecd5c4",
+    "execution/candles/BTCUSDT_market.csv": "427b69850eed6b204b91a4bbdd773266faba936b9c9c8fee83cf0acfbd7f389f",
+    "execution/candles/BTWUSDT_market.csv": "986c0a853ae34a8fedb3ad291bbc941f6aa2d380db3b4382ec7afddc214a9ff2",
+    "execution/candles/CAKEUSDT_market.csv": "118244878e02653c3616a70e30f0b62d46ec7108f31531caa670fa153afb1101",
+    "execution/candles/CCUSDT_market.csv": "afbb006f66ed740065661eb1329b6b4b307f34d84f4a544bd2ab7ea75b30e9b1",
+    "execution/candles/CHZUSDT_market.csv": "45fe45347c91a7c39c4020ba297c87c6cd390abbe795321a972f3c88752b0836",
+    "execution/candles/COMPUSDT_market.csv": "677140e21f5fefd34c27c983fa57280873a74a092f2ff9351cf650a8f4efa24d",
+    "execution/candles/CROUSDT_market.csv": "ec06b3b437f25931e2837c2eb333c3faae68e7b4347a67283c75507a254b3fe3",
+    "execution/candles/CRVUSDT_market.csv": "7faaa5722593f84f2f64e5a0b5abe29a702cc83f395cedb7a24932d2d61e08d0",
+    "execution/candles/DASHUSDT_market.csv": "ec64510703065ebd15e005b91b7dff3a7dc22b149aa9d30407740cf775e23b03",
+    "execution/candles/DOGEUSDT_market.csv": "20ed4ebe7abcbb6704eca46849fc32a5308837ef03b97ddd3ec9cdabaad5ebbf",
+    "execution/candles/DOTUSDT_market.csv": "4f176f4498ca1b8ed2882f875658bfaf9f1c23f47d839a7285a190464a040dd0",
+    "execution/candles/DYDXUSDT_market.csv": "9d6ceea3c0c4e0ef7bc5be588b543aab22e49356c1fda7b8a9b80280adcce944",
+    "execution/candles/EGLDUSDT_market.csv": "316126c17af5e0d5b0d9c37e698a37b7998cd792ece714b80439b9942d5ffa7b",
+    "execution/candles/ENAUSDT_market.csv": "e5e393bb361057cc11c6887e7b3f5c9abf61f74d0c9f11419e347032110a0494",
+    "execution/candles/ENJUSDT_market.csv": "0d308e0742e13f9fbacc53c60db3102f98d4ac9fe7525a677051578ec951d0b8",
+    "execution/candles/ENSUSDT_market.csv": "cb24467c302136ea7fc841ffbdfc6d2beff51311abd75ea45ecf825cef098fee",
+    "execution/candles/ETCUSDT_market.csv": "c42517a2c0968051fd9f5afc2dca80010122154f8efae5a0f3f2a659feb310c3",
+    "execution/candles/ETHFIUSDT_market.csv": "10b7ccbe954c8b9aedd281f47733340d94213a3c391f038e8d6f5d391f83a46b",
+    "execution/candles/ETHUSDT_market.csv": "41c5715ff668152383ec7654ac19e28e68930d8f4ef3bcb21b71235a4be83675",
+    "execution/candles/FFUSDT_market.csv": "310630bc12de662d701184afae5eee2d47b3ec7aaaf17c9d8cdbd2a518796e0d",
+    "execution/candles/FILUSDT_market.csv": "45d175632959acf7ee37a8c3cb6dd7ebfd0e0215393b4a6e4a3f47bb21d502a0",
+    "execution/candles/GALAUSDT_market.csv": "e2027e21a949cb72d4d0dc68e47fa206bb73abbeb3a5674b1d8c26580212a9e3",
+    "execution/candles/GMTUSDT_market.csv": "2ed17dedb5d39f761b0f4cc0d564dcc82bf54ea2f1bddd86ace3d832fe06bf1c",
+    "execution/candles/GRAMUSDT_market.csv": "0184326e3063a9bd2cf42ddda7960b25b0a5ea95a0c841d3f5af4b0ebec6b1f4",
+    "execution/candles/GRTUSDT_market.csv": "ee75d036c639316844edf463c3591dd14f9f4b176d73d81cab6ba9b8cf0e7964",
+    "execution/candles/HBARUSDT_market.csv": "b54a0377b2051ba94d57943a0fc1bf5360d7149a22129541ee7fd29e8f50eea8",
+    "execution/candles/HYPEUSDT_market.csv": "808e1aff370a564bc8fc202d5b721cfcb4f011b4a0fb0e42fc7ca5afb4011f52",
+    "execution/candles/ICPUSDT_market.csv": "39d874a646b72410e5f996223ed0bc314b687489f32a428012236564a45c103c",
+    "execution/candles/IMXUSDT_market.csv": "931f012074cf197248786d0755f4499b3b241b84f6298de510b1f6205b4ef329",
+    "execution/candles/INJUSDT_market.csv": "99c57ad56ba0234662df378811839603c47e48243b0d3c6e1a2bc4bf7683b8f9",
+    "execution/candles/JSTUSDT_market.csv": "0949c43badaee1f1ec32753cb284c6e122557e71b60a8bff31054062968d71b9",
+    "execution/candles/JUPUSDT_market.csv": "44af2839c6654c7d0fb3dc46f9d1fa430f6c743312a952da4e259f6c27056f1f",
+    "execution/candles/KASUSDT_market.csv": "4e761669e5a3d593a83811cbd9ed8dde450c78ef87b1fbed8251e103eef4c470",
+    "execution/candles/KITEUSDT_market.csv": "7a0042cfd2bbc15c1b4ed6da92a630fab4f177974a0a916ac63a1985aff6ed16",
+    "execution/candles/LDOUSDT_market.csv": "dae111167f6af7cf470d7902bf863025e57ef841cc4b048dfb5bd90cbb4669fe",
+    "execution/candles/LINKUSDT_market.csv": "f2c09c5c19975c0d4efbac252ed3efbd0d6f1ecd3cf6bab81ba6bf18317de0fe",
+    "execution/candles/LITUSDT_market.csv": "ea9b24bcca3b7dc7dc563c50753e0ef7d2accdbb9023e63b3e4f1adc29ae845d",
+    "execution/candles/LTCUSDT_market.csv": "1378a5c01218f001a2fe21e8d4dd591752184a3ca8d833c85f3bd99e03f7a0fc",
+    "execution/candles/LUNAUSDT_market.csv": "b7e98cbec23327040a9c7a400f7a7f982dce09ef0c565c65ca2d2492106d814f",
+    "execution/candles/LUNCUSDT_market.csv": "9d9c014e579b54fcf3992c23653f0fe39a806a984885dcdc422c8748d0400ee6",
+    "execution/candles/MANAUSDT_market.csv": "fe3ba09483674808105d7f3609f916f01ad1867e3e06545d20157b5daf4bd350",
+    "execution/candles/MORPHOUSDT_market.csv": "10386edbf7f75541b3ecbc0830c674bfc26a55bc11d395ff62619f886052c09d",
+    "execution/candles/MUSDT_market.csv": "f9c5cc3096486e55bb5c2c0123831fa6a86766836bd87f8ec1eaaecd85f43201",
+    "execution/candles/NEARUSDT_market.csv": "47943843c4d19a0019b4d9e215ebd2f452e87bfe3e8bbfc7394520972fd4b42c",
+    "execution/candles/NEOUSDT_market.csv": "9348578bc818f0578077311b2cd9e1fa20a2de86f73e4b64cd696200881a3032",
+    "execution/candles/NIGHTUSDT_market.csv": "88bea430d9c5c633941478841696179ceb9de7a8e1a4ef4bc56fef995842eaf3",
+    "execution/candles/ONDOUSDT_market.csv": "808178e7920a619272c7d9fc104ea055e1896a539596d4ccffe95c544abbc7e8",
+    "execution/candles/OPUSDT_market.csv": "5e081ab6a32d53af96ac74dc46b241ce72fc83b97fdd5533264a7dad4558e792",
+    "execution/candles/PEPEUSDT_market.csv": "4732aca7a51bb33a9d3e5c00014423aeff0ae9d4f9c1492138b8ab75e0a67156",
+    "execution/candles/PIEVERSEUSDT_market.csv": "988125c0e5d2c2db0d23afe3b4be1e447ec6e35f34463dae0cdd720502c026e3",
+    "execution/candles/PIUSDT_market.csv": "fe72a4eb67601cdcbdfaab3d343264b6168840257427e433e9a9b8c1d039e583",
+    "execution/candles/POLUSDT_market.csv": "0315a43db28c496f0b6dee037fba75c988d1a0437b49c21e1e8152969b9fda42",
+    "execution/candles/PUMPUSDT_market.csv": "562246ced4afa321e7bae83ef96205bc69ca2aec73d474b8a215942d26384e3a",
+    "execution/candles/PYTHUSDT_market.csv": "d1008cb1d8c648b77c2376d07778686d52183bdafb4c445415fafd9c687fc347",
+    "execution/candles/QNTUSDT_market.csv": "4258bf4d35092a9ef052a3d37b505de407031b67e519b9a4fd01ea71b18cf263",
+    "execution/candles/RAYUSDT_market.csv": "7f52df8c22359b6ff23d4ab5ceaba596bb9445501c2286d6318d81600b591db0",
+    "execution/candles/RENDERUSDT_market.csv": "f1072d0041e3fee3b56af7671cf53940362e4a7080d6ba84bf79e1d1de3653e4",
+    "execution/candles/RUNEUSDT_market.csv": "94e4557ade75fb3e92a35dde2fa9616acd79afaac138478742f516c918673919",
+    "execution/candles/SANDUSDT_market.csv": "0c2f2758d4fcc7a02f5eeb278d4c9677c776bd69dc63aec518428ae54a1d8fba",
+    "execution/candles/SEIUSDT_market.csv": "2d91dac64422d6f18dc5039a0611beaa81c3768d4ce485031dd9694e56fa61d0",
+    "execution/candles/SHIBUSDT_market.csv": "461275cbb3245ba4391c265fdd3f2eabb230b9fdac485ab67f135bfedd1c9585",
+    "execution/candles/SKYUSDT_market.csv": "e581b574ef93b98a90dea8209ad46a5e52d802ba734347622bba0f8477a65209",
+    "execution/candles/SNXUSDT_market.csv": "7002170574b763f845200f452ac4ac11e91c590572373e1c4c4e22bdbae14eb0",
+    "execution/candles/SOLUSDT_market.csv": "7460919c423a877c6572128b8cbac4c65af68b5ffbd69d20c7912447497d1962",
+    "execution/candles/STABLEUSDT_market.csv": "c19d0aa22a8514629af051d7c214799a7b1cfe03725c743d0b6a6984de5ba1de",
+    "execution/candles/STRKUSDT_market.csv": "ab6083778a4d6e380ed2989d696e109a85f0fe644df11bbfaabcef9ed5beafda",
+    "execution/candles/STXUSDT_market.csv": "356335faaf11f9a1d1d28c0b06664f3ee5f1f40ca458d0e391f7eba5f1e5c756",
+    "execution/candles/SUIUSDT_market.csv": "0153779a306bf267bbc64e02434364c74cfff3a382c29806e2a3f8430d88d93a",
+    "execution/candles/SUSDT_market.csv": "ce3cbbfcaa0f9c27b202a8a2ecbdaf770085173b104bace36948c6748f1ddbd7",
+    "execution/candles/SUSHIUSDT_market.csv": "86c38d94c181c96fd6600d504b6e1f3d76faaa1b6643a78d63412cfebf8b3af1",
+    "execution/candles/TAOUSDT_market.csv": "4c409376d03dedda89ff13e7565c36cf6d6e6466a187f5a3f35ec284527ae389",
+    "execution/candles/THETAUSDT_market.csv": "e50ac0e12a42571166543066f6e0b4f33b56cfe22dcbe169d415e840a5739acf",
+    "execution/candles/TIAUSDT_market.csv": "e9d88a9a1a8a7c2524aec6ac459536471f608ef002c67cbc0d0455732b902a34",
+    "execution/candles/TRUMPUSDT_market.csv": "5874fa53c9cc9f4060b92aaf4956494df31df1383402aaffa5add2a50d48ee03",
+    "execution/candles/TRXUSDT_market.csv": "a8599ad9a569c29fef1165bab061c423b8b715e5c06367166e74c84ed0e85c7c",
+    "execution/candles/UNIUSDT_market.csv": "e210c9014079bad3daca49e6b340c570322cbb0e28a7a800ddaae4b79a42fbb0",
+    "execution/candles/VETUSDT_market.csv": "8284d1a1a300d59b286a05ff180659a573626aaab1bcc01fb46fe56e684025f5",
+    "execution/candles/VVVUSDT_market.csv": "ba535aae7b00baa8ef500d39079241a484716da57d08f72fd8d54ea6118c3fd2",
+    "execution/candles/WLDUSDT_market.csv": "fa9ea931cfaf92ec79ef7ab181fdd4cace8374dbbd18a969d77a77632febb07f",
+    "execution/candles/WLFIUSDT_market.csv": "4f0a0e1dfb4ff0f8f570ba818098746d3bc90739fe88d926b3cb22868c7aef2b",
+    "execution/candles/XLMUSDT_market.csv": "bb9a817b3eb6e3fcc639ab7af744a718ba5a5d8a7f91f1b138ceaf1250b9aaaa",
+    "execution/candles/XMRUSDT_market.csv": "832b391dc20804e5df847ece3c3d3d8d6de62592a6a1fbfe8385f424863d312d",
+    "execution/candles/XRPUSDT_market.csv": "b2195e1a3931c862abcf5fbe352afedaefe84e06f5ba452c0ef8c1c1a0cfd9a4",
+    "execution/candles/XTZUSDT_market.csv": "6192c3b51ecf53f58530271f794aca8eef5ec1a56700be08bda69e9c2d5a120b",
+    "execution/candles/ZECUSDT_market.csv": "70f909b9d39a28b0c2adc55b4b8687089367f1f748a4952774dff853aec57ac3",
+    "execution/candles/ZILUSDT_market.csv": "7193b99b0559c6b9b39a1b44bb7e2be4628af134fe8ec1a50fab5fec2d6f4826",
+    "execution/candles/ZROUSDT_market.csv": "771730818357c3528848e2931fe9882f0ce84c6a033cdd00d9ab491a00a7e352",
     "warmup/candles/1INCHUSDT_market.csv": "6788e16265ec81a1711baca8d1d8964fbb892acb02cd3ed187ca50e0eea82776",
     "warmup/candles/AAVEUSDT_market.csv": "71441b413d10c2e3cf129d3c1298e7f5879140828d1097619d9dfd7782b2e36d",
     "warmup/candles/ADAUSDT_market.csv": "e1db8986c97eb6961ded40abf9e8acbde9b25585af20bd90139229bcd79a97d4",
@@ -7422,7 +7787,7 @@
     "warmup/candles/BTWUSDT_market.csv": "d8297bca0919bb8f4a31d98ca751ec7b5a0f81a590948ab6933ab08a8f8ff7de",
     "warmup/candles/CAKEUSDT_market.csv": "69decf9f29cc5b006de32c3b7202abb44d14b435aa98190bb4f1664b3444ad31",
     "warmup/candles/CCUSDT_market.csv": "9f0bd416eb05d649fd6b2a647c080cff3d3c1b219085e8a6c5570f408bc02753",
-    "warmup/candles/CHZUSDT_market.csv": "7dc6363438856db13c3c3590d39622664441f8b4dc315d3ffa0934b11b5866c8",
+    "warmup/candles/CHZUSDT_market.csv": "0c27f0aef2ba03230770e4f610cec6bfd97553392edef1c8299c0945b47de3ee",
     "warmup/candles/COMPUSDT_market.csv": "ca6f04dc4a537771af817c5a87e2e51fa44445b6b7ecbad5c720e50180242ff3",
     "warmup/candles/CROUSDT_market.csv": "9452f5a5ad845e9a96f6e64cf67a187934bc9332760d3de0f89bc3315a608b33",
     "warmup/candles/CRVUSDT_market.csv": "eee47c06fc6ac79af1d0198b9f3a397d285c4feb138b995f2d3a1be99eda3b51",
@@ -7504,8 +7869,9 @@
     "warmup/candles/ZILUSDT_market.csv": "04a841e410ee85bcb24bfb500adecb39e35a752e93876e11c5ed93abc90201a4",
     "warmup/candles/ZROUSDT_market.csv": "d1edf226279b01c77d6f6caf27606c0a3188065fe0ccc6c6e1ba2ea482fcc5ac"
   },
-  "market_fill_fingerprint": "sha256:589784b165c601ff555a6c7f635f899b7f2a8e3f7bd79917ea9084f1634cb824",
+  "market_fill_fingerprint": "sha256:3bbe1cd2656824ba2c28973c384618f63cd80cdcb5362f708138eff2c5352586",
   "market_fill_missing_symbols": [],
+  "market_raw_dir": "data/raw/bitget_derivatives/merged_oos_20261112",
   "max_margin_utilization": 0.9,
   "max_total_gross": 1.25,
   "min_rebalance_usdt": 5.0,
@@ -7515,13 +7881,549 @@
   "research_track": "PR2026-12-L106-PURELONG-SMOOTH-G125-M090",
   "short_scale": 0.0,
   "short_universe": "top20",
-  "signal_end_date": "2026-12-21",
+  "signal_end_date": "2026-12-23",
+  "signal_mark_history": {
+    "assets": {
+      "1inch": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "1INCHUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "aave": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "AAVEUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "aero": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "AEROUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "algorand": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "ALGOUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "apecoin": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "APEUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "aptos": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "APTUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "arbitrum": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "ARBUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "aster-2": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "ASTERUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "avalanche-2": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "AVAXUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "axie-infinity": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "AXSUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "basic-attention-token": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "BATUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "binancecoin": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "BNBUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "bitcoin": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "BTCUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "bitcoin-cash": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "BCHUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "bitcoin-cash-sv": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffe",
+        "bitget_symbol": "BSVUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "bitget-token": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "BGBUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "bittensor": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "TAOUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "bitway": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "BTWUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "blockstack": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001fffffffffe",
+        "bitget_symbol": "STXUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "canton-network": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "CCUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "cardano": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "ADAUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "celestia": {
+        "available_23h_utc": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "TIAUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "chainlink": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "LINKUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "chiliz": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "CHZUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "compound-governance-token": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "COMPUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "cosmos": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "ATOMUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "crypto-com-chain": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "CROUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "curve-dao-token": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "CRVUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "dash": {
+        "available_23h_utc": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "DASHUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "decentraland": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "MANAUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "dogecoin": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "DOGEUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "dydx-chain": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "DYDXUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "elrond-erd-2": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "EGLDUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "enjincoin": {
+        "available_23h_utc": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "ENJUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "ethena": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "ENAUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "ether-fi": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "ETHFIUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "ethereum": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "ETHUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "ethereum-classic": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "ETCUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "ethereum-name-service": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "ENSUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "falcon-finance-ff": {
+        "available_23h_utc": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "FFUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "fantom": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "SUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "filecoin": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "FILUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "gala": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "GALAUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "havven": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "SNXUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "hedera-hashgraph": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "HBARUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "hyperliquid": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "HYPEUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "immutable-x": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "IMXUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "injective-protocol": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "INJUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "internet-computer": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "ICPUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "jupiter-exchange-solana": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "JUPUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "just": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "JSTUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "kaspa": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "KASUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "kite-2": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "KITEUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "layerzero": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "ZROUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "lido-dao": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "LDOUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "lighter": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "LITUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "litecoin": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "LTCUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "matic-network": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "POLUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "memecore": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "MUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "midnight-3": {
+        "available_23h_utc": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "NIGHTUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "monero": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "XMRUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "morpho": {
+        "available_23h_utc": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "MORPHOUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "near": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "NEARUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "neo": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "NEOUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "official-trump": {
+        "available_23h_utc": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "TRUMPUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "ondo-finance": {
+        "available_23h_utc": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "ONDOUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "optimism": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "OPUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "pancakeswap-token": {
+        "available_23h_utc": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "CAKEUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "pepe": {
+        "available_23h_utc": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "PEPEUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "pi-network": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "PIUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "pieverse": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "PIEVERSEUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "polkadot": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "DOTUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "polygon-ecosystem-token": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "POLUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "pump-fun": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "PUMPUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "pyth-network": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001fffffffffe",
+        "bitget_symbol": "PYTHUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "quant-network": {
+        "available_23h_utc": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "QNTUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "raydium": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "RAYUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "render-token": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "RENDERUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "ripple": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "XRPUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "sei-network": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "SEIUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "shiba-inu": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "SHIBUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "sky": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "SKYUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "solana": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "SOLUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "stable-2": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "STABLEUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "starknet": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "STRKUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "stellar": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "XLMUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "stepn": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "GMTUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "sui": {
+        "available_23h_utc": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "SUIUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "sushi": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "SUSHIUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "terra-luna": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "LUNCUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "terra-luna-2": {
+        "available_23h_utc": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "LUNAUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "tezos": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "XTZUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "the-graph": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "GRTUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "the-open-network": {
+        "available_23h_utc": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "GRAMUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "the-sandbox": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "SANDUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "theta-token": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "THETAUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "thorchain": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "RUNEUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "tron": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "TRXUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "uniswap": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "UNIUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "vechain": {
+        "available_23h_utc": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "VETUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "venice-token": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "VVVUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "world-liberty-financial": {
+        "available_23h_utc": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "WLFIUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "worldcoin-wld": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000001fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "WLDUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "zcash": {
+        "available_23h_utc": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000007fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "ZECUSDT",
+        "funding_peer_from": "2021-01-01"
+      },
+      "zilliqa": {
+        "available_23h_utc": "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000003fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe",
+        "bitget_symbol": "ZILUSDT",
+        "funding_peer_from": "2021-01-01"
+      }
+    },
+    "cash_placeholder_date": null,
+    "first_day": "2021-01-01",
+    "targets_sha256": "9d5d5199754698696802b1e1eb6bab574b3241158ba3690f7bc35d7fae63b815",
+    "through": "2026-12-23",
+    "version": 1
+  },
+  "signal_mark_history_fingerprint": "sha256:c7d1836e7794262105906c9560485f656776604415235b8ec5cf35ab82608e5c",
   "signal_trial_id": "PR2026-12-L106-PURELONG-SMOOTH-G125-M090",
   "spec": "RESEARCH.md#00172-l106-purelong-smooth",
-  "staleness_hours": 1.7399138266666667,
+  "staleness_hours": 1.8014468797222223,
   "start": "2026-09-22 00:00:00+00:00",
   "stop_event_count": 0,
   "stop_fill_model": null,
+  "target_symbols": {},
   "targets_file": "oos_targets.csv",
   "targets_sha256": "9d5d5199754698696802b1e1eb6bab574b3241158ba3690f7bc35d7fae63b815",
   "track_spec": "RESEARCH.md#00172-l106-purelong-smooth",
@@ -7645,8 +8547,8 @@
     "candles/ZILUSDT_mark.csv": "637407626ee2f648662d9ac379d90b94fa0926c6638bc103580febec88ee56b6",
     "candles/ZROUSDT_mark.csv": "3804f644db5ec42a321ff87ac12d1be5aad5abb7cb8600a180f32a9d16d82341"
   },
+  "warmup_market_raw_dir": "data/raw/bitget_derivatives/merged_market_20261009",
   "warmup_missing_symbols": [
-    "ADIUSDT",
     "BSVUSDT",
     "PYTHUSDT",
     "STXUSDT"

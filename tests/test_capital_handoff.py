@@ -262,6 +262,31 @@ def test_invalid_receipt_never_releases_cash(tmp_path: Path, corruption: str) ->
 
 
 @pytest.mark.parametrize(
+    "relative_path",
+    [
+        "warmup/candles/BTCUSDT_mark.csv",
+        "execution/candles/BTCUSDT_market.csv",
+        "warmup-market/candles/BTCUSDT_market.csv",
+    ],
+)
+def test_prepared_status_is_revoked_when_a_source_candle_changes(
+    tmp_path: Path, relative_path: str
+) -> None:
+    args = _args(tmp_path)
+    _panel(tmp_path)
+
+    before = build(**args)
+    assert before["prepared_manifest_ok"] is True
+
+    candle = tmp_path / relative_path
+    candle.write_text(candle.read_text(encoding="utf-8") + "2026-12-10T23:00:00Z,101,102\n", encoding="utf-8")
+
+    after = build(**args)
+    assert after["prepared_manifest_ok"] is False
+    assert after["idle_allocatable_usdt"] == 0
+
+
+@pytest.mark.parametrize(
     "bad",
     [
         "status",

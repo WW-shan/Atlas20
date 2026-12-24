@@ -1492,10 +1492,19 @@ def test_full_ls104_to_l106_short_unwind_cutover_and_day2_purelong_open(
     def prepare_rotation(rows: pd.DataFrame) -> None:
         day = str(rows.iloc[0]["signal_date"])[:10]
         pd.concat([pd.read_csv(targets_path), rows], ignore_index=True).to_csv(targets_path, index=False)
+        ready_symbols = {
+            str(member["coin_id"]): str(member["bitget_symbol"])
+            for member in manifest_payload["executable_universe"]["members"]
+        }
         manifest_payload.update(
             signal_end_date=day, index_end_date=day, end_date=day,
             last_mark=f"{day}T23:00:00+00:00",
             targets_sha256=hashlib.sha256(targets_path.read_bytes()).hexdigest(),
+            target_symbols={
+                str(row["asset"]): ready_symbols[str(row["asset"])]
+                for row in rows.to_dict("records")
+                if float(row["target_weight"]) != 0.0
+            },
         )
         advance_ready()
         manifest_path.write_text(json.dumps(manifest_payload), encoding="utf-8")

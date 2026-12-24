@@ -132,7 +132,7 @@
       "label": "merged_oos_20261112",
       "path": "data/raw/bitget_derivatives/merged_oos_20261112/contracts.json",
       "schema": "list",
-      "sha256": "a7dd13c14010babb053568343d445581d2703aab2b29b8c1103a8cedef4e58e7",
+      "sha256": "5baf93368d1ebf8a272314029a4ad3482fed01653455652428d32f177972bbaa",
       "symbols": 922
     },
     {
@@ -428,7 +428,14 @@
       "schema": "capture_wrapper",
       "sha256": "7fc06af9469dd80a363e97ff16f9d1b954f3edafc801ea4f6ad4452fa435fd6f",
       "symbols": 922
+    },
+    {
+      "label": "contract_snapshots",
+      "path": "data/raw/bitget_derivatives/merged_oos_20261112/contract_snapshots/contracts_20261224T003807Z_62cc229eebe4.json",
+      "schema": "capture_wrapper",
+      "sha256": "de2e14444e8023558e7d807330b628609b4fdf52250874e7aaf7bf12cfe4fe0d",
+      "symbols": 922
     }
   ],
-  "track_symbols": 105
+  "track_symbols": 104
 }

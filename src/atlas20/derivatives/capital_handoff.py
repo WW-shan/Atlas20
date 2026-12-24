@@ -188,6 +188,37 @@ def _json(content: bytes) -> dict[str, Any] | None:
     return doc if isinstance(doc, dict) else None
 
 
+def _committed_files_match(
+    *,
+    files: dict[str, Any],
+    root_by_prefix: Mapping[str, Path | None],
+    project_root: Path,
+    candle_type: str,
+) -> bool:
+    from atlas20.derivatives.data_audit import default_audit_cache
+
+    cache = default_audit_cache()
+    for relative_name, expected_digest in files.items():
+        prefix = next(
+            (value for value in root_by_prefix if relative_name.startswith(value)),
+            None,
+        )
+        root = root_by_prefix.get(prefix) if prefix is not None else None
+        if root is None:
+            return False
+        root = root if root.is_absolute() else project_root / root
+        relative_path = Path(relative_name[len(prefix):])
+        if (
+            relative_path.parent != Path("candles")
+            or not relative_path.name.endswith(f"_{candle_type}.csv")
+        ):
+            return False
+        path = root / relative_path
+        if not path.is_file() or cache.maybe_sha256(path) != str(expected_digest):
+            return False
+    return True
+
+
 def _receipt_ok(
     *,
     now: datetime,
@@ -197,6 +228,7 @@ def _receipt_ok(
     manifest: dict[str, Any],
     manifest_bytes: bytes,
     targets: bytes,
+    project_root: Path,
 ) -> bool:
     """Verify the on-disk receipt and actual frozen inputs, without venue I/O.
 
@@ -245,6 +277,38 @@ def _receipt_ok(
             return False
         raw = "\n".join(f"{k}\0{v}" for k, v in sorted(files.items())).encode()
         if not (prepared.get(key) == manifest.get(key) == "sha256:" + hashlib.sha256(raw).hexdigest()):
+            return False
+        if files_key == "warmup_mark_files":
+            warmup_root = Path(
+                manifest.get("warmup_raw_dir")
+                or "data/raw/bitget_derivatives/merged_20261009"
+            )
+            roots = {"": warmup_root}
+            candle_type = "mark"
+        else:
+            provenance = manifest.get("market_fill_provenance")
+            provenance = provenance if isinstance(provenance, dict) else {}
+            execution_root = Path(
+                manifest.get("market_raw_dir")
+                or provenance.get("execution_dir")
+                or manifest.get("raw_dir")
+                or "data/raw/bitget_derivatives/merged_oos_20261112"
+            )
+            warmup_root = Path(
+                manifest.get("warmup_market_raw_dir")
+                or provenance.get("warmup_dir")
+                or "data/raw/bitget_derivatives/merged_market_20261009"
+            )
+            roots = {"execution/": execution_root, "warmup/": warmup_root}
+            if not requires_market:
+                roots[""] = execution_root
+            candle_type = "market"
+        if not _committed_files_match(
+            files=files,
+            root_by_prefix=roots,
+            project_root=project_root,
+            candle_type=candle_type,
+        ):
             return False
         if files_key == "warmup_mark_files":
             if manifest.get("warmup_mark_file_count", len(files)) != len(files):
@@ -706,6 +770,7 @@ def read_handoff_state(
     profile = LIVE_TRACK_PROFILES[track]
     max_gross = float(profile.manifest_top_level["max_total_gross"])
     now = now.astimezone(timezone.utc)
+    project_root = live_dir.resolve().parent.parent
     scheduled = datetime.combine(now.date(), LIVE_EXECUTION_UTC, tzinfo=timezone.utc)
     prepared_path = prepared_path or live_dir / "prepared.json"
     for path in (manifest_path, targets_path, prepared_path, live_dir):
@@ -734,6 +799,7 @@ def read_handoff_state(
         manifest=manifest or {},
         manifest_bytes=manifest_bytes,
         targets=targets,
+        project_root=project_root,
     )
     signal_day = str((manifest or {}).get("signal_end_date") or "") or None
     event_day = None

@@ -1,5 +1,6 @@
 {
-  "checked_at": "2026-12-22T01:22:40.992823+00:00",
+  "available": 522.34436122,
+  "checked_at": "2026-12-24T02:30:13.064611+00:00",
   "checks": [
     {
       "check": "冻结目标都有唯一 Bitget 合约映射",
@@ -105,7 +106,7 @@
     },
     {
       "check": "最新执行报告与执行状态一致",
-      "detail": "reports/l106_live_g125_live/latest.json 与 state 一致",
+      "detail": "execution 报告与 state 一致",
       "hard": true,
       "ok": true
     },
@@ -128,7 +129,7 @@
       "ok": true
     },
     {
-      "check": "执行状态中的目标事件和止损触发记录完整",
+      "check": "执行状态中的目标事件和成交记录完整",
       "detail": "active event 与 journal 一致",
       "hard": true,
       "ok": true
@@ -141,7 +142,7 @@
     },
     {
       "check": "台账成交都能在交易所订单历史里对上",
-      "detail": "核对 15 笔订单",
+      "detail": "核对 4 笔订单",
       "hard": true,
       "ok": true
     },
@@ -158,50 +159,20 @@
       "ok": true
     },
     {
-      "check": "当前空头止损可由交易所均价与价格步长独立重算",
-      "detail": "无空头仓",
+      "check": "纯多账户仅持有多头或现金",
+      "detail": "方向一致",
       "hard": true,
       "ok": true
     },
     {
-      "check": "空头止损价格早于逐仓强平价",
-      "detail": "无空头仓",
-      "hard": true,
-      "ok": true
-    },
-    {
-      "check": "空头入场成交记录包含已确认止损",
-      "detail": "无空头仓",
-      "hard": true,
-      "ok": true
-    },
-    {
-      "check": "当前空头仓位都有交易所可见的止损保护",
-      "detail": "无缺口（当前未触发策略单 0 笔）",
-      "hard": true,
-      "ok": true
-    },
-    {
-      "check": "每个空头只有一张止损策略单",
-      "detail": "每条空头最多一张",
-      "hard": true,
-      "ok": true
-    },
-    {
-      "check": "策略单都对应预期的当前空头止损",
-      "detail": "无孤立策略单",
-      "hard": true,
-      "ok": true
-    },
-    {
-      "check": "所有已触发空头止损均进入 journal",
-      "detail": "已触发止损 0 笔全部对账",
+      "check": "纯多账户无未结条件单",
+      "detail": "无",
       "hard": true,
       "ok": true
     },
     {
       "check": "持仓数量与最近目标事件一致（价格漂移不算偏差）",
-      "detail": "每个目标事件腿数量吻合，已止损腿除外",
+      "detail": "持仓数量与生效目标一致",
       "hard": true,
       "ok": true
     },
@@ -218,8 +189,8 @@
       "ok": true
     },
     {
-      "check": "总名义 <= 1.25x 权益（规格上限）",
-      "detail": "gross 0.00 / equity 522.34 = 0.000x",
+      "check": "总名义符合 1.25x 规格上限或持仓不变的被动漂移限制",
+      "detail": "gross 0.00 / equity 522.34 = 0.000000x",
       "hard": true,
       "ok": true
     },
@@ -231,13 +202,13 @@
     },
     {
       "check": "mark 数据新鲜（<= 30h）",
-      "detail": "最新 mark 2026-12-21 23:00:00+00:00（2.4h 前）",
+      "detail": "最新 mark 2026-12-24 00:00:00+00:00（2.5h 前）",
       "hard": true,
       "ok": true
     },
     {
       "check": "账本已评估到最新可判定日（无跳过）",
-      "detail": "账本评估到 2026-12-21 / 数据到 2026-12-21",
+      "detail": "账本评估到 2026-12-23 / 数据到 2026-12-23",
       "hard": true,
       "ok": true
     },
@@ -254,6 +225,12 @@
       "ok": true
     },
     {
+      "check": "数据审计使用同一份 manifest",
+      "detail": "71deffaab60cc402159bd0f4324672a4de21d26e26df10a9419694c8f778843a",
+      "hard": true,
+      "ok": true
+    },
+    {
       "check": "数据可靠性审计",
       "detail": "0 warning(s)",
       "hard": true,
@@ -261,13 +238,13 @@
     },
     {
       "check": "manifest data_fingerprint = 当前输入指纹",
-      "detail": "manifest=sha256:8a654389ba05dce0a1ac8db1aca8ae3e4a3553a4d749250017ea3cd3b57707a9 current=sha256:8a654389ba05dce0a1ac8db1aca8ae3e4a3553a4d749250017ea3cd3b57707a9",
+      "detail": "manifest=sha256:69fda66c025c80d2f08930b4509d73ea72f7b59fef08f266e0c6f73387232afb current=sha256:69fda66c025c80d2f08930b4509d73ea72f7b59fef08f266e0c6f73387232afb",
       "hard": true,
       "ok": true
     },
     {
       "check": "信号事件距今（事件驱动，非每日变化）",
-      "detail": "最近一次仓位变化 2026-11-10（42 天前；无变化＝继续持有）",
+      "detail": "最近一次仓位变化 2026-11-10（44 天前；无变化＝继续持有）",
       "hard": false,
       "ok": true
     },
@@ -280,7 +257,12 @@
   ],
   "equity": 522.34436122,
   "hard_failures": 0,
-  "position_value": 0,
+  "isolated_margin": 0,
+  "manifest_sha256": "71deffaab60cc402159bd0f4324672a4de21d26e26df10a9419694c8f778843a",
+  "margin_utilization": 0.0,
+  "position_value": 0.0,
+  "positions": [],
   "signal_date": "2026-11-10",
-  "spec": "PR2026-12-L106-PURELONG-SMOOTH-G125-M090"
+  "spec": "PR2026-12-L106-PURELONG-SMOOTH-G125-M090",
+  "targets_sha256": "9d5d5199754698696802b1e1eb6bab574b3241158ba3690f7bc35d7fae63b815"
 }

@@ -782,6 +782,7 @@ export const fallbackLiveHandoff: LiveHandoffPayload = {
   available_usdt: 515.6973,
   locked_margin_usdt: 0,
   idle_allocatable_usdt: 515.6973,
+  margin_cap_bound: false,
   btc_price: 46406.33,
   btc_sma_75: 66851.82,
   btc_sma_100: 70746.57,
