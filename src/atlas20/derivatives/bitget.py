@@ -64,6 +64,29 @@ class BitgetAPIError(RuntimeError):
     """Raised when Bitget answers with an error code or malformed payload."""
 
 
+def _native_symbol(symbol: str) -> str:
+    if not symbol.isascii() or not symbol.strip():
+        raise ValueError(f"Invalid Bitget symbol: {symbol!r}")
+    return symbol.strip().upper()
+
+
+def _check_funding_symbol(row: dict[str, Any], symbol: str) -> None:
+    if row.get("symbol") != symbol or any(
+        row.get(key, symbol) != symbol for key in ("instId", "instrumentId")
+    ):
+        raise BitgetAPIError(f"Unexpected or missing Bitget funding symbol for {symbol}")
+
+
+def _funding_record(payload: dict[str, Any], symbol: str) -> dict[str, Any]:
+    data = payload.get("data")
+    if data is None or data == []:
+        return {}
+    if not isinstance(data, list) or len(data) != 1 or not isinstance(data[0], dict):
+        raise BitgetAPIError(f"Expected one Bitget funding record for {symbol}")
+    _check_funding_symbol(data[0], symbol)
+    return dict(data[0])
+
+
 class _RateLimiter:
     """Thread-safe shared pacing gate across concurrent ``BitgetClient`` instances."""
 
@@ -346,6 +369,7 @@ class BitgetClient:
         the caller can compare the returned timestamps with the requested
         window to identify listing gaps.
         """
+        symbol = _native_symbol(symbol)
         if candle_type not in _ALLOWED_CANDLE_TYPES:
             raise ValueError(f"candle_type must be one of {sorted(_ALLOWED_CANDLE_TYPES)}")
         if interval not in _ALLOWED_INTERVALS:
@@ -365,7 +389,7 @@ class BitgetClient:
                     "/api/v3/market/history-candles",
                     {
                         "category": BITGET_CATEGORY,
-                        "symbol": symbol.upper(),
+                        "symbol": symbol,
                         "interval": interval,
                         "type": candle_type,
                         "startTime": _millis(window_start),
@@ -409,7 +433,7 @@ class BitgetClient:
         symbol: str,
         *,
         page_size: int = 100,
-        max_pages: int = 20,
+        max_pages: int | None = None,
         stop_before_timestamp: str | pd.Timestamp | None = None,
     ) -> pd.DataFrame:
         """Fetch Bitget's public funding history (currently about 90 days).
@@ -417,10 +441,14 @@ class BitgetClient:
         When ``stop_before_timestamp`` is provided, paging stops early once a
         page's oldest settlement reaches or precedes that timestamp after
         verifying that Bitget returned settlement timestamps in descending
-        order.
+        order. By default read until exhaustion. An explicit page budget may
+        sample recent history, but cannot silently truncate a requested range.
         """
+        symbol = _native_symbol(symbol)
         if page_size < 1 or page_size > 100:
             raise ValueError("page_size must be between 1 and 100")
+        if max_pages is not None and max_pages < 1:
+            raise ValueError("max_pages must be positive")
         stop_ts = (
             _utc_timestamp(stop_before_timestamp)
             if stop_before_timestamp is not None
@@ -428,13 +456,15 @@ class BitgetClient:
         )
         frames: list[pd.DataFrame] = []
         request_times_ms: list[int] = []
-        prev_oldest_ms: int | None = None
-        for page_no in range(1, max_pages + 1):
+        prev_oldest: pd.Timestamp | None = None
+        page_no = 0
+        while max_pages is None or page_no < max_pages:
+            page_no += 1
             payload = self._get(
                 "/api/v2/mix/market/history-fund-rate",
                 {
                     "productType": BITGET_CATEGORY,
-                    "symbol": symbol.upper(),
+                    "symbol": symbol,
                     "pageSize": page_size,
                     "pageNo": page_no,
                 },
@@ -456,43 +486,33 @@ class BitgetClient:
                 page = data
             else:
                 raise BitgetAPIError("Bitget funding data is not an array or object")
-            if not isinstance(page, list) or not page:
+            if not page:
                 break
+            for index, row in enumerate(page):
+                if not isinstance(row, dict):
+                    raise BitgetAPIError(f"Bitget funding row {index} is malformed")
+                _check_funding_symbol(row, symbol)
+            frame = funding_frame(page)
+            oldest = pd.Timestamp(frame["funding_time"].min())
+            if pd.isna(oldest) or (prev_oldest is not None and oldest >= prev_oldest):
+                raise BitgetAPIError(f"Bitget {symbol} funding pagination made no progress")
             if stop_ts is not None:
-                raw_stamps_ms: list[int] = []
-                for index, row in enumerate(page):
-                    if not isinstance(row, dict):
-                        raise BitgetAPIError(f"Bitget funding row {index} is malformed")
-                    raw_stamp = row.get("fundingRateTimestamp", row.get("fundingTime"))
-                    if raw_stamp is None:
-                        raise BitgetAPIError(f"Bitget funding row {index} has no timestamp")
-                    try:
-                        raw_stamps_ms.append(int(raw_stamp))
-                    except (TypeError, ValueError, OverflowError) as exc:
-                        raise BitgetAPIError(
-                            f"Bitget funding row {index} timestamp is malformed: {exc}"
-                        ) from exc
-                is_descending = all(
-                    raw_stamps_ms[idx] >= raw_stamps_ms[idx + 1]
-                    for idx in range(len(raw_stamps_ms) - 1)
-                ) and (
-                    prev_oldest_ms is None
-                    or not raw_stamps_ms
-                    or raw_stamps_ms[0] <= prev_oldest_ms
-                )
-                if not is_descending:
+                # funding_frame validates the timestamps but sorts the output.
+                stamps = [int(r.get("fundingRateTimestamp", r.get("fundingTime"))) for r in page]
+                if any(a < b for a, b in zip(stamps, stamps[1:])) or (
+                    prev_oldest is not None and frame["funding_time"].max() > prev_oldest
+                ):
                     raise BitgetAPIError(
-                        f"Bitget {symbol.upper()} funding history timestamps are not "
+                        f"Bitget {symbol} funding history timestamps are not "
                         "in descending order; refusing early-stop"
                     )
-                if raw_stamps_ms:
-                    prev_oldest_ms = raw_stamps_ms[-1]
-            frame = funding_frame(page)
-            if frame.empty:
-                break
+            prev_oldest = oldest
             frames.append(frame)
-            if stop_ts is not None and pd.Timestamp(frame["funding_time"].min()) <= stop_ts:
+            if stop_ts is not None and oldest <= stop_ts:
                 break
+        else:
+            if stop_ts is not None:
+                raise BitgetAPIError(f"Bitget {symbol} funding history incomplete at {max_pages} pages")
         if not frames:
             empty = pd.DataFrame(columns=FUNDING_COLUMNS)
             empty.attrs["request_times_ms"] = request_times_ms
@@ -505,7 +525,7 @@ class BitgetClient:
             combined,
             keys=["funding_time"],
             values=["symbol", "funding_rate"],
-            label=f"Bitget {symbol.upper()} funding history",
+            label=f"Bitget {symbol} funding history",
         ).sort_values("funding_time")
         combined = combined.reset_index(drop=True)
         combined.attrs["request_times_ms"] = request_times_ms
@@ -516,22 +536,18 @@ class BitgetClient:
 
     def fetch_current_funding(self, symbol: str) -> dict[str, Any]:
         """Return the current funding-rate record for one contract."""
-        payload = self._get("/api/v3/market/current-fund-rate", {"symbol": symbol.upper()})
-        data = payload.get("data") or []
-        if isinstance(data, list) and data and isinstance(data[0], dict):
-            return dict(data[0])
-        return {}
+        symbol = _native_symbol(symbol)
+        payload = self._get("/api/v3/market/current-fund-rate", {"symbol": symbol})
+        return _funding_record(payload, symbol)
 
     def fetch_funding_time(self, symbol: str) -> dict[str, Any]:
         """Return the next funding time and interval for one contract."""
+        symbol = _native_symbol(symbol)
         payload = self._get(
             "/api/v2/mix/market/funding-time",
-            {"productType": BITGET_CATEGORY, "symbol": symbol.upper()},
+            {"productType": BITGET_CATEGORY, "symbol": symbol},
         )
-        data = payload.get("data") or []
-        if isinstance(data, list) and data and isinstance(data[0], dict):
-            return dict(data[0])
-        return {}
+        return _funding_record(payload, symbol)
 
 
 __all__ = [

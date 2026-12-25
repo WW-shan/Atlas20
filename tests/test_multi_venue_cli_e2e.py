@@ -7,6 +7,7 @@ import hashlib
 import json
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
@@ -2741,9 +2742,38 @@ def test_micro_gate_static_pepe_only_charges_maker_fee(price) -> None:
     report = _read(args.json_out)["report"]
     (fill,) = report["fills"]
     assert fill["maker_filled_qty"] > 0
-    assert report["equity_after"] <= 2375
-    assert 2375 - report["equity_after"] == pytest.approx(fill["fee"], abs=1e-8)
-    assert float(report["positions_after"][0]["unrealisedPnl"]) == pytest.approx(0, abs=1e-10)
+    paper_account = _read(args.state_file)["paper_account"]
+    (paper_order,) = paper_account["orders"]
+    fill_price = Decimal(str(fill["avg_price"]))
+    limit_price = Decimal(str(paper_order["price"]))
+    assert fill_price == limit_price
+    assert fill_price <= limit_price  # A paper buy cannot fill above its maker limit.
+
+    fee = Decimal(str(fill["fee"]))
+    notional = Decimal(str(fill["notional"]))
+    assert abs(fee - notional * Decimal("0.00004")) <= Decimal("1e-12")
+    position = report["positions_after"][0]
+    unrealised_pnl = Decimal(str(position["unrealisedPnl"]))
+    mark_price = Decimal(str(position["markPrice"]))
+    marked_notional = Decimal(str(fill["filled_size"])) * mark_price
+    expected_unrealised_pnl = Decimal(str(fill["filled_size"])) * (
+        mark_price - fill_price
+    )
+    quote = _read(args.json_out.with_name("plan.json"))["quotes"]["pepe"]
+    assert quote["spread_bps"] == pytest.approx(2.0, abs=1e-9)
+    expected_mark = Decimal(str(price))
+    assert abs(Decimal(str(quote["mark_price"])) - expected_mark) <= (
+        expected_mark * Decimal("1e-12")
+    )
+    assert abs(mark_price - expected_mark) <= expected_mark * Decimal("1e-12")
+    assert abs(unrealised_pnl - expected_unrealised_pnl) <= Decimal("1e-9")
+    assert unrealised_pnl > 0
+    assert unrealised_pnl / marked_notional <= Decimal("0.0001") + Decimal("1e-12")
+    expected_equity = Decimal("2375") + unrealised_pnl - fee
+    assert (
+        abs(Decimal(str(report["equity_after"])) - expected_equity)
+        <= Decimal("1e-9")
+    )
     assert execute.main(flags) == 0
     assert len(_read(args.state_file)["paper_account"]["orders"]) == 1
 

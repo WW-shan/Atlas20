@@ -19,8 +19,17 @@ import numpy as np
 import pandas as pd
 import requests
 
-from .bitget import BITGET_BASE_URL, BitgetClient, candle_frame, funding_frame
-from .mapping import COIN_BASE_ALIASES, LiveSymbolMap, asset_candidates, is_rwa_contract
+from .bitget import BITGET_BASE_URL, _ALLOWED_INTERVALS, BitgetClient, candle_frame, funding_frame
+from .mapping import (
+    COIN_BASE_ALIASES,
+    LiveSymbolMap,
+    asset_candidates,
+    bitget_active,
+    bitget_identity_matches,
+    bitget_usdt_perpetual,
+    is_rwa_contract,
+)
+from .mapping import split_bundle as _base
 from .orderbook import OrderBookError, OrderBookLevel, OrderBookSnapshot
 from .orderbook import fetch_order_books as bitget_books
 from .quotes import ExecutionQuote, QuoteError
@@ -358,19 +367,31 @@ def _venue(name: str) -> str:
     return name
 
 
-def _base(value: str) -> tuple[str, float]:
-    # Match explicit bundle sizes only. Digits are part of tickers such as 1INCH.
-    value = value.upper().strip()
-    if value == "SHIB1000":
-        return "SHIB", 1000.0
-    for prefix in ("1000000", "10000", "1000"):
-        if value.startswith(prefix) and value[len(prefix) :].isalpha():
-            return value[len(prefix) :], float(prefix)
-    return value, 1.0
+_PRODUCT_FIELDS = {
+    "binance": {"contractType": "PERPETUAL", "quoteAsset": "USDT", "marginAsset": "USDT"},
+    "gate": {"type": "direct", "settle": "USDT"},
+    "bybit": {"contractType": "LinearPerpetual", "quoteCoin": "USDT", "settleCoin": "USDT"},
+    "okx": {"instType": "SWAP", "ctType": "linear", "settleCcy": "USDT"},
+}
 
 
 def _crypto_contract(venue: str, row: Mapping[str, Any]) -> bool:
-    if is_rwa_contract(row):
+    """Apply catalog exclusions even when given partial, caller-supplied metadata."""
+    if is_rwa_contract(row) or any(
+        not str(row.get(field, "")).isascii()
+        for field in ("baseCoin", "baseAsset", "symbol", "instId", "venue_symbol")
+    ):
+        return False
+    if venue == "bitget":
+        if not bitget_usdt_perpetual(row):
+            return False
+        if "baseCoin" in row and "symbol" in row:
+            return bitget_identity_matches({"quoteCoin": "USDT", **row})
+        return True
+    if any(
+        row.get(field, expected) != expected
+        for field, expected in _PRODUCT_FIELDS[venue].items()
+    ):
         return False
     if venue == "okx":
         if str(row.get("instCategory")) != "1":
@@ -432,13 +453,15 @@ def _contract(
     step: Any,
     tick: Any,
     minimum: Any,
-    notional: Any = 0,
+    notional: Any = None,
     hours: Any = 8,
     multiplier: float = 1.0,
     funding_loader: Callable[[str], _Row] | None = None,
 ) -> VenueContractMeta:
     symbol = _symbol(venue, symbol)
     base, divisor = _native_base(venue, symbol)
+    if notional is None:
+        notional = row.get("min_notional", row.get("minNotional", 0))
     return VenueContractMeta(
         venue,
         symbol,
@@ -508,6 +531,8 @@ def _assets(
             ]
     for item in rows:
         if isinstance(item, str):
+            if not item.isascii():
+                continue
             asset = item.strip().lower()
             # A bare ticker is accepted only when there is no approved alias.
             yield asset, "" if _ALIASES.get(asset) else item.strip().upper()
@@ -515,16 +540,16 @@ def _assets(
             coin = item.get("coin_id", item.get("slug", item.get("id")))
             ticker = next(
                 (
-                    str(item[k]).strip().upper()
+                    str(item[k])
                     for k in ("symbol", "ticker", "panel_symbol", "base_asset")
                     if k in item and pd.notna(item[k]) and str(item[k]).strip()
                 ),
                 "",
             )
-            if pd.notna(coin):
+            if pd.notna(coin) and ticker.isascii():
                 yield (
                     str(coin).strip().lower(),
-                    ticker,
+                    ticker.strip().upper(),
                 )
 
 
@@ -562,32 +587,33 @@ def build_venue_symbol_map(
         if not coin:
             continue
         candidates = asset_candidates(coin, ticker, aliases_by_id=_ALIASES)
-        for candidate in candidates:
-            if not candidate or (match := by_base.get(_base(candidate)[0])) is None:
-                continue
-            symbol = match.symbol
-            if assets.setdefault(coin, symbol) != symbol:
-                raise ValueError(f"Conflicting symbols for {coin}")
-            previous_coin = canonical.setdefault(symbol, coin)
-            if previous_coin != coin:
-                if {previous_coin, coin} != {
-                    "matic-network",
-                    "polygon-ecosystem-token",
-                }:
-                    raise ValueError(
-                        f"Ambiguous {venue} symbol {symbol}: {previous_coin}, {coin}"
-                    )
-                canonical[symbol] = "polygon-ecosystem-token"
-            if symbol not in selected and match._funding_loader and match.is_active:
-                # OKX publishes schedules per swap, separately from the catalogue.
-                schedule = match._funding_loader(symbol)
-                match = replace(
-                    match,
-                    funding_interval_hours=schedule["fundingIntervalHours"],
-                    _funding_loader=None,
+        # max keeps the declared alias order among equally active matches.
+        matches = (by_base.get(_base(candidate)[0]) for candidate in candidates)
+        match = max((m for m in matches if m), key=lambda m: m.is_active, default=None)
+        if match is None:
+            continue
+        symbol = match.symbol
+        if assets.setdefault(coin, symbol) != symbol:
+            raise ValueError(f"Conflicting symbols for {coin}")
+        previous_coin = canonical.setdefault(symbol, coin)
+        if previous_coin != coin:
+            if {previous_coin, coin} != {
+                "matic-network",
+                "polygon-ecosystem-token",
+            }:
+                raise ValueError(
+                    f"Ambiguous {venue} symbol {symbol}: {previous_coin}, {coin}"
                 )
-            selected.setdefault(symbol, match)
-            break
+            canonical[symbol] = "polygon-ecosystem-token"
+        if symbol not in selected and match._funding_loader and match.is_active:
+            # OKX publishes schedules per swap, separately from the catalogue.
+            schedule = match._funding_loader(symbol)
+            match = replace(
+                match,
+                funding_interval_hours=schedule["fundingIntervalHours"],
+                _funding_loader=None,
+            )
+        selected.setdefault(symbol, match)
     return LiveSymbolMap(assets, canonical), selected
 
 
@@ -805,7 +831,7 @@ _INTERVALS = {
 
 # Native bar names. Calendar units are case-sensitive (1m != 1M).
 _CANDLE_INTERVALS = {
-    "bitget": {i: i for i in _INTERVALS if i != "8H"},
+    "bitget": {i: i for i in _ALLOWED_INTERVALS},
     "binance": {i: i.lower() if i != "1M" else i for i in _INTERVALS},
     "gate": {
         i: i.lower()
@@ -1106,16 +1132,18 @@ class BitgetVenuePublicClient(_Client):
             yield r["symbol"], r
 
     def _metadata(self, r: _Row) -> VenueContractMeta:
-        tick = _decimal(r.get("priceEndStep", 1)).scaleb(-int(r.get("pricePlace", 0)))
+        tick = r.get("tick_size", r.get("tickSize", 0))
+        if "priceEndStep" in r or "pricePlace" in r:
+            tick = _decimal(r.get("priceEndStep", 1)).scaleb(-int(r.get("pricePlace", 0)))
         return _contract(
             self.venue,
             r,
             r["symbol"],
-            active=r.get("symbolStatus") == "normal",
-            step=r.get("sizeMultiplier", 0),
+            active=bitget_active(r),
+            step=r.get("sizeMultiplier", r.get("qty_step", 0)),
             tick=tick,
-            minimum=r.get("minTradeNum", 0),
-            notional=r.get("minTradeUSDT", 0),
+            minimum=r.get("minTradeNum", r.get("min_qty", 0)),
+            notional=r.get("minTradeUSDT"),
             hours=r.get("fundInterval", 8),
         )
 
@@ -1151,10 +1179,12 @@ class BitgetVenuePublicClient(_Client):
         end: _Date | None = None,
         *,
         page_size: int = 100,
-        max_pages: int = 20,
+        max_pages: int | None = None,
         stop_before_timestamp: _Date | None = None,
     ) -> pd.DataFrame:
         symbol = _symbol(self.venue, symbol)
+        if (start is None) != (end is None):
+            raise ValueError("Pass both start and end for a funding range")
         if start is not None and end is not None and _utc(end) <= _utc(start):
             return funding_frame([])
         frame = self._client.fetch_funding_history(
@@ -1163,10 +1193,8 @@ class BitgetVenuePublicClient(_Client):
             max_pages=max_pages,
             stop_before_timestamp=start if start is not None else stop_before_timestamp,
         )
-        if start is None and end is None:
-            return frame
         if start is None or end is None:
-            raise ValueError("Pass both start and end for a funding range")
+            return frame
         return _slice(frame, "funding_time", start, end)
 
     def fetch_current_funding(self, symbol: str) -> _Row:
@@ -1211,7 +1239,7 @@ class BinanceFuturesPublicClient(_Client):
             step=lot.get("stepSize", 0),
             minimum=lot.get("minQty", 0),
             tick=filters.get("PRICE_FILTER", {}).get("tickSize", 0),
-            notional=minimum.get("notional", minimum.get("minNotional", 0)),
+            notional=minimum.get("notional", minimum.get("minNotional")),
             hours=self._funding_intervals.get(symbol, {}).get(
                 "fundingIntervalHours", 8
             ),
@@ -1307,7 +1335,7 @@ class GateFuturesPublicClient(_Client):
             step=_gate_step(r),
             minimum=r.get("order_size_min", 1),
             tick=r.get("order_price_round", 0),
-            notional=r.get("order_value_min", 0),
+            notional=r.get("order_value_min"),
             hours=_number(r.get("funding_interval", 28800)) / 3600,
             multiplier=_positive(r.get("quanto_multiplier"), "quanto_multiplier"),
         )
@@ -1427,7 +1455,7 @@ class BybitLinearPublicClient(_Client):
             step=lot.get("qtyStep", 0),
             minimum=lot.get("minOrderQty", 0),
             tick=r.get("priceFilter", {}).get("tickSize", 0),
-            notional=lot.get("minNotionalValue", 0),
+            notional=lot.get("minNotionalValue"),
             hours=_number(r.get("fundingInterval", 480)) / 60,
         )
 

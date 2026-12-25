@@ -94,7 +94,12 @@ _META: dict[str, Row] = {
         "lotSz": "0.1",
         "tickSz": "0.1",
     },
-    "bitget": {"symbol": _SYMBOL, "sizeMultiplier": "0.001", "tickSize": "0.1"},
+    "bitget": {
+        "symbol": _SYMBOL,
+        "symbolStatus": "normal",
+        "sizeMultiplier": "0.001",
+        "tickSize": "0.1",
+    },
 }
 _NOW = 1700000000.125
 
@@ -539,6 +544,8 @@ class _Exchange:
             return [
                 {"asset": "USDT", "balance": str(wallet), "availableBalance": available}
             ]
+        if path.endswith("/account/detail"):
+            return {"user_id": 123}
         if path.endswith("/accounts"):
             return {
                 "user": 123,
@@ -584,7 +591,14 @@ class _Exchange:
                 }
             ]
         if path.endswith("/config"):
-            return [{"uid": "abc", "posMode": "net_mode"}]
+            return [
+                {
+                    "uid": "abc",
+                    "posMode": "net_mode",
+                    "perm": "read_only,trade",
+                    "acctLv": "2",
+                }
+            ]
         if path.endswith("/dual"):
             return {"dualSidePosition": False}
         if path.endswith("/positionRisk"):
@@ -929,7 +943,26 @@ def test_live_executor_full_isolated_rebalance_and_cash_exit(
     venue: str, maker: bool
 ) -> None:
     exchange = _Exchange(venue, maker=maker)
-    _rebalance(exchange.wire.client(), paper=False, maker=maker)
+    client = exchange.wire.client()
+    if venue in {"gate", "binance"}:
+        # These account endpoints cannot attest the key's grants. Exercise
+        # the executor with a separate positive test grant after checking that.
+        read_account = client.account_info
+
+        def verified_account() -> Row:
+            info = read_account()
+            assert not info["permissionsKnown"] and isolated_margin_capability_error(
+                info
+            )
+            return dict(
+                info,
+                permissions=["futures"],
+                permissionsKnown=True,
+                permType="read_and_write",
+            )
+
+        setattr(client, "account_info", verified_account)
+    _rebalance(client, paper=False, maker=maker)
     assert len(exchange.orders) == 2 and exchange.qty == 0
 
 
@@ -1223,7 +1256,7 @@ def test_mark_stop_creation_readback_amend_and_cancel(venue: str) -> None:
             )
             assert data["trigger"]["rule"] == data["trigger"]["price_type"] == 1
             assert data["initial"]["size"] > 0
-            active[oid] = {**data, "id": oid}
+            active[oid] = {**data, "id": oid, "create_time": _NOW}
             return {"id": oid}
         if venue == "bybit":
             assert (
@@ -1238,7 +1271,7 @@ def test_mark_stop_creation_readback_amend_and_cancel(venue: str) -> None:
             and data["slOrdPx"] == "-1"
             and data["reduceOnly"]
         )
-        active[oid] = {**data, "algoId": oid}
+        active[oid] = {**data, "algoId": oid, "posSide": "net"}
         return [{"algoId": oid}]
 
     client = _Wire(venue, respond).client()
@@ -1668,6 +1701,8 @@ def _order_row(venue: str, client: str = "", *, filled: bool = False) -> Row:
     return dict(
         instId="BTC-USDT-SWAP",
         ordId="7",
+        tdMode="isolated",
+        posSide="net",
         clOrdId=client,
         side="buy",
         sz="1000",
@@ -1684,7 +1719,13 @@ def test_restart_maps_all_order_views(venue: str) -> None:
     assert wire != logical and wire == private._wire_id(venue, logical)
     raw = _order_row(venue, wire)
     page: Any = {"list": [raw]} if venue == "bybit" else [raw]
-    client, _ = _adapter(venue, page if venue in {"bybit", "okx"} else raw, page, page)
+    client, _ = _adapter(
+        venue,
+        page if venue in {"bybit", "okx"} else raw,
+        page,
+        page,
+        *([{"list": []}] if venue == "bybit" else []),
+    )
     client.register_client_oid_map(iter([logical]))
     for row in (
         client.order_info(order_id="7"),
@@ -1842,6 +1883,8 @@ def _okx_stop(**overrides: Any) -> Row:
     return {
         "instId": "BTC-USDT-SWAP",
         "algoId": "12",
+        "tdMode": "isolated",
+        "posSide": "net",
         "side": "buy",
         "reduceOnly": True,
         "sz": "500",
@@ -2056,9 +2099,11 @@ def test_history_paginates_raw_non_usdt_pages_or_fails_closed(venue: str) -> Non
     else:
         first = {"list": [{"symbol": "BTCUSDC"}] * 50, "nextPageCursor": "next"}
         second = {"list": [_order_row(venue)]}
-    client, request = _adapter(venue, first, second)
+    client, request = _adapter(
+        venue, first, second, *([{"list": []}] if venue == "bybit" else [])
+    )
     assert [r["orderId"] for r in client.order_history_all()] == ["7"]
-    assert request.call_count == 2
+    assert request.call_count == (3 if venue == "bybit" else 2)
     client, _ = _adapter(venue, first, first)
     with pytest.raises(ValueError, match="advancing"):
         client.order_history()
@@ -2068,7 +2113,7 @@ def test_history_paginates_raw_non_usdt_pages_or_fails_closed(venue: str) -> Non
         else {"list": first["list"]}
     )
     if venue == "bybit":
-        assert not _adapter(venue, clipped)[0].order_history()
+        assert not _adapter(venue, clipped, {"list": []})[0].order_history()
     else:
         with pytest.raises(ValueError, match="advancing"):
             _adapter(venue, clipped)[0].order_history()
@@ -2175,7 +2220,7 @@ def test_strategy_order_history_has_triggered_stop_evidence(venue: str) -> None:
                 triggerTime=100000,
             )
         ]
-    client, _ = _adapter(venue, raw)
+    client, _ = _adapter(venue, raw, *([[], []] if venue == "okx" else []))
     (stop,) = client.strategy_order_history(start_time_ms=99000, end_time_ms=100001)
     assert stop["status"] == "success" and stop["executeOrderId"] == "9"
     assert (
@@ -2740,7 +2785,7 @@ def test_lost_trigger_ack_recovers_without_second_post(venue: str) -> None:
         elif venue == "bybit":
             active.append(dict(call.body, orderId="55", orderStatus="Untriggered"))
         else:
-            active.append(dict(call.body, algoId="55"))
+            active.append(dict(call.body, algoId="55", posSide="net"))
         raise requests.Timeout()
 
     wire = _Wire(venue, respond)
@@ -2777,7 +2822,9 @@ def test_bybit_cancelled_stop_keeps_actual_execution(state: str) -> None:
         execFee=".08",
         feeCurrency="USDT",
     )
-    client, _ = _adapter("bybit", {"list": [stop]}, {"list": [fill, fill]})
+    client, _ = _adapter(
+        "bybit", {"list": [stop]}, {"list": []}, {"list": [fill, fill]}
+    )
     (history,) = client.strategy_order_history()
     assert history["status"] == "success" and history["executeOrderId"] == "s7"
     assert history["qty"] == history["origQty"] == "2"
@@ -2794,7 +2841,9 @@ def test_bybit_cancelled_stop_keeps_actual_execution(state: str) -> None:
     assert issues  # The remaining short still requires protection.
     stop["cumExecQty"] = "0"
     assert (
-        _adapter("bybit", {"list": [stop]})[0].strategy_order_history()[0]["status"]
+        _adapter("bybit", {"list": []}, {"list": [stop]})[0].strategy_order_history()[
+            0
+        ]["status"]
         == "cancelled"
     )
 
@@ -3085,7 +3134,7 @@ def test_gate_recovery_cannot_claim_a_different_wire_with_same_logical_text() ->
 
 def test_bybit_cancelled_unfilled_stop_has_no_execution_link() -> None:
     child = _bybit_child(cumExecQty="0", orderStatus="Cancelled", updatedTime="12")
-    client, _ = _adapter("bybit", {"list": [child]})
+    client, _ = _adapter("bybit", {"list": []}, {"list": [child]})
     stop = client.strategy_order_history()[0]
     assert stop["status"] == "cancelled" and not stop["executeOrderId"]
 
@@ -3285,7 +3334,7 @@ def test_gate_holding_can_be_recovered_after_a_lost_entry_ack() -> None:
             reduce_only=True,
         ),
     )
-    client, req = _adapter("gate", requests.Timeout(), order, [stop], [stop])
+    client, req = _adapter("gate", requests.Timeout(), order, [stop], [stop], [stop])
     with pytest.raises(requests.Timeout):
         client.place_order(
             symbol=_SYMBOL, qty=2, side="sell", client_oid="a20short", stop_loss=120
@@ -3312,7 +3361,7 @@ def test_stop_timeout_keeps_known_fill_and_recovers_once(venue: str) -> None:
         if call.method == "GET":
             return active
         active.append(
-            dict(call.body, id="19")
+            dict(call.body, id="19", create_time=_NOW)
             if venue == "gate"
             else dict(call.params, algoId="19", orderType="STOP_MARKET")
         )
@@ -3475,7 +3524,7 @@ def test_bybit_cancelled_history_with_incomplete_fee_retains_partial_size() -> N
         avgPrice="120",
         updatedTime=1234,
     )
-    client, _ = _adapter("bybit", {"list": [row]}, requests.Timeout())
+    client, _ = _adapter("bybit", {"list": [row]}, {"list": []}, requests.Timeout())
     (result,) = client.strategy_order_history()
     assert (
         result["qty"] == "2"

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Mapping
+from decimal import Decimal, InvalidOperation
 import json
 import math
 from pathlib import Path
@@ -18,6 +19,12 @@ import re
 from typing import Any
 
 import pandas as pd
+
+
+def _live_symbol(value: str) -> str:
+    if not value.isascii():
+        raise ValueError(f"non-ASCII contract symbol: {value!r}")
+    return value.strip().upper()
 
 
 class LiveSymbolMap(dict[str, str]):
@@ -37,13 +44,13 @@ class LiveSymbolMap(dict[str, str]):
         canonical_by_symbol: Mapping[str, str] | None = None,
     ) -> None:
         normalized_assets = {
-            str(asset): str(symbol).strip().upper()
+            str(asset): _live_symbol(str(symbol))
             for asset, symbol in assets.items()
             if str(symbol).strip()
         }
         super().__init__(normalized_assets)
         self.canonical_by_symbol = {
-            str(symbol).strip().upper(): str(asset)
+            _live_symbol(str(symbol)): str(asset)
             for symbol, asset in (canonical_by_symbol or {}).items()
             if str(symbol).strip()
         }
@@ -164,8 +171,68 @@ def _normalise_base(value: Any) -> str:
             return ""
     except (TypeError, ValueError):
         pass
+    # Case folding can turn e.g. dotless i into an unrelated ASCII ticker.
+    if not str(value).isascii():
+        return ""
     text = str(value).strip().upper()
     return "" if text in {"NAN", "NONE", "<NA>"} else text
+
+
+def split_bundle(value: str) -> tuple[str, float]:
+    """Match explicit bundle sizes only. Digits can belong to tickers like 1INCH."""
+    value = _live_symbol(value)
+    if value == "SHIB1000":
+        return "SHIB", 1000.0
+    for prefix in ("1000000", "10000", "1000"):
+        if value.startswith(prefix) and value[len(prefix) :].isalpha():
+            return value[len(prefix) :], float(prefix)
+    return value, 1.0
+
+
+def bitget_usdt_perpetual(row: Mapping[str, Any]) -> bool:
+    """Reject explicit product conflicts, including in partial instrument rows."""
+    for field, expected in (
+        ("productType", "USDT-FUTURES"),
+        ("symbolType", "PERPETUAL"),
+        ("quoteCoin", "USDT"),
+        ("settleCoin", "USDT"),
+        ("marginCoin", "USDT"),
+    ):
+        if field in row and _normalise_base(row[field]) != expected:
+            return False
+    coins = row.get("supportMarginCoins", ["USDT"])
+    return isinstance(coins, list) and "USDT" in coins
+
+
+def bitget_active(row: Mapping[str, Any]) -> bool:
+    """An explicit inactive flag or disabled listing overrides other indicators."""
+    statuses = [row[key] for key in ("symbolStatus", "status") if key in row]
+    return (
+        (bool(statuses) or "is_active" in row)
+        and all(_normalise_base(s) == "NORMAL" for s in statuses)
+        and _normalise_base(row.get("is_active", True)) in {"TRUE", "YES", "1"}
+    )
+
+
+def bitget_identity_matches(row: Mapping[str, Any]) -> bool:
+    """Check the native base including its bundle, independently of panel aliases."""
+    symbol = _normalise_base(row.get("symbol"))
+    base = _normalise_base(row.get("baseCoin"))
+    if not base.isalnum() or _normalise_base(row.get("quoteCoin")) != "USDT":
+        return False
+    # Preserve the explicit ADI crypto/equity disambiguation.
+    if symbol != base + "USDT" and (base, symbol) != ("ADI", "ADICRYPTOUSDT"):
+        return False
+    _, divisor = split_bundle(base)
+    # sizeMultiplier is a native lot increment, independent of the bundle.
+    try:
+        return Decimal(str(row.get("contract_multiplier", 1))) == 1 and all(
+            Decimal(str(row[key])) == divisor
+            for key in ("price_divisor", "base_multiplier", "multiplier")
+            if key in row
+        )
+    except InvalidOperation:
+        return False
 
 
 def asset_candidates(
@@ -176,6 +243,8 @@ def asset_candidates(
     aliases_by_id: Mapping[str, list[str]] = COIN_BASE_ALIASES,
 ) -> list[str]:
     """A stale panel ticker must never cross the Terra chain split."""
+    if not ticker.isascii():
+        return []
     aliases = aliases_by_id.get(coin_id, [])
     if coin_id in {"terra-luna", "terra-luna-2"}:
         return aliases.copy()
@@ -241,6 +310,8 @@ def cached_contracts(path: Path) -> dict[str, dict[str, Any]]:
         raise ValueError(f"invalid contract snapshot {path}")
     contracts: dict[str, dict[str, Any]] = {}
     for row in rows:
+        if isinstance(row, dict) and not str(row.get("symbol", "")).isascii():
+            continue
         symbol = _normalise_base(row.get("symbol")) if isinstance(row, dict) else ""
         if not symbol or symbol in contracts:
             raise ValueError(f"missing or duplicate contract identity in {path}")
@@ -283,7 +354,7 @@ def check_mark_to_cmc(
         )
     except (ValueError, OSError, KeyError, TypeError) as exc:
         raise ValueError(f"missing or ambiguous {asset} close on {day}") from exc
-    base = symbol.upper().removesuffix("USDT")
+    base = _live_symbol(symbol).removesuffix("USDT")
     if base.startswith("1000") and base in COIN_BASE_ALIASES.get(asset, []):
         mark /= 1000
     if not (math.isfinite(cmc) and cmc > 0 and math.isfinite(mark) and mark > 0):
@@ -356,17 +427,12 @@ def build_symbol_map(
         if is_rwa_contract(contract):
             excluded.add(base)
             continue
-        contract_type = str(contract.get("symbolType") or "").strip().lower()
-        contract_quote = _normalise_base(contract.get("quoteCoin"))
-        contract_status = str(contract.get("symbolStatus") or "").strip().lower()
         if (
-            base
-            and base.isascii()
-            and base.isalnum()
-            and str(contract.get("symbol", "")).isascii()
-            and contract_type == "perpetual"
-            and contract_quote == "USDT"
-            and contract_status == "normal"
+            "symbolType" in contract
+            and "symbolStatus" in contract
+            and bitget_usdt_perpetual(contract)
+            and bitget_identity_matches(contract)
+            and bitget_active(contract)
         ):
             by_base[base].append(contract)
     for base in by_base:
@@ -416,39 +482,12 @@ def build_symbol_map(
             )
             continue
 
-        contract_type = str(chosen.get("symbolType") or "").strip().lower()
-        contract_quote = _normalise_base(chosen.get("quoteCoin"))
-        contract_status = str(chosen.get("symbolStatus") or "").strip().lower()
-        if (
-            contract_type != "perpetual"
-            or contract_quote != "USDT"
-            or contract_status != "normal"
-        ):
-            rows.append(
-                {
-                    "coin_id": coin_id,
-                    "panel_symbol": panel_symbol,
-                    "panel_name": panel_name,
-                    "bitget_symbol": "",
-                    "base_coin": "",
-                    "contract_status": "missing",
-                    "reason": "no Bitget USDT-M perpetual",
-                    "maker_fee": pd.NA,
-                    "taker_fee": pd.NA,
-                    "fund_interval": pd.NA,
-                    "min_trade_usdt": pd.NA,
-                    "size_multiplier": pd.NA,
-                    "open_time": pd.NaT,
-                }
-            )
-            continue
-
         rows.append(
             {
                 "coin_id": coin_id,
                 "panel_symbol": panel_symbol,
                 "panel_name": panel_name,
-                "bitget_symbol": str(chosen.get("symbol", "")),
+                "bitget_symbol": _normalise_base(chosen.get("symbol")),
                 "base_coin": chosen_base,
                 "contract_status": str(chosen.get("symbolStatus", "")),
                 "reason": reason,

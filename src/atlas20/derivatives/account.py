@@ -32,9 +32,9 @@ import os
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 import math
-from typing import Any
+from typing import Any, TypeAlias
 from urllib.parse import urlencode
 
 import requests
@@ -43,6 +43,7 @@ from atlas20.derivatives.bitget import BITGET_BASE_URL, BitgetAPIError
 
 UTA_CATEGORY = "USDT-FUTURES"
 MARK_PRICE_TRIGGER = "mark"
+_OrderNumber: TypeAlias = Decimal | str | int | float
 
 
 def account_fingerprint(account_info: Mapping[str, Any]) -> str:
@@ -75,7 +76,7 @@ def isolated_margin_capability_error(account_info: Mapping[str, Any]) -> str | N
     still reject the order with ``25200 fixedMargin not support``.  The
     ``traderType`` label alone is not decisive: a normal trading account can
     still carry ``traderType=trader`` after its copy-trading role is removed.
-    The copy-futures permissions are the account capability that matters.
+    New risk also requires affirmative trading permissions for this API key.
     """
 
     permissions_raw = account_info.get("permissions")
@@ -90,6 +91,15 @@ def isolated_margin_capability_error(account_info: Mapping[str, Any]) -> str | N
         )
     if perm_type == "read_only":
         return "the API key is read-only"
+    if perm_type != "read_and_write" or account_info.get("permissionsKnown", True) is not True:
+        return "could not verify API key write permissions"
+    # Other venue adapters emit a normalized futures grant after verifying the key.
+    if not (
+        "uta_trade" in permissions
+        or {"futures_order", "futures_position"} <= permissions
+        or ("futures" in permissions and account_info.get("permissionsKnown") is True)
+    ):
+        return "could not verify API key futures trading permissions"
     return None
 
 
@@ -111,7 +121,7 @@ _DEFAULT_TIMEOUT_SECONDS = 30.0
 _RETRY_STATUS_CODES = {429, 500, 502, 503, 504}
 
 
-def _format_order_number(value: float) -> str:
+def _format_order_number(value: _OrderNumber, field: str = "order number") -> str:
     """Serialize one order number without binary float noise.
 
     ``ContractSpec.round_up_price`` returns a value that is exactly on the
@@ -123,11 +133,14 @@ def _format_order_number(value: float) -> str:
     value grid-aligned on the wire.
     """
 
-    text = repr(_strict_uta_float(value, "order number"))
-    if "e" in text or "E" in text:
-        # Keep very small magnitudes in fixed notation; the venue rejects
-        # scientific notation for qty/price/stopLoss.
-        text = format(Decimal(text), "f")
+    try:
+        number = value if isinstance(value, Decimal) else Decimal(str(value))
+    except InvalidOperation as exc:
+        raise ValueError(f"{field} is not numeric: {value!r}") from exc
+    if not number.is_finite() or number <= 0:
+        raise ValueError(f"{field} must be positive and finite")
+    # Fixed-point formatting preserves exact digits even beyond context precision.
+    text = format(number, "f")
     if "." in text:
         text = text.rstrip("0").rstrip(".")
     return text or "0"
@@ -312,6 +325,41 @@ def sign_request(
     message = f"{timestamp_ms}{method.upper()}{request_path}{body}"
     digest = hmac.new(secret_key.encode("utf-8"), message.encode("utf-8"), hashlib.sha256).digest()
     return base64.b64encode(digest).decode("ascii")
+
+
+def _strategy_rank(row: Mapping[str, Any]) -> tuple[int, bool]:
+    status = str(row.get("status") or row.get("orderStatus") or "").strip().lower()
+    child = bool(row.get("executeOrderId"))
+    if status in {"success", "triggered", "filled"}:
+        return 2, child
+    if status in {"cancelled", "canceled", "failed", "rejected", "expired"}:
+        return 1, child
+    return 0, child
+
+
+def _merge_strategy_history(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """A stale cursor or window overlap must never erase an executed stop."""
+    by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    unidentified: list[dict[str, Any]] = []
+    for row in rows:
+        order_id = str(row.get("orderId") or "")
+        if not order_id:
+            unidentified.append(row)
+            continue
+        key = (str(row.get("symbol") or ""), order_id)
+        previous = by_key.get(key)
+        if previous is None or previous == row:
+            by_key[key] = row
+            continue
+        old_child = previous.get("executeOrderId")
+        new_child = row.get("executeOrderId")
+        if old_child and new_child and str(old_child) != str(new_child):
+            raise ValueError(f"conflicting strategy executions for {key}")
+        winner = max(previous, row, key=_strategy_rank)
+        if (old_child or new_child) and not winner.get("executeOrderId"):
+            winner = {**winner, "executeOrderId": old_child or new_child}
+        by_key[key] = winner
+    return [*by_key.values(), *unidentified]
 
 
 class BitgetPrivateClient:
@@ -616,16 +664,16 @@ class BitgetPrivateClient:
         self,
         *,
         symbol: str,
-        qty: float,
+        qty: _OrderNumber,
         side: str,
         order_type: str = "market",
         pos_side: str | None = "long",
         reduce_only: bool = False,
         client_oid: str | None = None,
         margin_mode: str | None = None,
-        price: float | None = None,
+        price: _OrderNumber | None = None,
         time_in_force: str | None = None,
-        stop_loss: float | None = None,
+        stop_loss: _OrderNumber | None = None,
         sl_trigger_by: str = MARK_PRICE_TRIGGER,
         sl_order_type: str = "market",
         category: str = UTA_CATEGORY,
@@ -650,10 +698,6 @@ class BitgetPrivateClient:
             raise ValueError("side must be 'buy' or 'sell'")
         if order_type not in {"limit", "market"}:
             raise ValueError("order_type must be 'limit' or 'market'")
-        if qty <= 0.0:
-            raise ValueError("qty must be positive")
-        if stop_loss is not None and stop_loss <= 0.0:
-            raise ValueError("stop_loss must be positive")
         if sl_trigger_by != MARK_PRICE_TRIGGER:
             raise ValueError(f"sl_trigger_by must be {MARK_PRICE_TRIGGER!r}")
         if sl_order_type not in {"market", "limit"}:
@@ -661,7 +705,7 @@ class BitgetPrivateClient:
         body: dict[str, Any] = {
             "category": category,
             "symbol": symbol,
-            "qty": _format_order_number(qty),
+            "qty": _format_order_number(qty, "qty"),
             "side": side,
             "orderType": order_type,
         }
@@ -670,9 +714,9 @@ class BitgetPrivateClient:
         if margin_mode is not None:
             body["marginMode"] = margin_mode
         if order_type == "limit":
-            if price is None or price <= 0.0:
+            if price is None:
                 raise ValueError("limit orders require a positive price")
-            body["price"] = _format_order_number(price)
+            body["price"] = _format_order_number(price, "price")
         if time_in_force is not None:
             tif = str(time_in_force).strip().lower()
             if tif not in {"gtc", "ioc", "fok", "post_only", "rpi"}:
@@ -681,7 +725,7 @@ class BitgetPrivateClient:
         if reduce_only:
             body["reduceOnly"] = "yes"
         if stop_loss is not None:
-            body["stopLoss"] = _format_order_number(stop_loss)
+            body["stopLoss"] = _format_order_number(stop_loss, "stop_loss")
             body["slTriggerBy"] = sl_trigger_by
             body["slOrderType"] = sl_order_type
         if client_oid:
@@ -696,8 +740,9 @@ class BitgetPrivateClient:
         *,
         order_id: str | None = None,
         client_oid: str | None = None,
+        symbol: str | None = None,
     ) -> dict[str, Any]:
-        """Order detail: real filled qty, average price, fee and status."""
+        """Validate the requested identity locally. UTA only takes one ID on the wire."""
 
         if bool(order_id) == bool(client_oid):
             raise ValueError("order_id or client_oid (exactly one) is required")
@@ -706,7 +751,18 @@ class BitgetPrivateClient:
             "/api/v3/trade/order-info",
             params={"orderId": order_id, "clientOid": client_oid},
         )
-        return dict(data) if isinstance(data, dict) else {}
+        if data is None or data == {}:
+            return {}
+        if not isinstance(data, dict):
+            raise BitgetAPIError("Bitget order detail payload is not an object")
+        field, expected = ("orderId", order_id) if order_id else ("clientOid", client_oid)
+        if data.get(field) is None or str(data[field]) != str(expected):
+            raise ValueError(f"Bitget order identity mismatch for {field}")
+        if symbol is not None and (
+            not symbol.isascii() or not symbol or data.get("symbol") != symbol.upper()
+        ):
+            raise ValueError("Bitget order identity mismatch for symbol")
+        return dict(data)
 
     def cancel_order(
         self,
@@ -732,8 +788,8 @@ class BitgetPrivateClient:
         *,
         order_id: str | None = None,
         client_oid: str | None = None,
-        qty: float | None = None,
-        stop_loss: float | None = None,
+        qty: _OrderNumber | None = None,
+        stop_loss: _OrderNumber | None = None,
         sl_trigger_by: str = MARK_PRICE_TRIGGER,
         sl_order_type: str = "market",
     ) -> dict[str, Any]:
@@ -743,10 +799,6 @@ class BitgetPrivateClient:
             raise ValueError("order_id or client_oid (exactly one) is required")
         if qty is None and stop_loss is None:
             raise ValueError("qty or stop_loss is required")
-        if qty is not None and qty <= 0.0:
-            raise ValueError("qty must be positive")
-        if stop_loss is not None and stop_loss <= 0.0:
-            raise ValueError("stop_loss must be positive")
         if sl_trigger_by != MARK_PRICE_TRIGGER:
             raise ValueError(f"sl_trigger_by must be {MARK_PRICE_TRIGGER!r}")
         if sl_order_type not in {"market", "limit"}:
@@ -757,9 +809,9 @@ class BitgetPrivateClient:
         else:
             body["clientOid"] = client_oid
         if qty is not None:
-            body["qty"] = _format_order_number(qty)
+            body["qty"] = _format_order_number(qty, "qty")
         if stop_loss is not None:
-            body["stopLoss"] = _format_order_number(stop_loss)
+            body["stopLoss"] = _format_order_number(stop_loss, "stop_loss")
             body["slTriggerBy"] = sl_trigger_by
             body["slOrderType"] = sl_order_type
         data = self._request("POST", "/api/v3/trade/modify-strategy-order", body=body)
@@ -879,50 +931,32 @@ class BitgetPrivateClient:
     ) -> list[dict[str, Any]]:
         """Closed/triggered TPSL strategy orders, chunked across <=30d windows."""
 
-        if start_time_ms is not None and end_time_ms is not None:
+        windows: list[tuple[int | None, int | None]]
+        if start_time_ms is None or end_time_ms is None:
+            windows = [(start_time_ms, end_time_ms)]
+        else:
             if end_time_ms < start_time_ms:
                 raise ValueError("end_time_ms must not precede start_time_ms")
-            if end_time_ms == start_time_ms:
-                return []
             window_ms = 30 * 86_400_000
-            if end_time_ms - start_time_ms > window_ms:
-                rows: list[dict[str, Any]] = []
-                cursor_start = start_time_ms
-                while cursor_start < end_time_ms:
-                    cursor_end = min(cursor_start + window_ms, end_time_ms)
-                    rows.extend(
-                        self._cursor_all(
-                            "/api/v3/trade/history-strategy-orders",
-                            params={
-                                "category": category,
-                                "symbol": symbol,
-                                "startTime": cursor_start,
-                                "endTime": cursor_end,
-                                "limit": int(limit),
-                            },
-                        )
-                    )
-                    cursor_start = cursor_end
-                by_id: dict[str, dict[str, Any]] = {}
-                unidentified: list[dict[str, Any]] = []
-                for row in rows:
-                    order_id = str(row.get("orderId") or "")
-                    if order_id:
-                        by_id[order_id] = row
-                    else:
-                        unidentified.append(row)
-                return [*by_id.values(), *unidentified]
-
-        return self._cursor_all(
-            "/api/v3/trade/history-strategy-orders",
-            params={
-                "category": category,
-                "symbol": symbol,
-                "startTime": start_time_ms,
-                "endTime": end_time_ms,
-                "limit": int(limit),
-            },
-        )
+            windows = [
+                (start, min(start + window_ms, end_time_ms))
+                for start in range(start_time_ms, end_time_ms, window_ms)
+            ]
+        rows: list[dict[str, Any]] = []
+        for start, end in windows:
+            rows.extend(
+                self._cursor_all(
+                    "/api/v3/trade/history-strategy-orders",
+                    params={
+                        "category": category,
+                        "symbol": symbol,
+                        "startTime": start,
+                        "endTime": end,
+                        "limit": int(limit),
+                    },
+                )
+            )
+        return _merge_strategy_history(rows)
 
     def order_history(
         self,
@@ -994,11 +1028,11 @@ class BitgetPrivateClient:
         self,
         *,
         symbol: str,
-        qty: float,
+        qty: _OrderNumber,
         pos_side: str = "long",
         hold_mode: str | None = None,
         order_type: str = "market",
-        price: float | None = None,
+        price: _OrderNumber | None = None,
         client_oid: str | None = None,
         category: str = UTA_CATEGORY,
     ) -> dict[str, Any]:

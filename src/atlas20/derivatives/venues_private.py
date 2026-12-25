@@ -23,6 +23,7 @@ import re
 import time
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from copy import copy, deepcopy
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR
@@ -40,6 +41,7 @@ from atlas20.derivatives.account import (
 )
 from atlas20.derivatives.bitget import BitgetAPIError
 from atlas20.derivatives.live_executor import LiveTradingClient
+from atlas20.derivatives.mapping import bitget_active
 from atlas20.derivatives.venues_public import (
     VenueContractMeta,
     _crypto_contract,
@@ -89,7 +91,10 @@ class _Instrument(Protocol):
     def raw(self) -> Row: ...
 
 
-Contracts = Mapping[str, Mapping[str, Any] | _Instrument] | Sequence[_Instrument]
+Contracts = (
+    Mapping[str, Mapping[str, Any] | _Instrument]
+    | Sequence[Mapping[str, Any] | _Instrument]
+)
 _URLS = {
     "binance": "https://fapi.binance.com",
     "gate": "https://api.gateio.ws",
@@ -201,13 +206,16 @@ def _balances(equity: Any, available: Any, balance: Any) -> Row:
     }
 
 
-def _account(uid: Any, *, writable: bool = True, mode: str = "isolated") -> Row:
+def _account(uid: Any, *, writable: bool | None = None, mode: str = "isolated") -> Row:
     return {
         "userId": str(uid or ""),
         "accountMode": "USDT",
         "marginMode": mode,
-        "permissions": ["futures"],
-        "permType": "read_and_write" if writable else "read_only",
+        "permissionsKnown": writable is not None,
+        "permissions": ["futures"] if writable else ([] if writable is False else None),
+        "permType": "read_and_write"
+        if writable
+        else ("read_only" if writable is False else "unknown"),
     }
 
 
@@ -243,9 +251,41 @@ class _Contract:
     decimal_size: bool = False
     max_limit_notional_usd: Decimal | None = None
     fee_group: str = ""
+    min_notional: Decimal = Decimal(0)
 
     @classmethod
     def parse(cls, venue: str, key: str, row: Mapping[str, Any]) -> _Contract:
+        required = {
+            "binance": {
+                "contractType": "PERPETUAL",
+                "marginAsset": "USDT",
+                "quoteAsset": "USDT",
+            },
+            "bybit": {
+                "contractType": "LinearPerpetual",
+                "quoteCoin": "USDT",
+                "settleCoin": "USDT",
+            },
+            "okx": {
+                "instType": "SWAP",
+                "ctType": "linear",
+                "settleCcy": "USDT",
+                "quoteCcy": "USDT",
+            },
+            "gate": {"type": "direct", "settle": "USDT"},
+            "bitget": {
+                "symbolType": "perpetual",
+                "quoteCoin": "USDT",
+                "settleCoin": "USDT",
+                "productType": "USDT-FUTURES",
+            },
+        }[venue]
+        for name, expected in required.items():
+            if (
+                row.get(name) not in (None, "")
+                and str(row[name]).upper() != expected.upper()
+            ):
+                raise ValueError(f"unsupported {venue} product or settlement: {name}")
         if not key.isascii():
             raise ValueError("unsupported non-ASCII symbol")
         key = key.upper().replace("-USDT-SWAP", "USDT").replace("_USDT", "USDT")
@@ -322,7 +362,43 @@ class _Contract:
             minimum = _positive(row.get("minSz", step), "minSz")
             if row.get("ctValCcy") and row["ctValCcy"] not in {base, native_base}:
                 raise ValueError("expected a base-denominated linear OKX contract")
+        elif venue == "bitget":
+            bundled = native_base != base
+            if bundled and not row.get("baseCoin"):
+                raise ValueError("Bitget bundled contract is missing baseCoin")
+            if row.get("baseCoin") and str(row["baseCoin"]) not in {native_base, base}:
+                raise ValueError("Bitget base does not match native symbol")
+            if bundled and _multiplier(venue, row, 1) != 1:
+                raise ValueError(
+                    "Bitget bundle multiplier conflicts with native symbol"
+                )
+            for name in ("unit", "base_units_per_contract", "baseUnitsPerContract"):
+                if name in row and _positive(row[name], name) != factor:
+                    raise ValueError("Bitget unit conflicts with native symbol bundle")
+            if "priceEndStep" in row or "pricePlace" in row:
+                tick = _positive(row.get("priceEndStep", 1), "priceEndStep").scaleb(
+                    -int(row.get("pricePlace", 0))
+                )
         grid = _lot_rules(venue, row, step, minimum)
+        min_filter = filters.get("MIN_NOTIONAL", filters.get("NOTIONAL", {}))
+        notional = _number(
+            _first(
+                min_filter,
+                "notional",
+                "minNotional",
+                default=_first(
+                    lot,
+                    "minNotionalValue",
+                    default=_first(
+                        row, "minTradeUSDT", "minNotional", "min_notional", default=0
+                    ),
+                ),
+            )
+        )
+        if venue == "gate" and "order_value_min" in row:
+            notional = max(notional, _number(row["order_value_min"]))
+        if notional < 0:
+            raise ValueError("negative minimum notional")
         if _number(tick) < 0:
             raise ValueError("negative price tick")
         active = _flag(row.get("is_active", True)) and _crypto_contract(venue, row)
@@ -334,6 +410,8 @@ class _Contract:
                 and row.get("status", "trading") == "trading"
                 and not _flag(row.get("in_delisting", False))
             )
+        elif venue == "bitget":
+            active = active and bitget_active(row)
         elif venue in {"binance", "bybit"}:
             active = (
                 active
@@ -356,6 +434,7 @@ class _Contract:
             venue == "gate" and _gate_decimal(row),
             _limit_notional(row),
             str(_first(row, "groupId", "feeGroup", default="")),
+            notional,
         )
 
     @property
@@ -377,6 +456,16 @@ class _Contract:
         if maximum is not None and size > maximum:
             raise ValueError(f"{self.native} quantity above maximum contract size")
         return size
+
+    def check_notional(self, size: Decimal, price: Decimal, reducing: bool) -> None:
+        value = size * self.unit * price / self.price_factor
+        if (
+            self.max_limit_notional_usd is not None
+            and value > self.max_limit_notional_usd
+        ):
+            raise ValueError("rounded limit notional above maximum")
+        if not reducing and value < self.min_notional:
+            raise ValueError("rounded order notional below minimum")
 
     def stop_size(self, qty: Any) -> Decimal:
         size = self.size(qty, market=True)
@@ -654,6 +743,18 @@ def _strategy(
     }
 
 
+def _check_wire(venue: str, wire: str) -> None:
+    pattern = {
+        "binance": r"[A-Za-z0-9._:/-]{1,36}",
+        "gate": r"t-[A-Za-z0-9_.-]{1,28}",
+        "bybit": r"[A-Za-z0-9_-]{1,36}",
+        "okx": r"[A-Za-z0-9]{1,32}",
+        "bitget": r"[A-Za-z0-9_.-]{1,64}",
+    }[venue]
+    if not isinstance(wire, str) or not re.fullmatch(pattern, wire):
+        raise ValueError(f"invalid persisted client identity for {venue}")
+
+
 def wire_client_oid(venue: str, logical_oid: str) -> str:
     """Deterministic exchange identity, including Gate's required text prefix."""
     venue = _venue(venue)
@@ -715,19 +816,41 @@ def _validate_stop(trigger: str, order_type: str) -> None:
         raise ValueError("only mark-price market protection is supported")
 
 
-class _Trading(ABC):
+class _Catalog:
     venue: str
 
-    def _init_contracts(self, contracts: Contracts | None) -> None:
+    def _load_catalog(self, contracts: Contracts | None) -> None:
         self._contracts: dict[str, _Contract] = {}
         self._native: dict[str, _Contract] = {}
         instruments: Mapping[str, Mapping[str, Any] | _Instrument]
         if isinstance(contracts, Mapping):
             instruments = contracts
         else:
-            instruments = {meta.symbol: meta for meta in contracts or ()}
-            if contracts and len(instruments) != len(contracts):
-                raise ValueError("ambiguous canonical symbol")
+            indexed: dict[str, Mapping[str, Any] | _Instrument] = {}
+            for meta in contracts or ():
+                if isinstance(meta, Mapping):
+                    if self.venue != "bitget":
+                        raise ValueError(
+                            "raw contract lists are only supported for Bitget"
+                        )
+                    key = str(
+                        _first(
+                            meta,
+                            "canonical_symbol",
+                            "symbol",
+                            "venue_symbol",
+                            "instId",
+                            default="",
+                        )
+                    )
+                    if not key:
+                        raise ValueError("Bitget contract list row is missing symbol")
+                else:
+                    key = meta.symbol
+                if key in indexed:
+                    raise ValueError("ambiguous canonical symbol")
+                indexed[key] = meta
+            instruments = indexed
         for key, meta in instruments.items():
             row: Mapping[str, Any]
             if isinstance(meta, Mapping):
@@ -743,6 +866,7 @@ class _Trading(ABC):
                     "qty_step": meta.qty_step,
                     "tick_size": meta.tick_size,
                     "min_order_qty": meta.min_qty,
+                    "min_notional": getattr(meta, "min_notional", 0),
                     "is_active": meta.is_active,
                 }
                 if self.venue == "gate":
@@ -800,6 +924,11 @@ class _Trading(ABC):
                 else:
                     raise ValueError("ambiguous Binance instrument metadata")
             self._contracts[c.symbol] = self._native[c.native] = c
+
+
+class _Trading(_Catalog, ABC):
+    def _init_contracts(self, contracts: Contracts | None) -> None:
+        self._load_catalog(contracts)
         self._symbols: dict[tuple[str, str], set[str]] = {}
         self._original: dict[str, str] = {}
         self._wire_by_logical: dict[str, str] = {}
@@ -808,8 +937,11 @@ class _Trading(ABC):
         self._trigger_intents: dict[tuple[str, str], _Order] = {}
         self._anonymous_triggers: dict[_Order, str] = {}
         self._configured: set[str] = set()
+        self._configured_legs: set[tuple[str, str | None]] = set()
         self._dual = False
-        self._held_modes: dict[tuple[str, str], str] = {}
+        self._mode_known = False
+        self._held_qty: dict[tuple[str, str], Decimal] = {}
+        self._held_modes: dict[tuple[str, str], set[str]] = {}
         self._hedge_qty: dict[tuple[str, str], Decimal] = {}
         self._owned_stops: dict[tuple[str, str], str] = {}
 
@@ -839,10 +971,9 @@ class _Trading(ABC):
                 logical, wire = item, self.wire_client_oid(item)
             else:
                 logical, wire = item
-            if not logical or not wire or not re.fullmatch(r"[A-Za-z0-9_-]+", wire):
+            if not isinstance(logical, str) or not logical:
                 raise ValueError("invalid persisted client identity")
-            if self.venue == "gate" and not wire.startswith("t-"):
-                raise ValueError("invalid Gate wire identity")
+            _check_wire(self.venue, wire)
             if (
                 original.setdefault(wire, logical) != logical
                 or forward.setdefault(logical, wire) != wire
@@ -864,7 +995,10 @@ class _Trading(ABC):
         if found:
             return found
         # A holdings read may reveal a new symbol. It is never an entry grid.
-        return _Contract.parse(self.venue, key, {})
+        fallback: Mapping[str, Any] = (
+            {"symbolStatus": "normal"} if self.venue == "bitget" else {}
+        )
+        return _Contract.parse(self.venue, key, fallback)
 
     def _remember(self, c: _Contract, order_id: str, client: str) -> None:
         for key in (("order", order_id), ("client", client)):
@@ -997,6 +1131,7 @@ class _Trading(ABC):
         c = self._contract(symbol)
         response = self._leverage(c, _fmt(lev), pos_side)
         self._configured.add(c.symbol)
+        self._configured_legs.add((c.symbol, pos_side if self._dual else None))
         return response
 
     def quantize_margin_amount(self, amount: Decimal | float) -> Decimal:
@@ -1032,7 +1167,7 @@ class _Trading(ABC):
         self,
         *,
         symbol: str,
-        qty: float,
+        qty: float | Decimal,
         side: str,
         order_type: str = "market",
         pos_side: str | None = None,
@@ -1040,9 +1175,9 @@ class _Trading(ABC):
         close_only: bool = False,
         client_oid: str | None = None,
         margin_mode: str | None = None,
-        price: float | None = None,
+        price: float | Decimal | None = None,
         time_in_force: str | None = None,
-        stop_loss: float | None = None,
+        stop_loss: float | Decimal | None = None,
         sl_trigger_by: str = MARK_PRICE_TRIGGER,
         sl_order_type: str = "market",
         category: str = UTA_CATEGORY,
@@ -1067,32 +1202,53 @@ class _Trading(ABC):
         c = self._contract(symbol)
         size = c.stop_size(qty) if conditional else c.size(qty, market=kind != "limit")
         limit = c.price(price, side) if kind == "limit" else None
-        if limit is not None and c.max_limit_notional_usd is not None:
-            if size * c.unit * limit / c.price_factor > c.max_limit_notional_usd:
-                raise ValueError("rounded limit notional above maximum")
         reducing = (
             reduce_only
             or conditional
             or (pos_side is not None and (side == "buy") != (pos_side == "long"))
         )
+        if limit is not None:
+            c.check_notional(size, limit, reducing)
         leg = "long" if (side == "buy") != reducing else "short"
         if pos_side and pos_side != leg:
             raise ValueError("reduce-only side conflicts with position")
-        held_mode = self._held_modes.get((c.symbol, leg))
+        held_modes = self._held_modes.get((c.symbol, leg), set())
+        held_mode = next(iter(held_modes)) if len(held_modes) == 1 else None
+        if reducing and len(held_modes) > 1:
+            raise ValueError("ambiguous held position margin mode")
         mode = margin_mode or (held_mode if reducing else None) or "isolated"
         if mode == "crossed":
             mode = "cross"
-        # Hedge orders close by side and leg. Only a verified position can
-        # substitute for the explicit reduce-only flag on a cross exit.
-        hedge_exit = (
-            self._dual
-            and self.venue in {"binance", "bybit", "okx"}
-            and pos_side == leg
-            and reducing
-            and held_mode == "cross"
-            and size * c.unit <= self._hedge_qty.get((c.symbol, leg), Decimal(0))
+        # A net account has one shared margin mode across both directions.
+        net_cross = not self._dual and any(
+            "cross" in self._held_modes.get((c.symbol, side_key), set())
+            for side_key in ("long", "short")
         )
-        if mode != "isolated" and not (mode == "cross" and (reduce_only or hedge_exit)):
+        if net_cross and (
+            not reducing
+            or held_mode != "cross"
+            or size * c.unit > self._held_qty[c.symbol, leg]
+        ):
+            raise ValueError(
+                "cannot increase or reverse non-isolated cross exposure on an inactive or held contract"
+            )
+        if mode == "cross":
+            if self._dual:
+                # Binance and OKX suppress reduceOnly in hedge mode. Even an
+                # explicit close must fit the positively identified held leg.
+                if not (
+                    reducing
+                    and pos_side == leg
+                    and held_mode == "cross"
+                    and size * c.unit
+                    <= self._hedge_qty.get((c.symbol, leg), Decimal(0))
+                ):
+                    raise ValueError(
+                        "expected isolated order or a bounded held cross leg exit"
+                    )
+            elif not (reduce_only or conditional):
+                raise ValueError("expected isolated USDT futures")
+        elif mode != "isolated":
             raise ValueError("expected isolated USDT futures")
         if not reducing and (not c.active or held_mode == "cross"):
             raise ValueError(
@@ -1109,6 +1265,7 @@ class _Trading(ABC):
             stop = c.price(stop_loss if stop_loss is not None else price, trigger_side)
         wire = self.wire_client_oid(client_oid or "")
         if client_oid:
+            _check_wire(self.venue, wire)
             if self._original.setdefault(wire, client_oid) != client_oid:
                 raise ValueError("client ID collision")
             self._wire_by_logical[client_oid] = wire
@@ -1146,11 +1303,11 @@ class _Trading(ABC):
         self,
         *,
         symbol: str,
-        qty: float,
+        qty: float | Decimal,
         pos_side: str = "long",
         hold_mode: str | None = None,
         order_type: str = "market",
-        price: float | None = None,
+        price: float | Decimal | None = None,
         client_oid: str | None = None,
         category: str = UTA_CATEGORY,
     ) -> Row:
@@ -1161,17 +1318,31 @@ class _Trading(ABC):
             "hedge_mode",
         }:
             raise ValueError("invalid close direction or mode")
-        return self.place_order(
-            symbol=symbol,
-            qty=qty,
-            side="sell" if pos_side == "long" else "buy",
-            pos_side=pos_side,
-            reduce_only=True,
-            order_type=order_type,
-            price=price,
-            client_oid=client_oid,
-            category=category,
-        )
+        requested_mode = self._dual
+        if hold_mode is not None:
+            hedge = hold_mode == "hedge_mode"
+            if (self._mode_known and self._dual != hedge) or (
+                hedge
+                and (self.venue == "gate" or isinstance(self, DryRunVenueTradingClient))
+            ):
+                raise ValueError("close conflicts with position mode")
+            requested_mode = hedge
+        previous_mode = self._dual
+        self._dual = requested_mode
+        try:
+            return self.place_order(
+                symbol=symbol,
+                qty=qty,
+                side="sell" if pos_side == "long" else "buy",
+                pos_side=pos_side,
+                reduce_only=True,
+                order_type=order_type,
+                price=price,
+                client_oid=client_oid,
+                category=category,
+            )
+        finally:
+            self._dual = previous_mode
 
     @abstractmethod
     def _lookup(
@@ -1201,6 +1372,8 @@ class _Trading(ABC):
             )
         ):
             raise ValueError("unexpected client order identity")
+        if isinstance(self, (BinancePrivateClient, GatePrivateClient)):
+            return self._read_protection(row)
         return row
 
     def cancel_order(
@@ -1298,7 +1471,10 @@ class _Trading(ABC):
         client = row.get("clientOid") or ""
         known = self._owned_stops.get((row["symbol"], row["orderId"]))
         if known is not None:
-            return not client or client == known
+            return (not client or client == known) and (
+                not row.get("wireClientOid")
+                or row["wireClientOid"] == self.wire_client_oid(known)
+            )
         if not client or client not in self._registered:
             return False
         symbols = self._registered_symbols.get(client)
@@ -1307,8 +1483,15 @@ class _Trading(ABC):
             or row["wireClientOid"] == self.wire_client_oid(client)
         )
 
-    @staticmethod
-    def _matches_trigger(order: _Order, stop: Row) -> bool:
+    def _matches_trigger(self, order: _Order, stop: Row) -> bool:
+        if isinstance(self, OKXPrivateClient):
+            leg = "short" if order.side == "buy" else "long"
+            if stop.get("tdMode") != order.margin_mode or stop.get(
+                "positionSide"
+            ) not in {"net", leg}:
+                return False
+            if self._mode_known and (stop["positionSide"] != "net") != self._dual:
+                return False
         c = order.contract
         key = "takeProfit" if order.take_profit else "stopLoss"
         return bool(
@@ -1346,6 +1529,10 @@ class _Trading(ABC):
                 raise ValueError(
                     "stop already terminal, reconcile exposure before replacement"
                 )
+            if self.venue == "bybit":
+                # A restored ID carries no creation timestamp. The 24h
+                # cancellation horizon cannot prove this ID was never used.
+                raise ValueError("incomplete Bybit history for restored stop identity")
         return None
 
     def _place_trigger(
@@ -1380,7 +1567,12 @@ class _Trading(ABC):
                 raise ValueError("previous stop submission is still unconfirmed")
         self._authorize()
         self._trigger_intents[key] = order
-        ack = self._trigger(order)
+        try:
+            ack = self._trigger(order)
+        except ValueError:
+            if isinstance(self, DryRunVenueTradingClient):
+                self._trigger_intents.pop(key, None)
+            raise
         oid = ack.get("orderId")
         if not oid or (ack.get("clientOid") and ack["clientOid"] != logical):
             raise ValueError("missing or conflicting strategy acknowledgement")
@@ -1496,7 +1688,9 @@ class _Protection:
     entry: _Order
     size: Decimal = Decimal(0)
     stop_id: str = ""
-    previous: str = ""
+    predecessors: set[str] = field(default_factory=set)
+    attempted_clients: set[str] = field(default_factory=set)
+    needs_reconcile: bool = False
     recovering: bool = False
 
 
@@ -1534,6 +1728,8 @@ class _Private(_Trading):
         self._now = now_seconds
         self._init_contracts(contracts)
         self._protection: dict[tuple[str, str], _Protection] = {}
+        self._entry_ids: dict[tuple[str, str], str] = {}
+        self._entry_clients: dict[tuple[str, str], str] = {}
         self._entry_intents: dict[tuple[str, str], _Order] = {}
         self._attached: dict[tuple[str, str], tuple[Decimal, str]] = {}
 
@@ -1666,9 +1862,14 @@ class _Private(_Trading):
 
     def current_positions(self) -> list[Row]:
         positions = [r for r in self._positions(False) if _number(r["total"])]
-        self._held_modes = {
-            (r["symbol"], r["posSide"]): r["marginMode"] for r in positions
+        self._held_qty = {
+            (r["symbol"], r["posSide"]): _number(r["total"]) for r in positions
         }
+        self._held_modes = {}
+        for r in positions:
+            self._held_modes.setdefault((r["symbol"], r["posSide"]), set()).add(
+                str(r["marginMode"])
+            )
         self._hedge_qty = {
             (r["symbol"], r["posSide"]): _number(r["total"])
             for r in positions
@@ -1741,10 +1942,42 @@ class _Private(_Trading):
         key = c.symbol, client_oid
         if self._entry_intents.get(key, entry) != entry:
             raise ValueError("conflicting entry protection intent")
+        if order_id:
+            self._validate_parent(c.symbol, str(order_id), wire)
         self.register_client_oid_map({client_oid: wire}, symbol=c.symbol)
         self._entry_intents[key] = entry
         if order_id:
-            self._remember(c, order_id, client_oid)
+            self._bind_parent(c.symbol, str(order_id), wire)
+            self._remember(c, str(order_id), client_oid)
+
+    def _validate_parent(self, symbol: str, oid: str, wire: str) -> None:
+        if self._entry_clients.get((symbol, oid), wire) != wire or (
+            wire and self._entry_ids.get((symbol, wire), oid) != oid
+        ):
+            raise ValueError("conflicting protective entry identity")
+
+    def _bind_parent(self, symbol: str, oid: str, wire: str) -> None:
+        self._validate_parent(symbol, oid, wire)
+        if wire:
+            self._entry_clients[symbol, oid] = wire
+            self._entry_ids[symbol, wire] = oid
+
+    def _check_detail(
+        self, c: _Contract | None, oid: str, client: str, raw: Row
+    ) -> None:
+        native, id_field, wire_field = {
+            "gate": ("contract", "id", "text"),
+            "binance": ("symbol", "orderId", "clientOrderId"),
+            "okx": ("instId", "ordId", "clOrdId"),
+            "bybit": ("symbol", "orderId", "orderLinkId"),
+        }[self.venue]
+        actual = str(raw.get(id_field) or "")
+        wire = str(raw.get(wire_field) or "")
+        if not actual or (oid and oid != actual) or (c and c.native != raw.get(native)):
+            raise ValueError("unexpected order detail identity")
+        if client and wire != client:
+            raise ValueError("unexpected client order identity")
+        self._validate_parent(self._contract(raw[native]).symbol, actual, wire)
 
     def _protect(self, order: _Order, ack: Row, executed: Decimal | None) -> Row:
         if order.stop is None:
@@ -1756,6 +1989,7 @@ class _Private(_Trading):
                 self.venue, "entry", "unconfirmed", "cannot bind stop to entry"
             )
         key = order.contract.symbol, ack["orderId"]
+        self._bind_parent(*key, order.client)
         self._protection[key] = _Protection(order)
         if executed is None:
             try:
@@ -1803,11 +2037,12 @@ class _Private(_Trading):
             )
             if not restored:
                 return row
-            obligation = self._protection[key] = _Protection(restored, recovering=True)
+            obligation = _Protection(restored, recovering=True)
         entry = obligation.entry
         c = entry.contract
         if (
             row["side"] != entry.side
+            or ("qty" in row and _number(row["qty"]) != entry.size * c.unit)
             or row.get("reduceOnly")
             or (
                 entry.client
@@ -1818,6 +2053,8 @@ class _Private(_Trading):
             )
         ):
             raise ValueError("protective entry identity mismatch")
+        self._bind_parent(*key, entry.client)
+        self._protection[key] = obligation
         qty = _number(row["cumExecQty"])
         row["protection_pending"] = True
         if not qty:
@@ -1839,6 +2076,7 @@ class _Private(_Trading):
                 _stop_client(self.venue, *key, _fmt(size)),
                 entry.stop,
             )
+            obligation.attempted_clients.add(trigger.client)
             if size > obligation.size:
                 # Replace only after confirming the larger stop. A missing readback
                 # must never cause a second submission for the same cumulative fill.
@@ -1846,19 +2084,49 @@ class _Private(_Trading):
                     trigger, verify=False, recovering=obligation.recovering
                 )
                 obligation.recovering = False
-                obligation.previous, obligation.stop_id = (
-                    obligation.stop_id,
-                    result["orderId"],
-                )
+                if obligation.stop_id:
+                    if obligation.stop_id == result["orderId"]:
+                        raise ValueError("replacement stop reused live identity")
+                    obligation.predecessors.add(obligation.stop_id)
+                obligation.stop_id = result["orderId"]
                 obligation.size = size
             stop = self._confirmed_trigger(trigger, obligation.stop_id)
             if stop is None:
                 raise ValueError("standalone stop readback unconfirmed")
-            if obligation.previous and obligation.previous != obligation.stop_id:
-                self.cancel_strategy_order(
-                    order_id=obligation.previous, symbol=c.symbol
+            if obligation.predecessors or obligation.needs_reconcile:
+                snapshot = self._strategies()
+                possible = {
+                    r["orderId"]
+                    for r in snapshot
+                    if r["symbol"] == c.symbol
+                    and r["orderId"] != obligation.stop_id
+                    and r.get("wireClientOid") in obligation.attempted_clients
+                }
+                for stop in snapshot:
+                    if stop["orderId"] in possible:
+                        self._owned_stops[stop["symbol"], stop["orderId"]] = stop[
+                            "clientOid"
+                        ]
+                obligation.predecessors.update(possible)
+                for old_id in sorted(obligation.predecessors):
+                    self.cancel_strategy_order(order_id=old_id, symbol=c.symbol)
+                snapshot = self._strategies()
+                if any(
+                    r["symbol"] == c.symbol and r["orderId"] in obligation.predecessors
+                    for r in snapshot
+                ):
+                    raise ValueError("superseded protective stop still live")
+                obligation.predecessors.clear()
+                obligation.needs_reconcile = False
+                stop = _one(
+                    [
+                        r
+                        for r in snapshot
+                        if r["orderId"] == obligation.stop_id
+                        and self._owned(r)
+                        and self._matches_trigger(trigger, r)
+                    ]
                 )
-                obligation.previous = ""
             row.update({k: stop[k] for k in ("stopLoss", "slTriggerBy", "slOrderType")})
             row["stopOrderId"] = obligation.stop_id
             row["protection_pending"] = False
@@ -1871,6 +2139,7 @@ class _Private(_Trading):
             TimeoutError,
         ) as exc:
             # Return the confirmed exposure so the executor can emergency-close it.
+            obligation.needs_reconcile = True
             row["protection_error"] = str(exc)
         return row
 
@@ -1923,10 +2192,9 @@ class _Private(_Trading):
 def _historical_stop(
     stop: Row, success: bool, updated: Any, created: Any, child_id: Any
 ) -> Row:
-    triggered = success and stop["strategyType"] == "stop_loss" and stop["reduceOnly"]
     return {
         **stop,
-        "status": "success" if triggered else "cancelled",
+        "status": "success" if success else "cancelled",
         "orderStatus": "triggered" if success else "cancelled",
         "updatedTime": updated,
         "createdTime": created,
@@ -1954,7 +2222,10 @@ class BinancePrivateClient(_Private):
         supported = _flag(raw.get("canTrade", True)) and not _flag(
             raw.get("multiAssetsMargin", False)
         )
-        info = _account(uid, writable=supported)
+        # canTrade describes the account. The futures balance endpoint does
+        # not attest that the calling API key has trading permission.
+        info = _account(uid)
+        info["isolatedMarginSupported"] = supported
         if raw.get("totalMarginBalance") is not None and "availableBalance" in raw:
             info.update(
                 _balances(
@@ -1983,6 +2254,7 @@ class BinancePrivateClient(_Private):
         self._dual = _flag(
             self._request("GET", "/fapi/v1/positionSide/dual")["dualSidePosition"]
         )
+        self._mode_known = True
         return _mode(self._dual)
 
     def _positions(self, settings: bool) -> list[Row]:
@@ -2026,6 +2298,10 @@ class BinancePrivateClient(_Private):
         )
 
     def _margin(self, c: _Contract, delta: Decimal, side: str | None) -> Any:
+        if not self._mode_known:
+            self.hold_mode()
+        if self._dual and side not in {"long", "short"}:
+            raise ValueError("Binance hedge margin adjustment requires a position side")
         return self._request(
             "POST",
             "/fapi/v1/positionMargin",
@@ -2083,18 +2359,43 @@ class BinancePrivateClient(_Private):
         )
         return self._protect(order, ack, executed)
 
-    def _trade_pages(self, c: _Contract, order_id: Any) -> list[Row]:
-        params: Row = {"symbol": c.native, "orderId": order_id, "limit": 1000}
+    def _trade_pages(self, c: _Contract, row: Row) -> list[Row]:
+        base: Row = {"symbol": c.native, "orderId": row["orderId"], "limit": 1000}
         trades: list[Row] = []
+        created, updated = row.get("time"), row.get("updateTime")
+        if created and updated:
+            # The default trade horizon is seven days. Cover the whole order
+            # lifetime, including GTC fills well before the last update.
+            for lo, hi in self._history_windows(int(created), int(updated)):
+                page = _rows(
+                    self._request(
+                        "GET",
+                        "/fapi/v1/userTrades",
+                        params={**base, "startTime": lo, "endTime": hi},
+                    )
+                )
+                if len(page) >= 1000:
+                    break
+                trades.extend(page)
+            else:
+                return trades
+        # A saturated time window can contain 1000+ fills in one millisecond.
+        # Restart at the lowest trade ID without mixing time and ID selectors.
+        cursor = 0
+        trades.clear()
         while True:
-            page = _rows(self._request("GET", "/fapi/v1/userTrades", params=params))
+            page = _rows(
+                self._request(
+                    "GET", "/fapi/v1/userTrades", params={**base, "fromId": cursor}
+                )
+            )
             trades.extend(page)
             if len(page) < 1000:
                 return trades
             next_id = max(int(t["id"]) for t in page) + 1
-            if next_id <= params.get("fromId", 0):
+            if next_id <= cursor:
                 raise ValueError("non-advancing Binance execution ID")
-            params = {**params, "fromId": next_id}
+            cursor = next_id
 
     def _normalize(self, row: Row, *, fees: bool = True) -> Row:
         c = self._contract(row["symbol"])
@@ -2102,7 +2403,7 @@ class BinancePrivateClient(_Private):
         details = (
             _fee_evidence(
                 lambda: _trade_fees(
-                    self._trade_pages(c, row["orderId"]),
+                    self._trade_pages(c, row),
                     str(row["orderId"]),
                     filled,
                     amount="commission",
@@ -2154,7 +2455,8 @@ class BinancePrivateClient(_Private):
         )
         if cancel:
             return self._ack(c, row["orderId"], row.get("clientOrderId", client))
-        return self._read_protection(self._normalize(row))
+        self._check_detail(c, oid, client, row)
+        return self._normalize(row)
 
     def _orders(
         self,
@@ -2191,7 +2493,9 @@ class BinancePrivateClient(_Private):
         identity = "algoId" if resource == "allAlgoOrders" else "orderId"
         records: dict[str, Row] = {}
         for lo, hi in self._history_windows(start, end):
-            cursor: int | None = None
+            # Without a lower ID bound Binance returns the *newest* page.
+            # Start at the first possible positive ID even for dense timestamps.
+            cursor = 1
             while True:
                 params: Row = {
                     "symbol": c.native,
@@ -2199,8 +2503,7 @@ class BinancePrivateClient(_Private):
                     "endTime": hi,
                     "limit": count,
                 }
-                if cursor is not None:
-                    params[identity] = cursor
+                params[identity] = cursor
                 page = _rows(
                     self._request("GET", "/fapi/v1/" + resource, params=params)
                 )
@@ -2213,7 +2516,7 @@ class BinancePrivateClient(_Private):
                 if len(page) < count:
                     break
                 next_id = max(int(row[identity]) for row in page) + 1
-                if cursor is not None and next_id <= cursor:
+                if next_id <= cursor:
                     raise ValueError("non-advancing Binance history ID")
                 cursor = next_id
         return list(records.values())
@@ -2302,17 +2605,57 @@ _GATE = "/futures/usdt"
 class GatePrivateClient(_Private):
     venue = "gate"
 
+    _account_margin: str | None = None
+    _position_mode: str | None = None
+    _user_id: str | None = None
+
     def _authorize(self) -> None:
         super()._authorize()
-        if self._dual:
+        if self._dual or self._position_mode not in {None, "single"}:
             raise ValueError("Gate isolated execution requires one-way mode")
 
     def _wallet(self) -> Row:
-        return dict(self._request("GET", _GATE + "/accounts"))
+        wallet = dict(self._request("GET", _GATE + "/accounts"))
+        margin = {
+            "0": "classic",
+            "1": "multi_currency",
+            "2": "portfolio",
+            "3": "single_currency",
+        }.get(str(wallet.get("margin_mode", "0")), "unknown")
+        dual = _flag(wallet["in_dual_mode"]) if "in_dual_mode" in wallet else None
+        mode = (
+            wallet.get("position_mode")
+            or {True: "dual", False: "single", None: "unknown"}[dual]
+        )
+        if mode not in {"dual", "dual_plus", "single"} or (
+            dual is not None and mode != "dual_plus" and dual != (mode == "dual")
+        ):
+            mode = "unknown"
+        self._account_margin = margin
+        self._position_mode = mode
+        self._mode_known = mode != "unknown"
+        self._dual = mode == "dual"
+        return wallet
 
     def account_info(self) -> Row:
         wallet = self._wallet()
-        return {**_account(wallet.get("user")), **self._assets(wallet)}
+        detail = self._request("GET", "/account/detail")
+        uid = str(detail.get("user_id") or "").strip()
+        if not uid.isascii() or not uid.isdigit() or int(uid) <= 0:
+            raise ValueError("Gate account has no stable identifier")
+        if any(
+            v not in (None, "") and str(v) != uid
+            for v in (self._user_id, wallet.get("user"), wallet.get("user_id"))
+        ):
+            raise ValueError("conflicting Gate account identifiers")
+        self._user_id = uid
+        return {
+            **_account(uid, mode=self._account_margin or "unknown"),
+            **self._assets(wallet),
+            "positionMode": self._position_mode,
+            "isolatedMarginSupported": self._account_margin == "classic"
+            and self._position_mode == "single",
+        }
 
     @staticmethod
     def _assets(wallet: Row) -> Row:
@@ -2325,7 +2668,11 @@ class GatePrivateClient(_Private):
         return self._assets(self._wallet())
 
     def hold_mode(self) -> str:
-        self._dual = _flag(self._wallet()["in_dual_mode"])
+        self._wallet()
+        if self._position_mode == "dual_plus":
+            return "split"
+        if not self._mode_known:
+            raise ValueError("unknown or conflicting Gate position mode")
         return _mode(self._dual)
 
     def _positions(self, settings: bool) -> list[Row]:
@@ -2381,6 +2728,8 @@ class GatePrivateClient(_Private):
         return _rates(row["maker_fee"], row["taker_fee"])
 
     def _submit(self, order: _Order) -> Row:
+        if not order.reduce and self._account_margin not in {None, "classic"}:
+            raise ValueError("unsupported Gate account margin mode")
         if order.stop and order.price and order.tif != "ioc":
             raise ValueError("standalone stops require market or IOC entry")
         data: Row = {
@@ -2414,17 +2763,20 @@ class GatePrivateClient(_Private):
             raise ValueError("invalid Gate contract count")
         status = row["status"]
         if status == "finished":
-            status = "filled" if filled == abs(size) else "cancelled"
+            reason = row.get("finish_as")
+            status = (
+                "filled"
+                if (reason == "filled" or (not reason and size and filled == abs(size)))
+                else "cancelled"
+            )
 
         def load_fees() -> _Fees:
             if row.get("fee") not in (None, ""):
                 evidence = _Fees()
                 evidence.add_gate(row)
                 return evidence
-            trades = self._request(
-                "GET",
-                _GATE + "/my_trades",
-                params={"contract": c.native, "order": row["id"], "limit": 1000},
+            trades = self._pages(
+                "/my_trades", {"contract": c.native, "order": row["id"], "limit": 1000}
             )
             return _trade_fees(
                 _rows(trades),
@@ -2440,7 +2792,7 @@ class GatePrivateClient(_Private):
         details = _fee_evidence(load_fees) if fees and filled else _Fees()
         if fees and filled and not details.details:
             details.add_gate(row)
-        return self._order(
+        result = self._order(
             c,
             row["id"],
             row.get("text"),
@@ -2456,19 +2808,53 @@ class GatePrivateClient(_Private):
             updated=_gate_ms(row, "finish_time", "update_time", "create_time"),
         )
 
+        if not size:
+            # Zero is a close-all sentinel, with no signed direction or fill size.
+            auto_size = row.get("auto_size")
+            leg = (
+                {"close_short": "short", "close_long": "long"}.get(auto_size)
+                if isinstance(auto_size, str)
+                else None
+            )
+            result.update(
+                closeAll=True,
+                reduceOnly=True,
+                posSide=leg,
+                side={"short": "buy", "long": "sell"}.get(leg or ""),
+                execution_pending=status == "filled",
+            )
+        return result
+
     def _lookup(
         self, c: _Contract | None, oid: str, client: str, *, cancel: bool
     ) -> Row:
         key = oid or client
-        if not re.fullmatch(r"[A-Za-z0-9_-]+", key):
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", key):
             raise ValueError("invalid Gate order ID")
-        row = self._request("DELETE" if cancel else "GET", f"{_GATE}/orders/{key}")
         if cancel:
-            return {
-                "orderId": str(row["id"]),
-                "clientOid": self._client_id(row.get("text")),
-            }
-        return self._read_protection(self._normalize(row))
+            # DELETE has no symbol parameter. Resolve a cold order or mutable
+            # text to its immutable exchange ID before changing anything.
+            if client or (
+                c and c.symbol not in self._symbols.get(("order", oid), set())
+            ):
+                target = self._request("GET", f"{_GATE}/orders/{key}")
+                self._check_detail(c, oid, client, target)
+                c = self._contract(target["contract"])
+                oid = str(target["id"])
+                client = str(target.get("text") or "")
+            if not oid.isdigit():
+                raise ValueError("invalid Gate cancellation identity")
+            row = self._request("DELETE", f"{_GATE}/orders/{oid}")
+            if (
+                str(row.get("id")) != oid
+                or (c and row.get("contract", c.native) != c.native)
+                or (client and row.get("text", client) != client)
+            ):
+                raise ValueError("conflicting Gate cancellation acknowledgement")
+            return {"orderId": oid, "clientOid": self._client_id(row.get("text"))}
+        row = self._request("GET", f"{_GATE}/orders/{key}")
+        self._check_detail(c, oid, client, row)
+        return self._normalize(row)
 
     def _orders(
         self,
@@ -2550,6 +2936,12 @@ class GatePrivateClient(_Private):
             _GATE + "/price_orders",
             body={"initial": initial, "trigger": trigger},
         )
+        initial_ack = row.get("initial") or {}
+        if (
+            initial_ack.get("contract", order.contract.native) != order.contract.native
+            or initial_ack.get("text", order.client) != order.client
+        ):
+            raise ValueError("conflicting Gate strategy acknowledgement")
         return self._ack(order.contract, row["id"], order.client, strategy=True)
 
     def _price_order(self, row: Row, *, historical: bool = False) -> Row:
@@ -2616,7 +3008,17 @@ class GatePrivateClient(_Private):
         seconds = int(trigger.get("expiration") or 0)
         expires = created + seconds * 1000 if created and seconds else None
         now = time.time() if self._now is None else self._now
-        expiring = bool(expires and expires <= (now + 86400) * 1000)
+        expiring = bool(
+            seconds
+            and (
+                seconds <= 86400
+                or not created
+                or created <= 0
+                or created > now * 1000
+                or not expires
+                or expires <= (now + 86400) * 1000
+            )
+        )
         stop.update(
             wireClientOid=initial.get("text"),
             close=close,
@@ -2650,17 +3052,40 @@ class GatePrivateClient(_Private):
         rows = self._pages(
             "/price_orders", {"status": "finished", "limit": min(100, limit)}
         )
-        return [
-            _historical_stop(
+        history = []
+        for r in rows:
+            if contract_filter and r["initial"]["contract"] != contract_filter.native:
+                continue
+            updated = _gate_ms(r, "finish_time", "update_time")
+            if not _in_window(updated, start, end):
+                continue
+            success = r.get("finish_as") == "succeeded"
+            stop = _historical_stop(
                 self._price_order(r, historical=True),
-                r.get("finish_as") == "succeeded",
-                _gate_ms(r, "finish_time", "update_time"),
+                success,
+                updated,
                 _gate_ms(r, "create_time"),
                 r.get("trade_id"),
             )
-            for r in rows
-            if _in_window(_gate_ms(r, "finish_time", "update_time"), start, end)
-        ]
+            if success and stop["closeAll"]:
+                stop["execution_pending"] = True
+                if stop["executeOrderId"]:
+                    child = self._lookup(
+                        self._contract(stop["symbol"]),
+                        stop["executeOrderId"],
+                        "",
+                        cancel=False,
+                    )
+                    if child["side"] != stop["side"] or not child["reduceOnly"]:
+                        raise ValueError("conflicting Gate close-all execution")
+                    if _number(child["cumExecQty"]) > 0:
+                        stop.update(
+                            qty=child["qty"],
+                            cumExecQty=child["cumExecQty"],
+                            execution_pending=False,
+                        )
+            history.append(stop)
+        return history
 
     def position_history(
         self,
@@ -2717,9 +3142,27 @@ class BybitPrivateClient(_Private):
         for lo, hi in self._history_windows(
             params.get("startTime"), params.get("endTime")
         ):
-            for row in self._list_pages(
-                path, {**params, "startTime": lo, "endTime": hi}
-            ):
+            query = {**params, "startTime": lo, "endTime": hi}
+            rows = self._list_pages(path, query)
+            # The default history excludes unfilled cancellations. Filtering
+            # for them alone would in turn omit partial executions.
+            now = int((time.time() if self._now is None else self._now) * 1000)
+            recent = max(now - 86_400_000, lo or 0)
+            until = min(now, hi if hi is not None else now)
+            if recent <= until:
+                terminal = self._list_pages(
+                    path,
+                    {
+                        **query,
+                        "orderStatus": "Cancelled,Rejected,Deactivated",
+                        "startTime": recent,
+                        "endTime": until,
+                    },
+                )
+                if len(terminal) >= 10000:
+                    raise ValueError("incomplete Bybit terminal order history")
+                rows.extend(terminal)
+            for row in rows:
                 if not row["symbol"].endswith("USDT"):
                     continue
                 key = row["symbol"], str(row["orderId"])
@@ -2836,6 +3279,7 @@ class BybitPrivateClient(_Private):
             raise ValueError("mixed Bybit position modes are unsupported")
         self._position_modes = modes
         self._dual = any(modes.values())
+        self._mode_known = bool(modes)
 
     def _verify_mode(self, native: str) -> None:
         if native not in self._position_modes:
@@ -2849,16 +3293,26 @@ class BybitPrivateClient(_Private):
         self._record_modes(rows)
         if not rows:
             self._verify_mode(next(iter(self._native), "BTCUSDT"))
+        self._mode_known = True
         return _mode(self._dual)
 
     def _positions(self, settings: bool) -> list[Row]:
         rows = self._raw_positions()
         if settings:
-            held = {r["symbol"] for r in rows}
-            for symbol in sorted(self._configured):
-                native = self._contract(symbol).native
-                if native not in held:
-                    rows.extend(self._list("position/list", {"symbol": native}))
+            seen = {(r["symbol"], int(r["positionIdx"])) for r in rows}
+            missing = {
+                self._contract(sym).native
+                for sym, leg in self._configured_legs
+                if (self._contract(sym).native, self._index(leg)) not in seen
+            }
+            for native in sorted(missing):
+                for raw in self._list("position/list", {"symbol": native}):
+                    if raw["symbol"] != native:
+                        raise ValueError("unexpected Bybit leverage instrument")
+                    key = (native, int(raw["positionIdx"]))
+                    if key not in seen:
+                        rows.append(raw)
+                        seen.add(key)
         self._record_modes(rows)
         # tradeMode=0 is also returned by isolated UTA 2.0 accounts.
         if self._unified_isolated is None and rows:
@@ -2943,6 +3397,8 @@ class BybitPrivateClient(_Private):
         return _rates(row["makerFeeRate"], row["takerFeeRate"])
 
     def _create(self, order: _Order, *, conditional: bool) -> Row:
+        if order.stop and not conditional and not order.client:
+            raise ValueError("protected Bybit entry requires client_oid")
         if not order.reduce:
             if self._unified_isolated is None:
                 self._account_mode()
@@ -2997,6 +3453,18 @@ class BybitPrivateClient(_Private):
             strategy=conditional,
         )
         if order.stop and not conditional:
+            if (
+                not ack["orderId"]
+                or row.get("orderLinkId", order.client) != order.client
+            ):
+                raise VenueAPIError(
+                    self.venue,
+                    "entry",
+                    "unconfirmed",
+                    "missing or conflicting Bybit parent",
+                )
+            self._bind_parent(order.contract.symbol, ack["orderId"], order.client)
+            ack["protection_pending"] = True
             self._attached[order.contract.symbol, ack["orderId"]] = (
                 order.stop,
                 order.client,
@@ -3141,7 +3609,9 @@ class BybitPrivateClient(_Private):
         rows = self._list("order/realtime", params) or self._list(
             "order/history", params
         )
-        return self._normalize(_one(rows))
+        raw = _one(rows)
+        self._check_detail(c, oid, client, raw)
+        return self._normalize(raw)
 
     def _orders(
         self,
@@ -3267,6 +3737,14 @@ class BybitPrivateClient(_Private):
                 raw.get("createdTime"),
                 raw["orderId"] if triggered else None,
             )
+            state = raw["orderStatus"]
+            if state in {"New", "Untriggered", "PartiallyFilled"}:
+                state_label = _status(state, executed)
+                stop.update(
+                    status=state_label, orderStatus=state_label, executeOrderId=""
+                )
+            elif not triggered and _status(state, executed) != "cancelled":
+                stop.update(status="unknown", orderStatus="unknown")
             if executed:
                 fill = self._normalize(
                     {
@@ -3334,8 +3812,12 @@ class OKXPrivateClient(_Private):
         cfg = self._config()
         return _account(
             cfg["uid"],
-            writable="trade" in cfg.get("perm", "trade").split(",")
-            and cfg.get("acctLv") != "4",
+            writable=(
+                "trade" in cfg["perm"].split(",")
+                and str(cfg.get("acctLv")) in {"2", "3"}
+            )
+            if cfg.get("perm")
+            else None,
         )
 
     def account_assets(self) -> Row:
@@ -3354,6 +3836,7 @@ class OKXPrivateClient(_Private):
         if mode not in {"net_mode", "long_short_mode"}:
             raise ValueError("unknown OKX position mode")
         self._dual = mode == "long_short_mode"
+        self._mode_known = True
         return _mode(self._dual)
 
     def _positions(self, settings: bool) -> list[Row]:
@@ -3386,8 +3869,12 @@ class OKXPrivateClient(_Private):
     def account_settings(self) -> Row:
         settings = super().account_settings()
         rows = settings["symbolConfigList"]
-        held = {r["symbol"] for r in rows}
-        for symbol in sorted(self._configured - held):
+        held = {
+            (r["symbol"], r["configSide"])
+            for r in rows
+            if r["marginMode"] == "isolated"
+        }
+        for symbol in sorted({key[0] for key in self._configured_legs - held}):
             c = self._contract(symbol)
             configs = self._request(
                 "GET",
@@ -3395,7 +3882,13 @@ class OKXPrivateClient(_Private):
                 params={"instId": c.native, "mgnMode": "isolated"},
             )
             for item in _rows(configs):
-                if item["instId"] == c.native:
+                key = (symbol, item.get("posSide") if self._dual else None)
+                if (
+                    item["instId"] == c.native
+                    and item["mgnMode"] == "isolated"
+                    and key not in held
+                ):
+                    held.add(key)
                     rows.append(
                         {
                             "symbol": symbol,
@@ -3571,6 +4064,14 @@ class OKXPrivateClient(_Private):
             algos = [{**row, "state": row.get("algoState")}]
         if expected or algos:
             result["protection_pending"] = True
+        # A net stop and a hedge stop can have identical economics. Require
+        # both raw position scopes, including margin, before reporting coverage.
+        position = row.get("posSide")
+        if row.get("tdMode") != "isolated" or position not in {
+            "net",
+            result["posSide"],
+        }:
+            return
         if expected and not algos:
             algos = [{"attachAlgoClOrdId": expected[1], "slTriggerPx": expected[0]}]
         for algo in algos:
@@ -3632,7 +4133,9 @@ class OKXPrivateClient(_Private):
                 if (
                     not self._valid_algo(child)
                     or child.get("ordType", "conditional") != "conditional"
-                    or child.get("posSide") not in {None, "", "net", result["posSide"]}
+                    or child.get("posSide") != position
+                    or child.get("tdMode") != row["tdMode"]
+                    or (live_id and str(child["algoId"]) != live_id)
                 ):
                     break
                 stop = self._algo(child, "conditional")
@@ -3659,9 +4162,9 @@ class OKXPrivateClient(_Private):
         if cancel:
             row = _one(self._request("POST", "/api/v5/trade/cancel-order", body=params))
             return self._ack(c, row["ordId"], row.get("clOrdId", client))
-        return self._normalize(
-            _one(self._request("GET", "/api/v5/trade/order", params=params))
-        )
+        raw = _one(self._request("GET", "/api/v5/trade/order", params=params))
+        self._check_detail(c, oid, client, raw)
+        return self._normalize(raw)
 
     def _pending(self, path: str, params: Row, id_key: str) -> list[Row]:
         rows: list[Row] = []
@@ -3692,7 +4195,10 @@ class OKXPrivateClient(_Private):
         else:
             params.update(begin=start, end=end, limit=min(100, limit))
             now = int((time.time() if self._now is None else self._now) * 1000)
-            archive = start is not None and start < now - 7 * 86400000
+            archive = any(
+                bound is not None and bound < now - 7 * 86400000
+                for bound in (start, end)
+            )
             endpoint = "orders-history-archive" if archive else "orders-history"
             rows = self._pending(f"/api/v5/trade/{endpoint}", params, "ordId")
         return [
@@ -3762,7 +4268,20 @@ class OKXPrivateClient(_Private):
             or (row.get("posSide"), side) in {("long", "sell"), ("short", "buy")},
         )
 
-        result["wireClientOid"] = row.get("algoClOrdId")
+        position = row.get("posSide")
+        result.update(
+            wireClientOid=row.get("algoClOrdId"),
+            tdMode=row.get("tdMode"),
+            marginMode=row.get("tdMode"),
+            positionSide=position,
+            holdMode={
+                "net": "one_way_mode",
+                "short": "hedge_mode",
+                "long": "hedge_mode",
+            }.get(position if isinstance(position, str) else ""),
+        )
+        if position in {"long", "short"}:
+            result["posSide"] = position
         return result
 
     def _strategies(self) -> list[Row]:
@@ -3778,7 +4297,22 @@ class OKXPrivateClient(_Private):
                     continue
                 if not self._valid_algo(row):
                     raise ValueError("invalid OKX pending strategy state")
-                results.append(self._algo(row, row.get("ordType") or kind))
+                stop = self._algo(row, row.get("ordType") or kind)
+                if stop["reduceOnly"]:
+                    leg = "short" if stop["side"] == "buy" else "long"
+                    modes = self._held_modes.get((stop["symbol"], leg), {"isolated"})
+                    side = leg if self._dual else "net"
+                    if (
+                        len(modes) != 1
+                        or stop.get("tdMode") not in modes
+                        or stop.get("positionSide") != side
+                    ):
+                        stop.update(
+                            protection_pending=True,
+                            orderStatus="unverified",
+                            slOrderType="unverified",
+                        )
+                results.append(stop)
         return _unique_orders(results)
 
     def _historical_strategies(
@@ -3788,16 +4322,21 @@ class OKXPrivateClient(_Private):
         limit: int,
         contract_filter: _Contract | None = None,
     ) -> list[Row]:
-        rows = self._pending(
-            "/api/v5/trade/orders-algo-history",
-            {
-                "ordType": "conditional",
-                "state": "effective",
-                "instType": "SWAP",
-                "limit": min(100, limit),
-            },
-            "algoId",
-        )
+        rows = [
+            row
+            for state in ("effective", "canceled", "order_failed")
+            for row in self._pending(
+                "/api/v5/trade/orders-algo-history",
+                {
+                    "ordType": "conditional",
+                    "state": state,
+                    "instId": contract_filter.native if contract_filter else None,
+                    "instType": "SWAP",
+                    "limit": min(100, limit),
+                },
+                "algoId",
+            )
+        ]
         return [
             _historical_stop(
                 self._algo(r, "conditional"),
@@ -3869,6 +4408,7 @@ class _Leg:
     qty: Decimal
     entry: Decimal
     margin: Decimal
+    generation: str = ""
 
 
 # User rebate schedules as fractions of traded notional. Live fee lookups
@@ -3911,7 +4451,24 @@ class DryRunVenueTradingClient(_Trading):
             items = (
                 contracts.items()
                 if isinstance(contracts, Mapping)
-                else ((meta.symbol, meta) for meta in contracts or ())
+                else (
+                    (
+                        str(
+                            _first(
+                                meta,
+                                "canonical_symbol",
+                                "symbol",
+                                "venue_symbol",
+                                "instId",
+                                default="",
+                            )
+                        )
+                        if isinstance(meta, Mapping)
+                        else meta.symbol,
+                        meta,
+                    )
+                    for meta in contracts or ()
+                )
             )
             for key, meta in items:
                 if not key.isascii():
@@ -3989,6 +4546,17 @@ class DryRunVenueTradingClient(_Trading):
 
     def restore_checkpoint(self, checkpoint: Mapping[str, Any]) -> None:
         """Restore the last mark without firing orders. Apply fresh books afterwards."""
+        # Build detached indexes too. A corrupt snapshot must leave every
+        # reservation, position and receipt in the running book intact.
+        candidate = copy(self)
+        candidate._init_contracts(None)
+        candidate._contracts = dict(self._contracts)
+        candidate._native = dict(self._native)
+        candidate._synthetic_ticks = set(self._synthetic_ticks)
+        candidate._restore(checkpoint)
+        self.__dict__.update(candidate.__dict__)
+
+    def _restore(self, checkpoint: Mapping[str, Any]) -> None:
         data = json.loads(json.dumps(dict(checkpoint), default=str, allow_nan=False))
         if data["venue"] != self.venue:
             raise ValueError("paper checkpoint belongs to another venue")
@@ -4004,6 +4572,7 @@ class DryRunVenueTradingClient(_Trading):
                 "maximum",
                 "market_maximum",
                 "max_limit_notional_usd",
+                "min_notional",
             ):
                 if raw.get(field_name) is not None:
                     raw[field_name] = _number(raw[field_name])
@@ -4017,15 +4586,37 @@ class DryRunVenueTradingClient(_Trading):
         self._synthetic_ticks.update(data.get("synthetic_ticks", []))
         self._balance = _number(data["balance"])
         self._maker, self._taker = _number(data["maker"]), _number(data["taker"])
-        self._serial = int(data["serial"])
+        self._serial = data["serial"]
+        if type(self._serial) is not int or self._serial < 0:
+            raise ValueError("invalid paper receipt counter")
+        issued: set[str] = set()
+        for oid, row in [
+            *data["receipts"].items(),
+            *data["stops"].items(),
+            *((s["orderId"], s) for s in data["stop_history"]),
+        ]:
+            match = re.fullmatch(r"paper([1-9][0-9]*)", oid)
+            if (
+                not match
+                or int(match[1]) > self._serial
+                or oid != row["orderId"]
+                or oid in issued
+            ):
+                raise ValueError("inconsistent paper receipt identity or serial")
+            issued.add(oid)
         self._levels = {s: _positive(v, "leverage") for s, v in data["levels"].items()}
         self._books = {
             s: (_positive(b, "bid"), _positive(a, "ask"))
             for s, (b, a) in data["books"].items()
         }
+        if any(b > a for b, a in self._books.values()):
+            raise ValueError("crossed paper checkpoint book")
         self._legs = {
             s: _Leg(
-                _number(v["qty"]), _positive(v["entry"], "entry"), _number(v["margin"])
+                _number(v["qty"]),
+                _positive(v["entry"], "entry"),
+                _number(v["margin"]),
+                str(v.get("generation") or ""),
             )
             for s, v in data["legs"].items()
         }
@@ -4034,26 +4625,100 @@ class DryRunVenueTradingClient(_Trading):
             data["stops"],
             data["stop_history"],
         )
-        self._resting.clear()
+        self._resting = {}
+        if set(data["resting"]) != {
+            oid for oid, r in self._receipts.items() if r["orderStatus"] == "live"
+        }:
+            raise ValueError("inconsistent paper reservations")
         for oid, fields in data["resting"].items():
             fields["contract"] = self._contracts[fields["contract"]]
             for name in ("size", "price", "stop"):
                 if fields[name] is not None:
                     fields[name] = _number(fields[name])
-            self._resting[oid] = _Order(**fields)
-        self._original.clear()
-        self._wire_by_logical.clear()
-        self._registered.clear()
-        self._registered_symbols.clear()
-        self._symbols.clear()
-        self._trigger_intents.clear()
-        self._anonymous_triggers.clear()
+            order = _Order(**fields)
+            receipt = self._receipts[oid]
+            if (
+                order.contract.symbol != receipt["symbol"]
+                or order.side != receipt["side"]
+                or order.reduce != receipt["reduceOnly"]
+                or order.size * order.contract.unit != _number(receipt["qty"])
+                or order.price
+                != _number(receipt["price"]) * order.contract.price_factor
+                or order.client != receipt["wireClientOid"]
+            ):
+                raise ValueError("resting paper order conflicts with receipt")
+            self._resting[oid] = order
         self.register_client_oid_map(data["client_oids"])
         for oid, row in self._receipts.items():
             self._remember(self._contract(row["symbol"]), oid, row["clientOid"])
+        for sym, leg in self._legs.items():
+            # Old snapshots have no lifecycle field. They can be upgraded
+            # only when the opening receipt is unambiguous.
+            if not leg.generation:
+                entries = [
+                    oid
+                    for oid, r in self._receipts.items()
+                    if r["symbol"] == sym
+                    and not r["reduceOnly"]
+                    and r["orderStatus"] == "filled"
+                ]
+                if len(entries) != 1:
+                    raise ValueError("ambiguous legacy paper position")
+                leg.generation = entries[0]
+            opening = self._receipts.get(leg.generation)
+            if (
+                not opening
+                or opening["symbol"] != sym
+                or opening["reduceOnly"]
+                or opening["orderStatus"] != "filled"
+                or not leg.qty
+                or (opening["side"] == "buy") != (leg.qty > 0)
+            ):
+                raise ValueError("invalid paper position generation")
+        seen: set[tuple[str, str]] = set()
+        for stop in [*self._stops.values(), *self._stop_history]:
+            logical = stop["clientOid"]
+            wire = stop.setdefault("wireClientOid", self.wire_client_oid(logical))
+            key = (stop["symbol"], wire)
+            if key in seen or wire != self.wire_client_oid(logical):
+                raise ValueError("conflicting paper stop identity")
+            seen.add(key)
+            self.register_client_oid_map({logical: wire})
+            if stop["orderId"] in self._stops:
+                held = self._legs.get(stop["symbol"])
+                if (
+                    not held
+                    or (held.qty < 0) != (stop["side"] == "buy")
+                    or stop.setdefault("positionId", held.generation) != held.generation
+                ):
+                    raise ValueError("stale paper stop")
         self._owned_stops = {
             (s["symbol"], oid): s["clientOid"] for oid, s in self._stops.items()
         }
+
+    def _bind_legacy_generations(self) -> None:
+        """Upgrade positions restored by the legacy CLI's three-field ledger."""
+        for symbol, leg in self._legs.items():
+            if leg.generation:
+                continue
+            entries = sorted(
+                (
+                    (int(match[1]), oid)
+                    for oid, row in self._receipts.items()
+                    if row.get("symbol") == symbol
+                    and row.get("orderStatus") == "filled"
+                    and not row.get("reduceOnly")
+                    and ((row.get("side") == "buy") == (leg.qty > 0))
+                    and (match := re.fullmatch(r"paper([1-9][0-9]*)", oid))
+                )
+            )
+            eligible = [oid for _, oid in entries]
+            if not eligible:
+                raise ValueError("cannot bind legacy paper position lifecycle")
+            leg.generation = eligible[-1]
+            for stop in self._stops.values():
+                if stop.get("symbol") == symbol and not stop.get("positionId"):
+                    stop["positionId"] = leg.generation
 
     def apply_orderbook(self, orderbook: Mapping[str, tuple[float, float]]) -> None:
         for symbol, (bid, ask) in orderbook.items():
@@ -4064,16 +4729,26 @@ class DryRunVenueTradingClient(_Trading):
         return None
 
     def _next(self) -> str:
+        oid = f"paper{self._serial + 1}"
+        if (
+            oid in self._receipts
+            or oid in self._stops
+            or any(r["orderId"] == oid for r in self._stop_history)
+        ):
+            raise ValueError("duplicate paper order ID")
         self._serial += 1
-        return f"paper{self._serial}"
+        return oid
 
     def set_book(self, symbol: str, bid: float, ask: float) -> None:
+        self._bind_legacy_generations()
         bid_price, ask_price = _positive(bid, "bid"), _positive(ask, "ask")
         if bid_price > ask_price:
             raise ValueError("crossed paper book")
         tick = Decimal(1).scaleb(min(-8, bid_price.adjusted() - 10))
         if symbol.upper() not in self._contracts and symbol.upper() not in self._native:
             grid = {"tick_size": tick, "qty_step": "1e-12", "min_order_qty": "1e-12"}
+            if self.venue == "bitget":
+                grid["symbolStatus"] = "normal"
             c = _Contract.parse(self.venue, symbol, grid)
             self._contracts[c.symbol] = self._native[c.native] = c
             self._synthetic_ticks.add(c.symbol)
@@ -4100,6 +4775,7 @@ class DryRunVenueTradingClient(_Trading):
         if best_bid > best_ask:
             raise ValueError("crossed paper book")
         self._books[c.symbol] = best_bid, best_ask
+        errors: list[ValueError] = []
         for oid, order in list(self._resting.items()):
             if (
                 oid in self._resting
@@ -4107,7 +4783,10 @@ class DryRunVenueTradingClient(_Trading):
                 and order.price
                 and self._marketable(order)
             ):
-                self._fill_resting(oid, order, order.price / c.price_factor)
+                try:
+                    self._fill_resting(oid, order)
+                except ValueError as exc:
+                    errors.append(exc)
         for oid, stop in list(self._stops.items()):
             if oid not in self._stops or stop["symbol"] != c.symbol:
                 continue
@@ -4120,17 +4799,22 @@ class DryRunVenueTradingClient(_Trading):
                 else self._mark(c.symbol) <= trigger
             ):
                 leg = self._legs.get(c.symbol)
-                if leg and (leg.qty < 0) == (stop["side"] == "buy"):
+                if (
+                    leg
+                    and leg.generation == stop["positionId"]
+                    and (leg.qty < 0) == (stop["side"] == "buy")
+                ):
                     self._stops.pop(oid)
                     try:
                         ack = self.close_position(
                             symbol=c.symbol,
-                            qty=float(min(abs(leg.qty), _number(stop["qty"]))),
+                            qty=min(abs(leg.qty), _number(stop["qty"])),
                             pos_side=stop["posSide"],
                         )
-                    except ValueError:
+                    except ValueError as exc:
                         self._stops[oid] = stop
-                        raise
+                        errors.append(exc)
+                        continue
                     self._stop_history.append(
                         _historical_stop(
                             stop,
@@ -4143,19 +4827,25 @@ class DryRunVenueTradingClient(_Trading):
                 else:
                     self._cancel_trigger(c, oid)
 
-    def _fill_resting(self, oid: str, order: _Order, price: Decimal) -> None:
+        if errors:
+            raise errors[0]
+
+    def _fill_resting(self, oid: str, order: _Order) -> None:
         del self._resting[oid]  # Release exactly this order's reservation.
         try:
+            price = (
+                _positive(order.price, "resting limit") / order.contract.price_factor
+            )
             self._fill(oid, order, price, self._maker)
         except ValueError:
             self._receipts[oid]["orderStatus"] = "cancelled"
             raise
 
     def simulate_maker_fills(self) -> None:
-        """Price synthetic CLI fills at mid so an unchanged book earns no spread."""
+        """Model a touch at each resting limit, using its exact reservation."""
         for oid, order in list(self._resting.items()):
             if oid in self._resting and order.tif == "post_only":
-                self._fill_resting(oid, order, self._mark(order.contract.symbol))
+                self._fill_resting(oid, order)
 
     def _mark(self, symbol: str) -> Decimal:
         bid, ask = self._books[symbol]
@@ -4168,7 +4858,7 @@ class DryRunVenueTradingClient(_Trading):
         return _rates(self._maker, self._taker)
 
     def account_info(self) -> Row:
-        return _account("paper-" + self.venue)
+        return _account("paper-" + self.venue, writable=True)
 
     def _reservation(self, order: _Order, leverage: Decimal | None = None) -> Decimal:
         if order.reduce:
@@ -4265,10 +4955,34 @@ class DryRunVenueTradingClient(_Trading):
         price = order.price / order.contract.price_factor
         return price >= ask if order.side == "buy" else price <= bid
 
+    def _check_stop(self, order: _Order) -> None:
+        if order.stop is None:
+            return
+        c = order.contract
+        side = order.side if order.reduce else order.opposite
+        above = (side == "buy") != order.take_profit
+        mark = self._mark(c.symbol) * c.price_factor
+        if mark >= order.stop if above else mark <= order.stop:
+            raise ValueError("paper trigger already crossed at current mark")
+
+    def _check_reduction(self, order: _Order) -> None:
+        leg = self._legs.get(order.contract.symbol)
+        if (
+            not leg
+            or (leg.qty < 0) != (order.side == "buy")
+            or order.size * order.contract.unit > abs(leg.qty)
+        ):
+            raise ValueError(
+                "paper reduce-only order would increase or reverse exposure"
+            )
+
     def _submit(self, order: _Order) -> Row:
         c = order.contract
         if c.symbol not in self._books:
             raise ValueError(f"missing paper quote for {c.symbol}")
+        self._check_stop(order)
+        if order.reduce:
+            self._check_reduction(order)
         if order.client and any(
             r["symbol"] == c.symbol and r["clientOid"] == self._client_id(order.client)
             for r in self._receipts.values()
@@ -4302,6 +5016,13 @@ class DryRunVenueTradingClient(_Trading):
 
     def _fill(self, oid: str, order: _Order, price: Decimal, rate: Decimal) -> None:
         c = order.contract
+        self._check_stop(order)
+        if c.size(order.size * c.unit, market=order.price is None) != order.size:
+            raise ValueError("invalid paper execution size")
+        if order.price is not None:
+            c.check_notional(order.size, order.price, order.reduce)
+        if not order.reduce and order.size * c.unit * price < c.min_notional:
+            raise ValueError("paper fill notional below minimum")
         qty = order.size * c.unit * (1 if order.side == "buy" else -1)
         leg = self._legs.get(c.symbol)
         fee = abs(qty) * price * rate
@@ -4318,10 +5039,14 @@ class DryRunVenueTradingClient(_Trading):
                 for stop_id, stop_row in list(self._stops.items()):
                     if stop_row["symbol"] == c.symbol:
                         self._cancel_trigger(c, stop_id)
-                for resting_id, resting in list(self._resting.items()):
-                    if resting.contract == c and resting.reduce:
-                        del self._resting[resting_id]
-                        self._receipts[resting_id]["orderStatus"] = "cancelled"
+            for resting_id, resting in list(self._resting.items()):
+                if (
+                    resting.contract == c
+                    and resting.reduce
+                    and resting.size * c.unit > abs(leg.qty)
+                ):
+                    del self._resting[resting_id]
+                    self._receipts[resting_id]["orderStatus"] = "cancelled"
         else:
             if leg and leg.qty * qty < 0:
                 raise ValueError("close paper position before reversal")
@@ -4333,7 +5058,7 @@ class DryRunVenueTradingClient(_Trading):
                 leg.qty += qty
                 leg.margin += margin
             else:
-                self._legs[c.symbol] = _Leg(qty, price, margin)
+                self._legs[c.symbol] = _Leg(qty, price, margin, oid)
         self._balance -= fee
         now = int(time.time() * 1000)
         row = self._order(
@@ -4374,7 +5099,7 @@ class DryRunVenueTradingClient(_Trading):
             if not self._resting.pop(row["orderId"], None):
                 raise ValueError("paper order already terminal")
             row["orderStatus"] = "cancelled"
-        return dict(row)
+        return deepcopy(row)
 
     def _orders(
         self,
@@ -4385,7 +5110,7 @@ class DryRunVenueTradingClient(_Trading):
         limit: int,
     ) -> list[Row]:
         return [
-            dict(r)
+            deepcopy(r)
             for r in reversed(self._receipts.values())
             if (not c or r["symbol"] == c.symbol)
             and (r["orderStatus"] == "live") == pending
@@ -4393,7 +5118,17 @@ class DryRunVenueTradingClient(_Trading):
             and (end is None or end >= r["createdTime"])
         ]
 
+    def _recover_trigger(self, order: _Order) -> Row | None:
+        if any(
+            r["symbol"] == order.contract.symbol and r["wireClientOid"] == order.client
+            for r in self._stop_history
+        ):
+            raise ValueError("paper stop already terminal")
+        return super()._recover_trigger(order)
+
     def _trigger(self, order: _Order) -> Row:
+        self._check_reduction(order)
+        self._check_stop(order)
         oid = self._next()
         row = _strategy(
             order.contract,
@@ -4404,12 +5139,16 @@ class DryRunVenueTradingClient(_Trading):
             order.stop,
             loss=not order.take_profit,
         )
-        row["createdTime"] = int(time.time() * 1000)
+        row.update(
+            createdTime=int(time.time() * 1000),
+            wireClientOid=order.client,
+            positionId=self._legs[order.contract.symbol].generation,
+        )
         self._stops[oid] = row
-        return dict(row)
+        return deepcopy(row)
 
     def _strategies(self) -> list[Row]:
-        return [dict(r) for r in self._stops.values()]
+        return deepcopy(list(self._stops.values()))
 
     def _cancel_trigger(self, c: _Contract, oid: str) -> Row:
         row = self._stops.pop(oid)
@@ -4418,7 +5157,7 @@ class DryRunVenueTradingClient(_Trading):
                 row, False, int(time.time() * 1000), row["createdTime"], None
             )
         )
-        return row
+        return deepcopy(row)
 
     def strategy_order_history(
         self,
@@ -4428,13 +5167,334 @@ class DryRunVenueTradingClient(_Trading):
         limit: int = 100,
     ) -> list[Row]:
         return [
-            dict(r)
+            deepcopy(r)
             for r in self._stop_history
             if _in_window(r["updatedTime"], start_time_ms, end_time_ms)
         ]
 
 
-class _BitgetAdapter(BitgetPrivateClient):
+class _BitgetAdapter(BitgetPrivateClient, _Catalog):
+    """Base-unit facade. The legacy CLI still instantiates the native UTA class."""
+
+    venue = "bitget"
+    _quantities = frozenset(
+        {
+            "total",
+            "available",
+            "frozen",
+            "locked",
+            "qty",
+            "size",
+            "positionQty",
+            "orderQty",
+            "origQty",
+            "cumExecQty",
+            "execQty",
+            "filledQty",
+            "leavesQty",
+            "baseVolume",
+            "openQty",
+            "closeQty",
+            "quantityMultiplier",
+            "slQty",
+            "tpQty",
+        }
+    )
+    _prices = frozenset(
+        {
+            "price",
+            "avgPrice",
+            "entryPrice",
+            "openPrice",
+            "closePrice",
+            "markPrice",
+            "liquidationPrice",
+            "breakEvenPrice",
+            "openAvgPrice",
+            "closeAvgPrice",
+            "stopLoss",
+            "takeProfit",
+            "triggerPrice",
+            "slTriggerPrice",
+            "tpTriggerPrice",
+            "slLimitPrice",
+            "tpLimitPrice",
+            "slOrderPrice",
+            "tpOrderPrice",
+            "execPrice",
+            "executePrice",
+            "orderPrice",
+            "fillPrice",
+            "priceMultiplier",
+        }
+    )
+
+    def __init__(
+        self,
+        credentials: BitgetCredentials,
+        *,
+        contracts: Contracts | None,
+        **kwargs: Any,
+    ) -> None:
+        super().__init__(credentials, **kwargs)
+        self._load_catalog(contracts)
+        self._strategy_symbols: dict[tuple[str, str], set[str]] = {}
+
+    def _authorize(self) -> None:
+        pass
+
+    def account_info(self) -> Row:
+        info = super().account_info()
+        grants = info.get("permissions")
+        rights = {str(r).lower() for r in grants} if isinstance(grants, list) else set()
+        if not (
+            info.get("permType") == "read_and_write"
+            and (
+                "uta_trade" in rights or {"futures_order", "futures_position"} <= rights
+            )
+            and not any(s.startswith("copy_futures_") for s in rights)
+        ):
+            info.update(
+                permissionsKnown=bool(rights),
+                permType="read_only"
+                if rights or info.get("permType") == "read_only"
+                else "unknown",
+            )
+            if not rights:
+                info["permissions"] = None
+        return info
+
+    def _contract(self, symbol: str) -> _Contract:
+        if not symbol or not symbol.isascii():
+            raise ValueError("invalid Bitget symbol")
+        c = self._native.get(symbol.upper()) or self._contracts.get(symbol.upper())
+        if c is None or (c.unit != 1 and (not c.step or not c.tick)):
+            raise ValueError(
+                f"missing or incomplete Bitget contract metadata for {symbol}"
+            )
+        return c
+
+    def _base_row(self, raw: Row, expected: _Contract | None = None) -> Row:
+        native = raw.get("symbol")
+        c = self._native.get(str(native)) if native else expected
+        if (
+            c is None
+            or (expected and c != expected)
+            or raw.get("category", UTA_CATEGORY) != UTA_CATEGORY
+        ):
+            raise ValueError("unknown or conflicting Bitget instrument")
+        self._contract(c.native)
+        result = {**raw, "symbol": c.symbol}
+        for key in self._quantities.intersection(raw):
+            if raw[key] not in (None, ""):
+                result[key] = _fmt(_number(raw[key]) * c.unit)
+        for key in self._prices.intersection(raw):
+            if raw[key] not in (None, ""):
+                result[key] = c.base_price(raw[key])
+        return result
+
+    def _cursor_all(
+        self, path: str, *, params: Mapping[str, Any], max_pages: int = 20
+    ) -> list[Row]:
+        # All paginated UTA views pass here once, including each history window.
+        if params.get("category") != UTA_CATEGORY:
+            raise ValueError("expected USDT futures")
+        query = dict(params)
+        c = self._contract(query["symbol"]) if query.get("symbol") else None
+        if c:
+            query["symbol"] = c.native
+        rows = [
+            self._base_row(r, c)
+            for r in super()._cursor_all(path, params=query, max_pages=max_pages)
+        ]
+        if path.endswith("/unfilled-strategy-orders"):
+            for r in rows:
+                for field_name in ("orderId", "clientOid"):
+                    if r.get(field_name):
+                        self._strategy_symbols.setdefault(
+                            (field_name, str(r[field_name])), set()
+                        ).add(r["symbol"])
+        return rows
+
+    def order_info(
+        self,
+        *,
+        order_id: str | None = None,
+        client_oid: str | None = None,
+        symbol: str | None = None,
+    ) -> Row:
+        c = self._contract(symbol) if symbol else None
+        raw = super().order_info(order_id=order_id, client_oid=client_oid)
+        if not raw.get("symbol"):
+            raise ValueError("Bitget order detail is missing native symbol identity")
+        if (order_id and str(raw.get("orderId")) != order_id) or (
+            client_oid and raw.get("clientOid") != client_oid
+        ):
+            raise ValueError("unexpected Bitget order identity")
+        return self._base_row(raw, c)
+
+    order_detail = order_info
+    open_orders = BitgetPrivateClient.unfilled_orders
+
+    def account_settings(self) -> Row:
+        settings = super().account_settings()
+        if "symbolConfigList" in settings:
+            settings["symbolConfigList"] = [
+                self._base_row(r) for r in _rows(settings["symbolConfigList"])
+            ]
+        return settings
+
+    def fee_rate(self, *, symbol: str = "BTCUSDT", category: str = UTA_CATEGORY) -> Row:
+        return super().fee_rate(symbol=self._contract(symbol).native, category=category)
+
+    def set_leverage(self, symbol: str, leverage: int | float, **kwargs: Any) -> Any:
+        self._authorize()
+        return super().set_leverage(self._contract(symbol).native, leverage, **kwargs)
+
+    def set_margin(self, symbol: str, amount: float, **kwargs: Any) -> Any:
+        self._authorize()
+        return super().set_margin(self._contract(symbol).native, amount, **kwargs)
+
+    def place_order(
+        self,
+        *,
+        symbol: str,
+        qty: Decimal | str | int | float,
+        side: str,
+        order_type: str = "market",
+        pos_side: str | None = None,
+        reduce_only: bool = False,
+        client_oid: str | None = None,
+        margin_mode: str | None = None,
+        price: Decimal | str | int | float | None = None,
+        time_in_force: str | None = None,
+        stop_loss: Decimal | str | int | float | None = None,
+        sl_trigger_by: str = MARK_PRICE_TRIGGER,
+        sl_order_type: str = "market",
+        category: str = UTA_CATEGORY,
+        **kwargs: Any,
+    ) -> Row:
+        self._authorize()
+        c = self._contract(symbol)
+        if set(kwargs) - {"close_only"}:
+            raise TypeError("unexpected Bitget order options")
+        close_only = kwargs.get("close_only", False)
+        if (
+            category != UTA_CATEGORY
+            or side not in {"buy", "sell"}
+            or order_type not in {"limit", "market"}
+            or pos_side not in {None, "long", "short"}
+        ):
+            raise ValueError("invalid Bitget futures order")
+        if type(reduce_only) is not bool or type(close_only) is not bool:
+            raise ValueError("expected boolean reduction flags")
+        reduce_only = reduce_only or close_only
+        leg = "short" if side == "buy" else "long"
+        if reduce_only and pos_side and pos_side != leg:
+            raise ValueError("conflicting close direction")
+        reducing = reduce_only or pos_side == leg
+        if not reducing and not c.active:
+            raise ValueError("cannot open inactive Bitget contract")
+        size = c.size(qty, market=order_type == "market")
+        if size * c.unit != _number(qty) or not c.tick:
+            raise ValueError(
+                "Bitget order requires exact executable lots and a price grid"
+            )
+        if not c.active:
+            held = _one(
+                [
+                    r
+                    for r in self.current_positions(symbol=c.symbol)
+                    if _first(r, "posSide", "holdSide") == leg
+                ]
+            )
+            if size * c.unit > _positive(held.get("total"), "held quantity"):
+                raise ValueError("Bitget close exceeds held leg")
+        # Serialize the quantized Decimals directly. Legacy UTA formatters may
+        # round through float, which can lose executable lots.
+        body: Row = dict(
+            category=category,
+            symbol=c.native,
+            qty=_fmt(size),
+            side=side,
+            orderType=order_type,
+        )
+        if pos_side:
+            body["posSide"] = pos_side
+        elif reduce_only:
+            body["reduceOnly"] = "yes"
+        if margin_mode is not None:
+            body["marginMode"] = margin_mode
+        if order_type == "limit":
+            limit = c.price(price, side)
+            c.check_notional(size, limit, reducing)
+            body["price"] = _fmt(limit)
+        if time_in_force is not None:
+            if time_in_force.lower() not in {"gtc", "ioc", "fok", "post_only", "rpi"}:
+                raise ValueError("invalid time in force")
+            body["timeInForce"] = time_in_force.lower()
+        if stop_loss is not None:
+            if reducing:
+                raise ValueError("cannot attach stop to reduction")
+            _validate_stop(sl_trigger_by, sl_order_type)
+            body.update(
+                stopLoss=_fmt(c.price(stop_loss, "buy" if side == "sell" else "sell")),
+                slTriggerBy=sl_trigger_by,
+                slOrderType=sl_order_type,
+            )
+        if client_oid:
+            _check_wire(self.venue, client_oid)
+            body["clientOid"] = client_oid
+        ack = self._request("POST", "/api/v3/trade/place-order", body=body)
+        if (
+            not isinstance(ack, dict)
+            or not ack.get("orderId")
+            or (client_oid and ack.get("clientOid", client_oid) != client_oid)
+        ):
+            raise BitgetAPIError("unconfirmed Bitget order identity")
+        return self._base_row(ack, c)
+
+    def modify_strategy_order(
+        self,
+        *,
+        order_id: str | None = None,
+        client_oid: str | None = None,
+        qty: Decimal | str | int | float | None = None,
+        stop_loss: Decimal | str | int | float | None = None,
+        sl_trigger_by: str = MARK_PRICE_TRIGGER,
+        sl_order_type: str = "market",
+        **kwargs: Any,
+    ) -> Row:
+        self._authorize()
+        if set(kwargs) - {"symbol"}:
+            raise TypeError("unexpected Bitget strategy options")
+        symbol = kwargs.get("symbol")
+        if bool(order_id) == bool(client_oid) or (qty is None and stop_loss is None):
+            raise ValueError("expected one strategy identity and an amendment")
+        _validate_stop(sl_trigger_by, sl_order_type)
+        key = ("orderId", order_id) if order_id else ("clientOid", str(client_oid))
+        if key not in self._strategy_symbols:
+            self.unfilled_strategy_orders()
+        symbols = self._strategy_symbols.get(key, set())
+        if len(symbols) != 1 or (
+            symbol and self._contract(symbol).symbol not in symbols
+        ):
+            raise ValueError("unverified Bitget strategy instrument")
+        c = self._contract(next(iter(symbols)))
+        body: Row = {key[0]: key[1]}
+        if qty is not None:
+            body["qty"] = _fmt(c.stop_size(qty))
+        if stop_loss is not None:
+            raw = _positive(stop_loss, "stop_loss") * c.price_factor
+            if not c.tick or raw % c.tick:
+                raise ValueError("off-grid Bitget stop")
+            body.update(
+                stopLoss=_fmt(raw), slTriggerBy=sl_trigger_by, slOrderType=sl_order_type
+            )
+        return self._base_row(
+            self._request("POST", "/api/v3/trade/modify-strategy-order", body=body), c
+        )
+
     @staticmethod
     def wire_client_oid(logical_oid: str) -> str:
         return logical_oid
@@ -4442,6 +5502,9 @@ class _BitgetAdapter(BitgetPrivateClient):
 
 class _GuardedBitget(_BitgetAdapter):
     """Keep the existing UTA implementation and guard its single transport."""
+
+    def _authorize(self) -> None:
+        _require_live(False)
 
     def _request(
         self,
@@ -4505,6 +5568,7 @@ def create_live_trading_client(
         cls = _BitgetAdapter if allow_live_orders is True else _GuardedBitget
         return cls(
             credentials,
+            contracts=contracts,
             session=session,
             timeout_seconds=timeout_seconds,
             now_seconds=now_seconds,
