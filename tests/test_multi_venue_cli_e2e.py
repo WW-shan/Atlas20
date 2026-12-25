@@ -6,6 +6,7 @@ import csv
 import hashlib
 import json
 from dataclasses import replace
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 from unittest.mock import Mock, patch
@@ -24,13 +25,15 @@ from atlas20.derivatives import (
 )
 from atlas20.derivatives import live_executor as executor
 from atlas20.derivatives.account import BitgetCredentials, account_fingerprint
-from atlas20.derivatives.live_chain import configured_live_profile
+from atlas20.derivatives.live_chain import LIVE_TRACK_PROFILES, configured_live_profile
 from atlas20.derivatives.orderbook import OrderBookLevel, OrderBookSnapshot
 from atlas20.derivatives.quotes import ExecutionQuote
 from scripts import execute_live_plan as execute
 from atlas20.derivatives.venues_private import wire_client_oid
 from scripts import live_execution_preparation as prep
 from scripts import plan_live_execution as plan
+from scripts.live_execution_preparation import build_capital_handoff_payload
+from tests.handoff_inputs import commit_execution, prepare
 
 VENUES = ("binance", "gate", "bybit", "okx")
 BITGET_STATE = Path("data/l106_g125_execution_state.json")
@@ -76,6 +79,167 @@ def _read(path: Path) -> dict[str, Any]:
     obj = json.loads(path.read_text())
     assert isinstance(obj, dict)
     return obj
+
+
+def _handoff_regression_fixture(
+    tmp_path: Path, *, pure_long: bool,
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    profile = LIVE_TRACK_PROFILES["l106-purelong-g125-m090"]
+    targets = tmp_path / profile.signal_dir / "oos_targets.csv"
+    if pure_long:
+        targets.write_text(
+            "signal_date,execution_hint,asset,side,target_weight,change_weight,action\n"
+            "2026-12-25,2026-12-26T01:05:00Z,bitcoin,long,0.4,0.4,OPEN\n"
+            "2026-12-25,2026-12-26T01:05:00Z,ethereum,long,0.3,0.3,OPEN\n"
+        )
+        weights = {"bitcoin": 0.4, "ethereum": 0.3}
+        quantities = {"BTCUSDT": 0.004, "ETHUSDT": 0.052}
+    else:
+        targets.write_text(
+            "signal_date,execution_hint,asset,side,target_weight,change_weight,action\n"
+            "2026-12-25,2026-12-26T01:05:00Z,bitcoin,flat,0,0,HOLD\n"
+        )
+        weights = {}
+        quantities = {}
+    args = prepare(tmp_path, day="2026-12-25")
+    state_path = commit_execution(
+        tmp_path, event="2026-12-25", ran_at="2026-12-26T01:05:10Z",
+        weights=weights, quantities=quantities,
+    )
+    panel = tmp_path / "data/processed/panel_daily.csv"
+    panel.parent.mkdir(parents=True, exist_ok=True)
+    rows = ["date,coin_id,symbol,name,price,volume_usd,market_cap"]
+    for offset in range(124, -1, -1):
+        day = date(2026, 12, 25) - timedelta(days=offset)
+        rows.append(f"{day},bitcoin,BTC,Bitcoin,{800 + offset * 3},1000000000,800000000000")
+    panel.write_text("\n".join(rows) + "\n")
+    args["as_of_utc"] = "2026-12-26T01:06:10Z"
+    report: dict[str, Any] = {
+        "signal_date": "2026-12-25", "failures": [],
+        "equity_after": 522.34436122, "balance_after": 522.34436122,
+        "available_after": 522.34436122, "positions_after": [],
+    }
+    if pure_long:
+        report.update(
+            equity_after=522.2742113, balance_after=522.2738113,
+            available_after=340.6079613, position_value=352.75,
+            positions_after=[
+                {"asset": "bitcoin", "symbol": "BTCUSDT", "total": "0.004",
+                 "avgPrice": "49187.4", "markPrice": "49187.5",
+                 "positionBalance": "101.32585", "marginMode": "isolated", "posSide": "long"},
+                {"asset": "ethereum", "symbol": "ETHUSDT", "total": "0.052",
+                 "avgPrice": "3000.0", "markPrice": "3000.0",
+                 "positionBalance": "80.34", "marginMode": "isolated", "posSide": "long"},
+            ],
+        )
+    latest = {
+        "spec": profile.spec, "status": "ok", "mode": "execution",
+        "signal_date": "2026-12-25", "run_at_utc": "2026-12-26T01:05:01Z",
+        "report": report,
+    }
+    args["state_file"] = state_path
+    return args, latest, _read(state_path)
+
+
+@pytest.mark.parametrize(
+    ("pure_long", "btc_move", "expected_state", "expected_idle"),
+    [
+        (False, 0, "IDLE_CASH_READY", 522.3444),
+        (True, 0, "ACTIVE_TREND", 281.7669),
+        (True, 50, "ACTIVE_TREND", 281.7669),
+    ],
+)
+def test_clean_same_day_repeat_preserves_execution_handoff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, pure_long: bool, btc_move: float,
+    expected_state: str, expected_idle: float,
+) -> None:
+    args, latest, state = _handoff_regression_fixture(tmp_path, pure_long=pure_long)
+    repeat_at = datetime(2026, 12, 26, 1, 6, 10, tzinfo=timezone.utc)
+    preserve = execute._same_day_execution_is_confirmed(state, state["last_key"], repeat_at)
+    assert preserve
+    latest_path = args["live_dir"] / "latest.json"
+    latest_path.write_text(json.dumps(latest))
+    state["account_fingerprint"] = "offline"
+    args["state_file"].write_text(json.dumps(state))
+    before_latest = latest_path.read_bytes()
+    before_state = args["state_file"].read_bytes()
+    handoff_path = args["live_dir"] / "capital_handoff.json"
+    before_handoff = handoff_path.read_bytes()
+    report = _read(latest_path)["report"]
+    if btc_move:
+        btc = report["positions_after"][0]
+        assert btc["symbol"] == "BTCUSDT"
+        btc["markPrice"] = str(float(btc["markPrice"]) + btc_move)
+        pnl_change = float(btc["total"]) * btc_move
+        report["equity_after"] += pnl_change
+        report["available_after"] += pnl_change
+    client = Mock(spec=["order_history", "current_positions", "account_assets", "venue"])
+    client.venue = "bitget"
+    client.order_history.return_value = []
+    client.current_positions.return_value = report["positions_after"]
+    client.account_assets.return_value = {
+        "usdtEquity": str(report["equity_after"]),
+        "assets": [{"coin": "USDT", "available": str(report["available_after"]), "balance": str(report["balance_after"])}],
+    }
+    # A duplicate execution republishes the handoff, unlike standalone --reconcile-only.
+    monkeypatch.setattr(execute, "publish_capital_handoff", prep.publish_capital_handoff)
+    repeat_args = execute.parse_args(["--live", "--output-dir", str(args["live_dir"])])
+    assert repeat_args.json_out == latest_path
+    assert execute._reconcile_live_stops_from_context(
+        repeat_args, client=client, state=state,
+        symbol_assets={"BTCUSDT": "bitcoin", "ETHUSDT": "ethereum"},
+        account_fp="offline", run_at=repeat_at,
+        preserve_execution_evidence=preserve,
+    ) == 0
+    assert _read(latest_path)["mode"] == "execution"
+    assert latest_path.read_bytes() == before_latest
+    assert args["state_file"].read_bytes() == before_state
+    assert handoff_path.read_bytes() != before_handoff
+    handoff = _read(handoff_path)
+    assert pd.Timestamp(handoff["as_of_utc"]) == pd.Timestamp(latest["run_at_utc"])
+    assert handoff["prepared_manifest_ok"]
+    assert handoff["regime_state"] == expected_state
+    assert handoff["idle_allocatable_usdt"] == pytest.approx(expected_idle, abs=1e-4)
+
+
+@pytest.mark.parametrize(
+    ("pure_long", "field", "value"),
+    [
+        (True, "total", "0.003"),
+        (True, "balance_after", 522.2638113),
+        (True, "equity_after", 0.0),
+        (True, "available_after", -0.01),
+        (False, "equity_after", 522.34436112),
+        (False, "available_after", 522.34436112),
+    ],
+)
+def test_same_day_snapshot_rejects_unexpected_changes(
+    tmp_path: Path, pure_long: bool, field: str, value: float | str,
+) -> None:
+    args, latest, _ = _handoff_regression_fixture(tmp_path, pure_long=pure_long)
+    repeat_args = execute.parse_args(["--live", "--output-dir", str(args["live_dir"])])
+    repeat_args.json_out.write_text(json.dumps(latest))
+    report = latest["report"]
+    report.pop("position_value", None)
+    if field == "total":
+        report["positions_after"][0][field] = value
+    else:
+        report[field] = value
+    assert not execute._same_day_execution_snapshot_matches(repeat_args, executor.ExecutionReport(**report))
+
+
+def test_reconcile_failure_and_standalone_maintenance_fail_closed(tmp_path: Path) -> None:
+    args, latest, state = _handoff_regression_fixture(tmp_path, pure_long=False)
+    failed = json.loads(json.dumps(latest))
+    failed["report"]["failures"] = [{"action": "VERIFY", "error": "mismatch"}]
+    assert build_capital_handoff_payload(**args, active_latest_doc=failed)["regime_state"] == "WARMUP_DRAIN"
+    state["last_run_mode"] = "reconcile_only"
+    state["runs"][-1]["mode"] = "reconcile_only"
+    args["state_file"].write_text(json.dumps(state))
+    standalone = {**latest, "mode": "reconcile_only"}
+    handoff = build_capital_handoff_payload(**args, active_latest_doc=standalone)
+    assert handoff["regime_state"] == "WARMUP_DRAIN"
+    assert handoff["idle_allocatable_usdt"] == 0
 
 
 def test_bitget_legacy_paths_account_and_preview(

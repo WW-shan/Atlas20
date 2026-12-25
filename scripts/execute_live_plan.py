@@ -3029,6 +3029,134 @@ def _reconcile_only_status(
     return "ok"
 
 
+def _same_day_execution_is_confirmed(
+    state: Mapping[str, Any], key: str, run_at: datetime,
+) -> bool:
+    """Whether a duplicate execution still has a confirmed same-day receipt."""
+
+    if (
+        state.get("last_key") != key
+        or state.get("last_status") != "ok"
+        or state.get("last_run_mode") != "execution"
+    ):
+        return False
+    runs = state.get("runs")
+    if not isinstance(runs, list) or not runs or not isinstance(runs[-1], dict):
+        return False
+    latest = runs[-1]
+    if (
+        latest.get("key") != key
+        or latest.get("mode") != "execution"
+        or latest.get("status") != "ok"
+        or latest.get("failures", []) != []
+    ):
+        return False
+    event = state.get("active_event")
+    parts = key.split("|")
+    if (
+        not isinstance(event, dict)
+        or len(parts) < 2
+        or event.get("signal_date") != parts[1]
+    ):
+        return False
+    raw_run_at = (
+        latest.get("run_at_utc")
+        or latest.get("ran_at")
+        or state.get("last_run_at")
+    )
+    try:
+        committed = pd.Timestamp(raw_run_at)
+        current = pd.Timestamp(run_at)
+    except (TypeError, ValueError):
+        return False
+    if pd.isna(committed) or pd.isna(current):
+        return False
+    if committed.tzinfo is None:
+        committed = committed.tz_localize("UTC")
+    else:
+        committed = committed.tz_convert("UTC")
+    if current.tzinfo is None:
+        current = current.tz_localize("UTC")
+    else:
+        current = current.tz_convert("UTC")
+    return committed.date() == current.date() and committed <= current
+
+
+def _same_day_execution_snapshot_matches(
+    args: argparse.Namespace, report: ExecutionReport,
+) -> bool:
+    """Require the clean repeat account snapshot to match the execution receipt."""
+
+    paths = [args.json_out]
+    latest_path = args.json_out.with_name("latest.json")
+    if latest_path not in paths:
+        paths.append(latest_path)
+    previous: dict[str, Any] | None = None
+    for path in paths:
+        try:
+            document = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+        except (OSError, json.JSONDecodeError):
+            document = None
+        if (
+            isinstance(document, dict)
+            and document.get("mode") == "execution"
+            and document.get("status") == "ok"
+            and isinstance(document.get("report"), dict)
+        ):
+            previous = document["report"]
+            break
+    if previous is None or report.equity_after is None:
+        return False
+
+    def position_signature(rows: object) -> list[tuple[str, str, float, str]] | None:
+        if not isinstance(rows, list):
+            return None
+        result: list[tuple[str, str, float, str]] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                return None
+            try:
+                qty = float(row["total"] if "total" in row else row["qty"])
+                if not isfinite(qty):
+                    return None
+                result.append((
+                    str(row.get("symbol") or "").upper(),
+                    str(row.get("posSide") or row.get("side") or "").lower(),
+                    qty,
+                    str(row.get("marginMode") or "").lower(),
+                ))
+            except (KeyError, TypeError, ValueError, OverflowError):
+                return None
+        return sorted(result)
+
+    positions = position_signature(report.positions_after)
+    if positions is None or positions != position_signature(previous.get("positions_after")):
+        return False
+
+    try:
+        prior_balance = float(previous["balance_after"])
+        prior_equity = float(previous["equity_after"])
+        prior_available = float(previous["available_after"])
+        balance = float(report.balance_after)
+        equity = float(report.equity_after)
+        available = float(report.available_after)
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+    if not all(isfinite(v) for v in (
+        prior_balance, prior_equity, prior_available, balance, equity, available,
+    )):
+        return False
+    if min(prior_equity, equity) <= 0 or min(prior_available, available) < 0:
+        return False
+    if not isclose(prior_balance, balance, rel_tol=0.0, abs_tol=1e-6):
+        return False
+    # Only open positions can move equity and available margin through unrealized PnL.
+    return bool(positions) or (
+        isclose(prior_equity, equity, rel_tol=0.0, abs_tol=1e-8)
+        and isclose(prior_available, available, rel_tol=0.0, abs_tol=1e-8)
+    )
+
+
 def _reconcile_live_stops_from_context(
     args: argparse.Namespace,
     *,
@@ -3038,6 +3166,7 @@ def _reconcile_live_stops_from_context(
     account_fp: str,
     run_at: datetime,
     paper_account: dict[str, Any] | None = None,
+    preserve_execution_evidence: bool = False,
 ) -> int:
     """Repair journal/state for venue stops without planning any new risk."""
 
@@ -3228,6 +3357,36 @@ def _reconcile_live_stops_from_context(
         active_event=active_event,
         stop_errors=stop_errors,
     )
+    if (
+        preserve_execution_evidence
+        and not stop_fills
+        and not stop_errors
+        and status == "ok"
+        and _same_day_execution_snapshot_matches(args, report)
+    ):
+        if not args.reconcile_only:
+            try:
+                latest_doc = json.loads(args.json_out.with_name("latest.json").read_text(encoding="utf-8"))
+                if isinstance(latest_doc, dict):
+                    publish_capital_handoff(
+                        handoff_path=args.json_out.with_name("capital_handoff.json"),
+                        track=os.environ.get("ATLAS20_TRACK_PROFILE", "").strip() or None,
+                        spec=args.spec,
+                        as_of_utc=run_at.isoformat(),
+                        state_file=args.state_file,
+                        targets_file=args.targets_file,
+                        manifest_file=args.manifest_file,
+                        panel_path=args.panel,
+                        prepared_receipt_path=args.prepared_receipt,
+                        active_latest_doc=latest_doc,
+                    )
+            except (Exception, SystemExit) as exc:
+                print(
+                    f"warning: clean repeat handoff publication failed: {str(exc) or type(exc).__name__}",
+                    file=sys.stderr,
+                )
+        print(f"reconcile-only: no new fills through {run_at.isoformat()}")
+        return 0
     message = format_execution_report(
         report,
         signal_date=str(active_event.get("signal_date") or ""),
@@ -5138,13 +5297,17 @@ def _main(args: argparse.Namespace) -> int:
     if already and not args.force and args.live:
         # Late fills can arrive after the first successful run. Reconcile
         # the ledger without planning or submitting another order.
+        repeat_run_at = datetime.now(timezone.utc)
         return _reconcile_live_stops_from_context(
             args,
             client=client,
             state=state,
             symbol_assets=symbol_to_asset_index(relevant_symbols),
             account_fp=account_fp,
-            run_at=datetime.now(timezone.utc),
+            run_at=repeat_run_at,
+            preserve_execution_evidence=_same_day_execution_is_confirmed(
+                state, key, repeat_run_at,
+            ),
         )
     client_oid_prefix = _attempt_client_oid_prefix(key, state, account_fp=account_fp)
 
