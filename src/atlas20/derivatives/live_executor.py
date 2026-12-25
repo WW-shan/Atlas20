@@ -14,6 +14,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import hashlib
+import inspect
 import json
 import re
 from math import ceil, fsum, isfinite, ulp
@@ -23,6 +24,7 @@ from typing import Any, Callable, Protocol
 import requests
 
 from atlas20.derivatives.account import (
+    BitgetPrivateClient,
     MARK_PRICE_TRIGGER,
     UTA_CATEGORY,
     isolated_margin_capability_error,
@@ -39,6 +41,7 @@ from atlas20.derivatives.execution import (
     opening_reserve,
     settled_dust_quantity,
 )
+from atlas20.derivatives.live_journal import OrderKey, order_key, trade_key
 from atlas20.derivatives.quotes import (
     BITGET_TICKERS_URL,
     ExecutionQuote,
@@ -205,6 +208,9 @@ class OrderFill:
     child_fills: tuple[dict[str, Any], ...] = ()
     unvalued_fees: dict[str, float] = field(default_factory=dict)
     dust_adjustment: dict[str, Any] = field(default_factory=dict)
+    venue: str = ""
+    order_kind: str = "order"
+    cumulative_qty: float | None = None
 
     @property
     def is_partial(self) -> bool:
@@ -232,11 +238,13 @@ class OrderFill:
         return {
             "asset": self.asset,
             "symbol": self.symbol,
+            **({"venue": self.venue, "order_kind": self.order_kind} if self.venue else {}),
             "action": self.action,
             "side": self.side,
             "stop_loss": self.stop_loss,
             "requested_size": self.requested_size,
             "filled_size": self.filled_size,
+            **({"cumulative_qty": self.cumulative_qty} if self.cumulative_qty is not None else {}),
             "avg_price": self.avg_price,
             "notional": self.notional,
             "fee": self.fee,
@@ -258,8 +266,16 @@ class OrderFill:
             "child_order_ids": list(self.child_order_ids),
             "child_client_oids": list(self.child_client_oids),
             "child_fills": [dict(item) for item in self.child_fills],
-            **({"unvalued_fees": dict(self.unvalued_fees)} if self.unvalued_fees else {}),
-            **({"dust_adjustment": self.dust_adjustment} if self.dust_adjustment else {}),
+            **(
+                {"unvalued_fees": dict(self.unvalued_fees)}
+                if self.unvalued_fees
+                else {}
+            ),
+            **(
+                {"dust_adjustment": self.dust_adjustment}
+                if self.dust_adjustment
+                else {}
+            ),
         }
 
 
@@ -279,6 +295,9 @@ class ExecutionReport:
     normalized_short_stops: dict[str, float] = field(default_factory=dict)
     margin_mode: str = ""
     traded: bool = False
+    # Includes attempts that have no fill receipt yet. Only wire-ID adapters need this.
+    submitted_client_oids: list[str] = field(default_factory=list, repr=False)
+    strategy_receipts: list[dict[str, str]] = field(default_factory=list, repr=False)
 
     @property
     def fee_total(self) -> float:
@@ -329,94 +348,167 @@ def is_isolated_unsupported(error: Exception) -> bool:
     return any(marker.lower() in text for marker in _ISOLATED_UNSUPPORTED_MARKERS)
 
 
+def _symbol_scope(method: Callable[..., Any], symbol: str) -> dict[str, str]:
+    """Pass the instrument whenever supported, including on ambiguous retries.
+
+    Bitget UTA's legacy detail/cancel methods don't accept a symbol. Never
+    retry a mutation on TypeError to discover a method's signature.
+    """
+    if symbol and any(
+        p.name == "symbol" or p.kind == inspect.Parameter.VAR_KEYWORD
+        for p in inspect.signature(method).parameters.values()
+    ):
+        return {"symbol": symbol.upper()}
+    return {}
+
+def _margin_release_amount(client: LiveTradingClient, amount: float) -> float:
+    step = getattr(client, "margin_release_step", None)
+    if not isinstance(step, (int, float, str, Decimal)):
+        step = "0.0001" if getattr(client, "venue", "") == "bybit" else None
+    if step is None:
+        return amount
+    quantum = Decimal(str(step))
+    if not quantum.is_finite() or quantum <= 0:
+        raise ValueError("invalid venue margin release step")
+    return float((Decimal(str(amount)) // quantum) * quantum)
+
+
+def _wire_oid(client: LiveTradingClient, logical: str) -> str:
+    convert = getattr(client, "wire_client_oid", lambda x: x)
+    value = convert(logical) if callable(convert) else logical
+    return value if isinstance(value, str) and value else logical
+
+
 def _fee_from_detail(payload: Mapping[str, Any]) -> tuple[float, str]:
+    if payload.get("fee_pending"):
+        raise ValueError(
+            f"incomplete execution fees for cumExecQty={payload.get('cumExecQty')}"
+        )
     return parse_uta_order_fee(payload)
 
 
-def known_order_identities(source: Any, *, filled_only: bool = False) -> tuple[set[str], set[str]]:
-    """Collect every recorded parent and child venue order_id / client_oid.
+def _execution_fee(row: Mapping[str, Any]) -> tuple[float, str]:
+    """Preserve the valued component separately from native fee evidence."""
+    if row.get("fee_pending") or not native_order_fees(row):
+        return _fee_from_detail(row)
+    quote_rows = [r for r in row.get("feeDetail") or [] if isinstance(r, Mapping)
+                  and str(r.get("feeCoin") or "").upper() == "USDT"]
+    quote: dict[str, Any] = {"cumExecQty": row.get("cumExecQty"), "feeDetail": quote_rows}
+    if row.get("fee") not in (None, "") and (
+        str(row.get("feeCoin") or "").upper() == "USDT"
+        or (not row.get("feeCoin") and row.get("fee_valuation_incomplete"))
+    ):
+        quote.update(fee=row["fee"], feeCoin="USDT")
+    if not quote_rows and "fee" not in quote:
+        return 0.0, ""
+    return _fee_from_detail(quote)
 
-    Accepts a journal ``DataFrame`` (with a ``trades`` JSON column) or an
-    iterable of :class:`OrderFill` / trade mapping objects. With filled_only,
-    canceled attempts and child IDs without a positive fill are not receipts.
+
+def _reconcile_fill_fee(row: Mapping[str, Any]) -> tuple[float, str, dict[str, float], str]:
+    """Keep the USDT subtotal even when native fees prevent final accounting."""
+    unvalued = native_order_fees(row)
+    issue = f"unvalued fee {unvalued}" if unvalued else ""
+    try:
+        fee, fee_coin = _execution_fee(row)
+    except ValueError as exc:
+        return 0.0, "", unvalued, f"{exc}, {issue}" if issue else str(exc)
+    return fee, fee_coin, unvalued, issue
+
+
+def hydrate_execution_fee(
+    client: LiveTradingClient, row: dict[str, Any], *, symbol: str = "", order_id: str = ""
+) -> dict[str, Any]:
+    """Bounded detail reads for lagging execution fees, never another submission."""
+    symbol = str(row.get("symbol") or symbol).upper()
+    oid = str(row.get("orderId") or order_id)
+    qty = _to_float(row.get("cumExecQty"))
+    if not symbol or not oid or qty <= 0:
+        return row
+    try:
+        fee, _ = _execution_fee(row)
+        if fee or native_order_fees(row):
+            return row
+        # Some history endpoints emit a provisional explicit zero before the
+        # execution ledger catches up. A zero remains valid if confirmed.
+    except ValueError:
+        pass
+    lookup = getattr(client, "order_info", None)
+    if not callable(lookup):
+        return row
+    best = row
+    for _ in range(2):
+        try:
+            detail = lookup(order_id=oid, **_symbol_scope(lookup, symbol))
+            if not isinstance(detail, dict) or (
+                str(detail.get("orderId") or oid) != oid
+                or str(detail.get("symbol") or symbol).upper() != symbol
+                or _to_float(detail.get("cumExecQty")) != qty
+                or any(row.get(k) and detail.get(k) and row[k] != detail[k]
+                       for k in ("side", "clientOid"))
+            ):
+                continue
+            fee, _ = _execution_fee(detail)
+            keys = {"feeDetail", "fee", "feeCoin", "unvalued_fees", "fee_pending", "fee_valuation_incomplete"}
+            best = {**{k: v for k, v in row.items() if k not in keys},
+                    **{k: v for k, v in detail.items() if k in keys}}
+            if fee or native_order_fees(detail) or row.get("fee_pending"):
+                return best
+        except (BitgetAPIError, ValueError, requests.RequestException):
+            continue
+    return best
+
+
+def known_order_identities(
+    source: Any, *, filled_only: bool = False, venue: str | None = None
+) -> tuple[set[Any], set[Any]]:
+    """Collect receipts, inheriting the parent's instrument for every child.
+
+    Raw aliases are for registering the adapter's wire map and legacy callers.
+    Reconciliation always supplies the bound venue to obtain scoped keys.
     """
+    order_ids: set[Any] = set()
+    client_oids: set[Any] = set()
 
-    order_ids: set[str] = set()
-    client_oids: set[str] = set()
-
-    def _collect_one(item: Any) -> None:
+    def collect(item: Any, parent: Mapping[str, Any] | None = None) -> None:
         if isinstance(item, OrderFill):
-            raw: Mapping[str, Any] = item.as_dict()
-        elif isinstance(item, Mapping):
-            raw = item
-        else:
+            item = item.as_dict()
+        if not isinstance(item, Mapping):
             return
+        scope = parent or item
+        children = item.get("child_fills") or []
+        if isinstance(children, (list, tuple)):
+            for child in children:
+                collect(child, scope)
         if filled_only:
-            children = raw.get("child_fills")
-            if isinstance(children, (tuple, list)) and children:
-                for receipt in children:
-                    _collect_one(receipt)
+            qty = item.get("qty", item.get("filled_size"))
+            if children or isinstance(qty, bool) or _to_float(qty) <= 0:
                 return
-            qty = raw.get("qty", raw.get("filled_size"))
-            if isinstance(qty, bool) or _to_float(qty) <= 0:
-                return
-        oid = str(raw.get("order_id") or "").strip()
-        if oid:
-            order_ids.add(oid)
-        coid = str(raw.get("client_oid") or "").strip()
-        if coid:
-            client_oids.add(coid)
-        if filled_only:
-            return
-        raw_child_ids = raw.get("child_order_ids")
-        if isinstance(raw_child_ids, Iterable) and not isinstance(
-            raw_child_ids, (str, bytes)
-        ):
-            for entry in raw_child_ids:
-                text = str(entry or "").strip()
-                if text:
-                    order_ids.add(text)
-        raw_child_coids = raw.get("child_client_oids")
-        if isinstance(raw_child_coids, Iterable) and not isinstance(
-            raw_child_coids, (str, bytes)
-        ):
-            for entry in raw_child_coids:
-                text = str(entry or "").strip()
-                if text:
-                    client_oids.add(text)
-        raw_children = raw.get("child_fills")
-        if isinstance(raw_children, Iterable) and not isinstance(
-            raw_children, (str, bytes)
-        ):
-            for child in raw_children:
-                if not isinstance(child, Mapping):
+        for key, target in (("order_id", order_ids), ("client_oid", client_oids)):
+            aliases = [item.get(key)]
+            extra = item.get(f"child_{key}s")
+            if not filled_only and isinstance(extra, (list, tuple)):
+                aliases.extend(extra)
+            for alias in aliases:
+                value = str(alias or "").strip()
+                if not value:
                     continue
-                c_oid = str(child.get("order_id") or "").strip()
-                if c_oid:
-                    order_ids.add(c_oid)
-                c_coid = str(child.get("client_oid") or "").strip()
-                if c_coid:
-                    client_oids.add(c_coid)
+                if venue is None:
+                    target.add(value)
+                else:
+                    identity = trade_key(scope, value, venue)
+                    if not identity[1] or identity[0] != venue:
+                        raise ValueError("unscoped or wrong-venue journal order identity")
+                    target.add(identity)
 
-    if hasattr(source, "empty") and hasattr(source, "columns"):
-        if not source.empty and "trades" in source.columns:
-            for cell in source["trades"]:
-                if cell is None or cell == "":
-                    continue
-                try:
-                    parsed = json.loads(str(cell))
-                except (TypeError, ValueError):
-                    continue
-                if isinstance(parsed, list):
-                    for trade_obj in parsed:
-                        _collect_one(trade_obj)
-        return order_ids, client_oids
-
-    if isinstance(source, Iterable) and not isinstance(source, (str, bytes, Mapping)):
-        for elem in source:
-            _collect_one(elem)
-    elif source is not None:
-        _collect_one(source)
+    if hasattr(source, "columns"):
+        for cell in source.get("trades", []):
+            for trade in json.loads(str(cell or "[]")):
+                collect(trade)
+    elif isinstance(source, Iterable) and not isinstance(source, (str, bytes, Mapping)):
+        for item in source:
+            collect(item)
+    else:
+        collect(source)
     return order_ids, client_oids
 
 
@@ -458,7 +550,8 @@ def _account_equity(assets: dict[str, Any]) -> float:
 
 def _available_usdt(assets: dict[str, Any]) -> float:
     rows = [
-        row for row in assets.get("assets") or []
+        row
+        for row in assets.get("assets") or []
         if isinstance(row, dict) and str(row.get("coin", "")).strip().upper() == "USDT"
     ]
     if len(rows) != 1:
@@ -515,6 +608,7 @@ def wait_for_fill(
     client: LiveTradingClient,
     *,
     order_id: str,
+    symbol: str = "",
     timeout_seconds: float,
     poll_interval_seconds: float,
     sleep: Callable[[float], None],
@@ -528,7 +622,7 @@ def wait_for_fill(
     last: dict[str, Any] = {}
     while True:
         try:
-            last = client.order_info(order_id=order_id)
+            last = client.order_info(order_id=order_id, **_symbol_scope(client.order_info, symbol))
         except (BitgetAPIError, requests.RequestException):
             last = last or {}
         if progress is not None:
@@ -544,13 +638,14 @@ def wait_for_fill(
 def _lookup_order_by_client_oid(
     client: LiveTradingClient,
     client_oid: str,
+    symbol: str,
 ) -> dict[str, Any]:
     """Best-effort recovery after an ambiguous placement response."""
 
     if not client_oid:
         return {}
     try:
-        payload = client.order_info(client_oid=client_oid)
+        payload = client.order_info(client_oid=client_oid, **_symbol_scope(client.order_info, symbol))
     except (BitgetAPIError, ValueError, requests.RequestException):
         return {}
     return dict(payload) if isinstance(payload, dict) else {}
@@ -589,7 +684,9 @@ def _check_order_echo(
 ) -> None:
     """Do not poll, cancel or account for an order with conflicting identity."""
 
-    if not _recovered_order_matches(payload, symbol=symbol, side=side, pos_side=pos_side):
+    if not _recovered_order_matches(
+        payload, symbol=symbol, side=side, pos_side=pos_side
+    ):
         raise ValueError("order detail conflicts with intended symbol or side")
     for key, expected in (("orderId", order_id), ("clientOid", client_oid)):
         actual = str(payload.get(key) or "").strip()
@@ -602,23 +699,36 @@ def _check_order_echo(
 
 
 def _confirmed_placement(
-    client: LiveTradingClient, placed: dict[str, Any], *, client_oid: str, order: OrderIntent,
-    pos_side: str, requested_qty: float, notes: list[str],
+    client: LiveTradingClient,
+    placed: dict[str, Any],
+    *,
+    client_oid: str,
+    order: OrderIntent,
+    pos_side: str,
+    requested_qty: float,
+    notes: list[str],
 ) -> tuple[str, dict[str, Any]]:
     """Bind both the initial acknowledgement and any lookup to this submission."""
     for attempt in range(2):
         if placed:
             _check_order_echo(
-                placed, order_id="", client_oid=client_oid, symbol=order.symbol, side=order.side,
-                pos_side=pos_side, requested_qty=requested_qty,
+                placed,
+                order_id="",
+                client_oid=client_oid,
+                symbol=order.symbol,
+                side=order.side,
+                pos_side=pos_side,
+                requested_qty=requested_qty,
             )
             oid = str(placed.get("orderId") or "").strip()
             if oid:
                 if attempt:
-                    notes.append(f"{order.symbol}: 下单响应缺少 orderId，已按 clientOid 回查确认")
+                    notes.append(
+                        f"{order.symbol}: 下单响应缺少 orderId，已按 clientOid 回查确认"
+                    )
                 return oid, placed
         if not attempt:
-            placed = _lookup_order_by_client_oid(client, client_oid)
+            placed = _lookup_order_by_client_oid(client, client_oid, order.symbol)
     raise ValueError("venue did not return orderId")
 
 
@@ -635,12 +745,19 @@ def _checked_filled_qty(
 ) -> float:
     """Reject contradictory venue echoes before counting a fill or replacing it."""
     _check_order_echo(
-        payload, order_id=order_id, client_oid=client_oid, symbol=symbol, side=side,
-        pos_side=pos_side, requested_qty=requested_qty,
+        payload,
+        order_id=order_id,
+        client_oid=client_oid,
+        symbol=symbol,
+        side=side,
+        pos_side=pos_side,
+        requested_qty=requested_qty,
     )
     filled = _required_float(payload.get("cumExecQty"), "order cumExecQty")
     if filled < 0.0 or filled > requested_qty + 1e-12:
-        raise ValueError("venue reported a different quantity outside the requested range")
+        raise ValueError(
+            "venue reported a different quantity outside the requested range"
+        )
     if filled + 1e-12 < observed_qty:
         raise ValueError("terminal order cumExecQty decreased from a previous fill")
     return filled
@@ -685,7 +802,7 @@ def _live_position_margin_mode(
     if len(matches) != 1:
         return ""
     mode = str(matches[0].get("marginMode") or "").strip().lower()
-    return mode if mode in {MARGIN_MODE_ISOLATED, MARGIN_MODE_CROSSED} else ""
+    return mode if mode in {MARGIN_MODE_ISOLATED, MARGIN_MODE_CROSSED, "cross"} else ""
 
 
 def _is_terminal_order_status(status: str) -> bool:
@@ -727,14 +844,17 @@ def _client_oid(
 def _history_fill_action(row: dict[str, Any], positions: list[dict[str, Any]]) -> str:
     side = str(row.get("side") or "").lower()
     pos_side = str(row.get("posSide") or "").lower()
-    if pos_side == "long":
-        return "OPEN" if side == "buy" else "REDUCE"
-    if pos_side == "short":
-        return "OPEN" if side == "sell" else "REDUCE"
-    reduce_only = str(row.get("reduceOnly") or "").upper() in {"YES", "TRUE", "1"}
-    if reduce_only:
-        return "REDUCE"
     symbol = str(row.get("symbol") or "").upper()
+    reduce_only = str(row.get("reduceOnly") or "").upper() in {"YES", "TRUE", "1"}
+    if reduce_only or (pos_side, side) in {("long", "sell"), ("short", "buy")}:
+        direction = -1 if side == "buy" else 1
+        remains = any(
+            str(p.get("symbol") or "").upper() == symbol and direction * _signed_position_qty(p) > 0
+            for p in positions
+        )
+        return "REDUCE" if remains else "CLOSE"
+    if pos_side in {"long", "short"}:
+        return "OPEN"
     current = next(
         (
             item
@@ -772,17 +892,22 @@ def _recover_fills_from_order_history(
     positions: list[dict[str, Any]],
     symbol_assets: Mapping[str, str] | None = None,
     long_only: bool = False,
+    submitted: Mapping[tuple[str, str], dict[str, Any]] | None = None,
+    legacy_local_history: bool = False,
 ) -> None:
     """Recover fills that landed before a crash or lost response reached the CSV."""
 
     end = datetime.now(timezone.utc)
     start = end - timedelta(days=2)
     try:
-        rows = client.order_history(
+        history = getattr(client, "order_history_all", None) or client.order_history
+        rows = history(
             start_time_ms=int(start.timestamp() * 1000),
             end_time_ms=int(end.timestamp() * 1000),
             limit=100,
         )
+        if getattr(rows, "truncated", False) is True or getattr(rows, "complete", True) is False:
+            raise ValueError("current-run order history is truncated")
     except (BitgetAPIError, ValueError, requests.RequestException) as exc:
         report.failures.append(
             {
@@ -795,13 +920,30 @@ def _recover_fills_from_order_history(
         )
         return
 
-    known_order_ids, known_client_oids = known_order_identities(report.fills)
+    venue = str(getattr(client, "venue", "bitget"))
+    # Direct legacy Bitget callers have no submission registry. An empty
+    # registry from a bound execution still requires an exact match.
+    allow_prefix = venue == "bitget" and bool(client_oid_prefix) and (
+        submitted is None or legacy_local_history
+    )
+    known_order_ids, known_client_oids = known_order_identities(report.fills, venue=venue)
     for row in rows:
         client_oid = str(row.get("clientOid") or "")
-        if not client_oid.startswith(client_oid_prefix):
+        symbol = str(row.get("symbol") or "").upper()
+        intent = (submitted or {}).get((symbol, client_oid))
+        if intent:
+            client_oid = intent["logical_oid"]
+            row = {**row, "clientOid": client_oid}
+        elif not (allow_prefix and client_oid.startswith(client_oid_prefix)):
             continue
         order_id = str(row.get("orderId") or "")
-        if not order_id or order_id in known_order_ids or (client_oid and client_oid in known_client_oids):
+        oid_key = order_key(venue, symbol, order_id)
+        client_key = order_key(venue, symbol, client_oid)
+        if (
+            not order_id
+            or oid_key in known_order_ids
+            or (client_oid and client_key in known_client_oids)
+        ):
             continue
         try:
             filled = _required_float(row.get("cumExecQty"), "recovered cumExecQty")
@@ -820,7 +962,9 @@ def _recover_fills_from_order_history(
             continue
         symbol = str(row.get("symbol") or "").upper()
         try:
-            avg_price = _required_float(row.get("avgPrice"), "recovered avgPrice", positive=True)
+            avg_price = _required_float(
+                row.get("avgPrice"), "recovered avgPrice", positive=True
+            )
         except ValueError as exc:
             report.failures.append(
                 {
@@ -840,40 +984,51 @@ def _recover_fills_from_order_history(
             )
         except ValueError:
             notional = filled * avg_price
-        try:
-            fee, fee_coin = _fee_from_detail(row)
-        except ValueError as exc:
+        row = hydrate_execution_fee(client, row)
+        fee, fee_coin, unvalued, fee_issue = _reconcile_fill_fee(row)
+        if fee_issue:
             report.failures.append(
                 {
                     "symbol": symbol,
                     "action": "VERIFY",
                     "side": str(row.get("side") or "-"),
                     "size": f"{filled:.12g}",
-                    "error": f"order-history fee could not be reconciled: {exc}",
+                    "error": f"order-history fee could not be reconciled: {fee_issue}",
                 }
             )
-            if long_only and not native_order_fees(row):
+            if long_only and not unvalued:
                 report.traded = True
                 continue
-            fee, fee_coin = 0.0, ""
         status = str(row.get("orderStatus") or "unknown")
         action = _history_fill_action(row, positions)
         requested_raw = row.get("qty")
         try:
-            requested = _required_float(requested_raw, "recovered requested qty", positive=True)
+            requested = _required_float(
+                requested_raw, "recovered requested qty", positive=True
+            )
         except ValueError as exc:
             if long_only:
-                report.failures.append({
-                    "symbol": symbol, "action": action, "side": str(row.get("side") or "-"),
-                    "size": f"{filled:.12g}", "error": f"invalid order-history quantity: {exc}",
-                })
+                report.failures.append(
+                    {
+                        "symbol": symbol,
+                        "action": action,
+                        "side": str(row.get("side") or "-"),
+                        "size": f"{filled:.12g}",
+                        "error": f"invalid order-history quantity: {exc}",
+                    }
+                )
                 continue
             requested = filled
         if long_only and filled > requested + 1e-12:
-            report.failures.append({
-                "symbol": symbol, "action": action, "side": str(row.get("side") or "-"),
-                "size": f"{filled:.12g}", "error": "order-history fill exceeds requested quantity",
-            })
+            report.failures.append(
+                {
+                    "symbol": symbol,
+                    "action": action,
+                    "side": str(row.get("side") or "-"),
+                    "size": f"{filled:.12g}",
+                    "error": "order-history fill exceeds requested quantity",
+                }
+            )
             continue
         stop = _to_float(row.get("stopLoss"))
         report.fills.append(
@@ -889,7 +1044,7 @@ def _recover_fills_from_order_history(
                 notional=notional,
                 fee=fee,
                 fee_coin=fee_coin,
-                unvalued_fees=native_order_fees(row),
+                unvalued_fees=unvalued,
                 order_id=order_id,
                 status=status,
                 position_side=str(row.get("posSide") or "").lower(),
@@ -899,7 +1054,9 @@ def _recover_fills_from_order_history(
                 stop_order_type=str(row.get("slOrderType") or ""),
             )
         )
-        known_order_ids.add(order_id)
+        known_order_ids.add(oid_key)
+        if client_oid:
+            known_client_oids.add(client_key)
         report.traded = True
         report.margin_notes.append(
             f"{symbol}: 已从交易所订单历史恢复本次未落账成交 {order_id}"
@@ -923,9 +1080,11 @@ def match_venue_stop_fills(
     strategy_rows: list[dict[str, Any]],
     order_rows: list[dict[str, Any]],
     *,
-    known_order_ids: set[str],
+    known_order_ids: set[Any],
+    venue: str = "bitget",
     symbol_assets: Mapping[str, str] | None = None,
     match_window_ms: int = 10_000,
+    short_quantities: Mapping[str, float] | None = None,
 ) -> tuple[list[OrderFill], list[dict[str, Any]]]:
     """Match triggered short stops to the venue order that actually closed them.
 
@@ -938,12 +1097,17 @@ def match_venue_stop_fills(
 
     if match_window_ms < 0:
         raise ValueError("match_window_ms must be non-negative")
-    known = {str(order_id) for order_id in known_order_ids if str(order_id)}
+    consumed: set[OrderKey] = set()
+    seen_strategy: set[OrderKey] = set()
+    known = set(known_order_ids)
     fills: list[OrderFill] = []
     errors: list[dict[str, Any]] = []
     for strategy in strategy_rows:
-        status = str(strategy.get("status") or "").lower()
-        if status != "success":
+        status = str(strategy.get("status") or strategy.get("orderStatus") or "").lower()
+        execute_id = str(strategy.get("executeOrderId") or "").strip()
+        if status not in {"success", "triggered", "filled"} and not (
+            execute_id and status.replace("_", "") in {"partiallyfilledcanceled", "partiallyfilledcancelled", "cancelled", "canceled"}
+        ):
             continue
         strategy_id = str(strategy.get("orderId") or "")
         symbol = str(strategy.get("symbol") or "").upper()
@@ -963,6 +1127,10 @@ def match_venue_stop_fills(
                 }
             )
             continue
+        strategy_key = order_key(venue, symbol, strategy_id, "strategy")
+        if strategy_key in seen_strategy:
+            continue
+        seen_strategy.add(strategy_key)
         try:
             raw_updated = strategy.get("updatedTime")
             if raw_updated is None:
@@ -990,7 +1158,10 @@ def match_venue_stop_fills(
             order_id = str(order.get("orderId") or "")
             if not order_id:
                 continue
-            if str(order.get("orderStatus") or "").lower() != _FILLED:
+            if execute_id and order_id != execute_id:
+                continue
+            terminal = str(order.get("orderStatus") or "").lower().replace("_", "")
+            if terminal not in {"filled", "canceled", "cancelled", "partiallyfilledcanceled", "partiallyfilledcancelled"}:
                 continue
             if str(order.get("symbol") or "").upper() != symbol:
                 continue
@@ -1003,6 +1174,11 @@ def match_venue_stop_fills(
                 else order_pos_side != pos_side
             ):
                 continue
+            if str(order.get("reduceOnly", True)).lower() in {"false", "0", "no"}:
+                continue
+            if execute_id:
+                candidates.append(order)
+                continue
             try:
                 order_qty = _required_float(
                     order.get("qty"),
@@ -1011,7 +1187,7 @@ def match_venue_stop_fills(
                 )
             except ValueError:
                 continue
-            if abs(order_qty - strategy_qty) > max(1e-9, strategy_qty * 1e-8):
+            if abs(order_qty - strategy_qty) > _stop_qty_tolerance(strategy_qty):
                 continue
             timestamps: list[int] = []
             for key in ("createdTime", "updatedTime"):
@@ -1045,7 +1221,17 @@ def match_venue_stop_fills(
             continue
         order = candidates[0]
         order_id = str(order.get("orderId") or "")
-        if order_id in known:
+        identity = order_key(venue, symbol, order_id)
+        if identity in consumed:
+            errors.append({"symbol": symbol, "action": "VERIFY", "side": "buy", "size": str(strategy_qty),
+                           "error": "multiple strategy stops reference the same executed child"})
+            continue
+        consumed.add(identity)
+        if identity in known or order_id in known:
+            if order_id in known and len({r.get("symbol") for r in order_rows
+                                         if str(r.get("orderId")) == order_id}) > 1:
+                errors.append({"symbol": symbol, "action": "VERIFY", "side": "buy", "size": "-",
+                               "error": "ambiguous legacy order id requires scoped migration"})
             continue
         try:
             filled = _required_float(
@@ -1079,7 +1265,16 @@ def match_venue_stop_fills(
                 }
             )
             continue
-        if abs(filled - strategy_qty) > max(1e-9, strategy_qty * 1e-8):
+        for receipt in (strategy, order):
+            for field_name in ("qty", "origQty", "requestedQty", "positionQty"):
+                requested = _to_float(receipt.get(field_name))
+                if isfinite(requested) and requested > strategy_qty:
+                    strategy_qty = requested
+        if any("cancel" in str(r.get("orderStatus") or r.get("status") or "").lower()
+               for r in (strategy, order)):
+            strategy_qty = max(strategy_qty, (short_quantities or {}).get(symbol, 0.0))
+        partial = strategy_qty - filled > _stop_qty_tolerance(strategy_qty)
+        if partial or filled - strategy_qty > _stop_qty_tolerance(strategy_qty):
             errors.append(
                 {
                     "symbol": symbol,
@@ -1089,11 +1284,12 @@ def match_venue_stop_fills(
                     "error": (
                         "executed strategy stop quantity differs from the strategy "
                         f"row ({filled:.8g} vs {strategy_qty:.8g})"
+                        + ("; residual short requires protection or reduction" if partial else "")
                     ),
                 }
             )
         try:
-            fee, fee_coin = _fee_from_detail(order)
+            fee, fee_coin = _execution_fee(order)
         except ValueError as exc:
             errors.append(
                 {
@@ -1113,7 +1309,7 @@ def match_venue_stop_fills(
             OrderFill(
                 asset=_asset_for_symbol(symbol, symbol_assets),
                 symbol=symbol,
-                action="CLOSE",
+                action="REDUCE" if partial else "CLOSE",
                 side="buy",
                 stop_loss=stop if stop > 0.0 else None,
                 requested_size=strategy_qty,
@@ -1124,7 +1320,7 @@ def match_venue_stop_fills(
                 fee_coin=fee_coin,
                 unvalued_fees=native_order_fees(order),
                 order_id=order_id,
-                status=_FILLED,
+                status="partially_filled" if partial else _FILLED,
                 position_side="short",
                 client_oid=str(order.get("clientOid") or ""),
                 requested_stop_loss=stop if stop > 0.0 else None,
@@ -1142,6 +1338,9 @@ def _preflight_unfilled_orders(
     client: LiveTradingClient,
     *,
     report: ExecutionReport,
+    order_ids: set[tuple[str, str]] | None = None,
+    client_ids: set[tuple[str, str]] | None = None,
+    local_receipts: set[tuple[str, str, str]] | None = None,
 ) -> tuple[bool, bool]:
     """Cancel Atlas20's stale zero-fill orders; block on anything else.
 
@@ -1177,7 +1376,11 @@ def _preflight_unfilled_orders(
         except ValueError as exc:
             filled = float("nan")
             fill_error = str(exc)
-        own_order = bool(client_oid) and client_oid.startswith(("a20", "atlas20"))
+        own_order = bool(
+            (order_id and (symbol, order_id) in (order_ids or ()))
+            or (client_oid and (symbol, client_oid) in (client_ids or ()))
+            or (symbol, order_id, client_oid) in (local_receipts or ())
+        )
         if not own_order:
             report.failures.append(
                 {
@@ -1187,6 +1390,7 @@ def _preflight_unfilled_orders(
                     "size": str(row.get("qty") or "-"),
                     "error": (
                         "an unrelated unfilled order exists on this symbol; "
+                        + ("fill could not be proven flat; " if fill_error else "") +
                         f"clientOid={client_oid or '<missing>'}, orderId={order_id or '<missing>'}"
                     ),
                 }
@@ -1202,6 +1406,7 @@ def _preflight_unfilled_orders(
                     category=UTA_CATEGORY,
                     order_id=order_id or None,
                     client_oid=None if order_id else client_oid,
+                    **_symbol_scope(client.cancel_order, symbol),
                 )
             except (BitgetAPIError, ValueError, requests.RequestException) as exc:
                 cancel_error = _error_text(exc)
@@ -1211,17 +1416,25 @@ def _preflight_unfilled_orders(
         final_status = ""
         if order_id or client_oid:
             try:
-                after = (
-                    client.order_info(order_id=order_id)
-                    if order_id else client.order_info(client_oid=client_oid)
+                after = client.order_info(
+                    **({"order_id": order_id} if order_id else {"client_oid": client_oid}),
+                    **_symbol_scope(client.order_info, symbol),
                 )
                 final_status = str(after.get("orderStatus") or "").lower()
                 for key in ("orderId", "clientOid", "symbol", "side", "posSide"):
-                    if row.get(key) and after.get(key) and str(row[key]) != str(after[key]):
+                    if (
+                        row.get(key)
+                        and after.get(key)
+                        and str(row[key]) != str(after[key])
+                    ):
                         raise ValueError(f"unfilled order {key} mismatch")
-                final_filled = _required_float(after.get("cumExecQty"), "unfilled order cumExecQty")
+                final_filled = _required_float(
+                    after.get("cumExecQty"), "unfilled order cumExecQty"
+                )
                 if final_filled < 0 or final_filled < filled:
-                    raise ValueError("unfilled order cumExecQty is negative or decreased")
+                    raise ValueError(
+                        "unfilled order cumExecQty is negative or decreased"
+                    )
                 filled = final_filled
             except (BitgetAPIError, ValueError, requests.RequestException) as exc:
                 cancel_error = f"{cancel_error}; {_error_text(exc)}".strip("; ")
@@ -1257,12 +1470,62 @@ def _preflight_unfilled_orders(
     return not blocked, mutated
 
 
+@dataclass
+class _StrategyOwnership:
+    # IDs are scoped by symbol. Do not infer ownership from the symbol, side,
+    # an Atlas-looking prefix, or the mere existence of a short position.
+    order_ids: set[tuple[str, str]] = field(default_factory=set)
+    client_ids: set[tuple[str, str]] = field(default_factory=set)
+    legacy_attached: set[str] = field(default_factory=set)
+    legacy_exits: dict[str, float] = field(default_factory=dict)
+    bitget_cutover: bool = False
+    confirmed: dict[tuple[str, str], str] = field(default_factory=dict)
+    rejected_presets: dict[tuple[str, str], float] = field(default_factory=dict)
+    require_liquidation: bool = True
+    hedging: bool | None = None
+    parent_links: set[tuple[str, str]] = field(default_factory=set)
+
+    def capture(self, client: LiveTradingClient, symbols: set[str]) -> None:
+        """Import exact child receipts bound by the adapter during placement.
+
+        Some venues assign a separate, opaque client ID to the conditional
+        order. A prefix or the generic atlas20_owned flag proves nothing.
+        """
+        receipts = getattr(client, "_owned_stops", None)
+        if isinstance(receipts, Mapping):
+            for (symbol, order_id), client_oid in receipts.items():
+                if symbol in symbols and order_id and client_oid:
+                    self.confirmed[(symbol, str(order_id))] = str(client_oid)
+
+    def owns(self, row: dict[str, Any]) -> bool:
+        symbol = str(row.get("symbol") or "").upper()
+        oid = str(row.get("orderId") or "")
+        coid = str(row.get("clientOid") or "")
+        parent = str(row.get("parentOrderLinkId") or "")
+        if parent and oid and (symbol, parent) in self.parent_links:
+            return _short_stop_values(row, legacy=False) is not None
+        if (symbol, oid) in self.confirmed:
+            return not coid or coid == self.confirmed[(symbol, oid)]
+        if (symbol, oid) in self.order_ids or (symbol, coid) in self.client_ids:
+            return True
+        # Legacy Bitget position TPSL rows have no client identity. Preserve
+        # only verified attached mark-market loss stops on tracked short legs.
+        return bool(
+            oid
+            and not coid
+            and symbol in self.legacy_attached
+            and not row.get("takeProfit")
+            and _short_stop_values(row) is not None
+        )
+
+
 def _preflight_strategy_orders(
     client: LiveTradingClient,
     *,
     positions: list[dict[str, Any]],
     report: ExecutionReport,
     required_for_opens: bool,
+    ownership: _StrategyOwnership,
 ) -> tuple[bool, list[dict[str, Any]] | None]:
     """Verify that pending TPSL orders cannot ambush a new entry.
 
@@ -1273,7 +1536,7 @@ def _preflight_strategy_orders(
 
     try:
         rows = client.unfilled_strategy_orders(category=UTA_CATEGORY)
-    except (BitgetAPIError, ValueError, requests.RequestException) as exc:
+    except (BitgetAPIError, ValueError, requests.RequestException, TimeoutError) as exc:
         detail = f"could not query strategy orders: {_error_text(exc)}"
         if required_for_opens:
             report.failures.append(
@@ -1294,6 +1557,21 @@ def _preflight_strategy_orders(
         for row in positions
         if str(row.get("symbol") or "")
     }
+    # Bind a single Bitget attached TPSL to the exact short being fully
+    # unwound. No legacy name or anonymous stop is trusted account-wide.
+    if getattr(client, "venue", "bitget") == "bitget":
+        for sym, qty in ownership.legacy_exits.items():
+            attached = [r for r in rows if str(r.get("symbol") or "").upper() == sym
+                        and not _terminal_strategy_order(r)]
+            if len(attached) != 1:
+                continue
+            stop = attached[0]
+            coid = str(stop.get("clientOid") or "")
+            values = _short_stop_values(stop)
+            if (stop.get("orderId") and values
+                    and abs(values[0] - qty) <= _stop_qty_tolerance(qty)
+                    and (not coid or (ownership.bitget_cutover and re.fullmatch(r"ls104stop[1-9]\d*", coid)))):
+                ownership.order_ids.add((sym, str(stop["orderId"])))
     ok = True
     for row in rows:
         if _terminal_strategy_order(row):
@@ -1305,9 +1583,11 @@ def _preflight_strategy_orders(
             issue = f"strategy order {order_id} exists with no open position"
         elif signed_qty > 0.0:
             issue = f"strategy order {order_id} is attached to a long position"
-        elif _short_stop_values(row) is None:
+        elif _short_stop_values(row, legacy=getattr(client, "venue", "bitget") == "bitget") is None:
+            issue = f"strategy order {order_id} is not a short mark-price market stop"
+        elif not ownership.owns(row):
             issue = (
-                f"strategy order {order_id} is not a short mark-price market stop"
+                f"foreign strategy order {order_id} is not recorded Atlas protection"
             )
         else:
             continue
@@ -1332,7 +1612,8 @@ def _leverage_settings(client: LiveTradingClient) -> Mapping[str, Any]:
     read_positions = getattr(client, "position_settings", None)
     rows = read_positions() if callable(read_positions) else None
     if not isinstance(rows, list) or any(
-        not isinstance(row, dict) or str(row.get("posSide")).lower() not in {"long", "short"}
+        not isinstance(row, dict)
+        or str(row.get("posSide")).lower() not in {"long", "short"}
         for row in rows
     ):
         raise ValueError("invalid leverage settings readback")
@@ -1356,8 +1637,14 @@ def _leverage_error_from_settings(
         if isinstance(row, dict)
         and str(row.get("symbol") or "").upper() == symbol.upper()
         and str(row.get("marginMode") or "").lower() == margin_mode
-        and str(row.get("posSide") or pos_side).lower() == pos_side.lower()
     ]
+    def scope(row: Mapping[str, Any]) -> str:
+        return str(row.get("configSide", row.get("posSide")) or "").lower()
+
+    if any(scope(row) in {"long", "short"} for row in candidates):
+        candidates = [row for row in candidates if scope(row) == pos_side.lower()]
+    else:
+        candidates = [row for row in candidates if scope(row) in {"", "net", "both"}]
     if not candidates:
         return f"leverage readback has no {margin_mode} config for {symbol}"
     side_key = "shortLeverage" if pos_side.lower() == "short" else "longLeverage"
@@ -1376,7 +1663,9 @@ def _leverage_error_from_settings(
             observed.append(value)
     if not observed:
         return f"leverage readback has no numeric leverage for {symbol}"
-    if any(abs(value - float(leverage)) <= 1e-9 for value in observed):
+    if len(observed) == len(candidates) and all(
+        abs(value - float(leverage)) <= 1e-9 for value in observed
+    ):
         return None
     return (
         f"leverage readback mismatch for {symbol}: "
@@ -1408,24 +1697,36 @@ def _leverage_readback_error(
 
 
 def _terminal_strategy_order(row: dict[str, Any]) -> bool:
-    status = str(row.get("orderStatus") or row.get("status") or "").lower()
-    return status in {"cancelled", "canceled", "filled", "triggered", "failed"}
+    return any(
+        str(row.get(key) or "").strip().lower() in {
+            "cancelled", "canceled", "filled", "triggered", "failed", "inactive", "deactivated",
+            "rejected", "expired", "success", "partiallyfilledcanceled", "partiallyfilledcancelled",
+        }
+        for key in ("orderStatus", "status")
+    )
 
 
-#: Fraction of the expected stop price that the post-fill stop checks accept
-#: before declaring the leg unprotected.  The stop attached to an entry order is
-#: computed from the *planned* price, while the expected stop is recomputed from
-#: the venue's *filled* weighted entry, so a market order legitimately leaves the
-#: two a slippage apart.  Both the reconciler and the verifier must use this one
-#: constant: they compare the same two numbers, and a narrower verifier tolerance
-#: emergency-closed a correctly protected BTC short on 2026-12-06 over a 0.106%
-#: gap even after the reconciler had accepted it.
 _STOP_NORMALIZATION_TOLERANCE = 0.005
 
 
-def _short_stop_values(row: dict[str, Any]) -> tuple[float, float] | None:
-    """Quantity and trigger price for one valid short-side mark stop."""
-
+def _short_stop_values(
+    row: dict[str, Any], *, legacy: bool = True
+) -> tuple[float, float] | None:
+    """Return only the unexecuted quantity of a reducing mark-market stop."""
+    if _terminal_strategy_order(row) or row.get("expiring"):
+        return None
+    statuses = {str(row[k]).lower() for k in ("orderStatus", "status") if row.get(k)}
+    if not statuses and not legacy:
+        return None
+    if statuses - {"live", "normal", "active", "new", "untriggered", "not_trigger", "not_triggered", "pending"}:
+        return None
+    if not legacy and statuses - {"live", "active", "new", "untriggered"}:
+        return None
+    if row.get("positionIdx") not in (None, "") and str(row["positionIdx"]) not in {"0", "2"}:
+        return None
+    reducing = row.get("reduceOnly", legacy)
+    if str(reducing).lower() not in {"true", "yes", "1"} or row.get("takeProfit"):
+        return None
     if str(row.get("posSide") or "").lower() not in {"", "short", "net"}:
         return None
     if str(row.get("side") or "").lower() != "buy":
@@ -1438,6 +1739,16 @@ def _short_stop_values(row: dict[str, Any]) -> tuple[float, float] | None:
         return None
     try:
         qty = float(row.get("qty") or row.get("quantity") or row.get("size") or 0.0)
+        executed = float(row.get("cumExecQty") or 0)
+        if not isfinite(executed) or executed < 0 or not isfinite(qty):
+            return None
+        qty = float(Decimal(str(qty)) - Decimal(str(executed)))
+        for field in ("leavesQty", "remainingQty"):
+            if row.get(field) not in (None, ""):
+                leaves = float(row[field])
+                if not isfinite(leaves):
+                    return None
+                qty = min(qty, leaves)
         stop = float(
             row.get("stopLoss")
             or row.get("slTriggerPrice")
@@ -1451,73 +1762,115 @@ def _short_stop_values(row: dict[str, Any]) -> tuple[float, float] | None:
     return qty, stop
 
 
+def _stop_qty_tolerance(qty: float, spec: ContractSpec | None = None) -> float:
+    # Decimal lot sizes can acquire a few ulps in a sum. Never forgive a lot.
+    step = getattr(spec, "quantity_multiplier", 0.0)
+    return min(4 * ulp(qty), step / 4) if step > 0 else 4 * ulp(qty)
+
+
+def _matches_short_leg(
+    position: Mapping[str, Any], row: Mapping[str, Any], ownership: _StrategyOwnership | None,
+) -> bool:
+    expected = position.get("positionIdx")
+    actual = row.get("positionIdx")
+    if (str(expected) == "2" or str(actual) == "2") and str(row.get("posSide") or "").lower() != "short":
+        return False
+    if expected not in (None, ""):
+        return str(expected) in {"0", "2"} and str(actual) == str(expected)
+    if actual not in (None, "") and ownership and ownership.hedging is not None:
+        return str(actual) == ("2" if ownership.hedging else "0")
+    return True
+
+
+def _stop_coverage(
+    position: dict[str, Any],
+    strategy_orders: list[dict[str, Any]],
+    *,
+    expected_stop: float | None = None,
+    ownership: _StrategyOwnership | None = None,
+    spec: ContractSpec | None = None,
+    legacy: bool = True,
+    allow_missing_order_ids: bool = False,
+) -> tuple[list[tuple[float, float]], str | None]:
+    symbol = str(position.get("symbol") or "").upper()
+    raw_liquidation = position.get("liquidationPrice")
+    liquidation = _to_float(raw_liquidation)
+    require_liquidation = ownership.require_liquidation if ownership else not legacy
+    if require_liquidation and raw_liquidation in (None, ""):
+        return [], "liquidationPrice is missing; cannot verify stop protection"
+    if raw_liquidation not in (None, "") and (not isfinite(liquidation) or liquidation <= 0):
+        return [], f"liquidationPrice is invalid: {raw_liquidation!r}"
+    if expected_stop is not None and (not isfinite(expected_stop) or expected_stop <= 0):
+        return [], "expected stop is invalid"
+    valid: list[tuple[float, float]] = []
+    seen: set[tuple[str, str]] = set()
+    require_ids = not (allow_missing_order_ids and legacy and ownership is None)
+    issue = None
+    for row in strategy_orders:
+        if str(row.get("symbol") or "").upper() != symbol or _terminal_strategy_order(row):
+            continue
+        ids = {(k, str(row[k])) for k in ("orderId", "clientOid") if row.get(k)}
+        values = _short_stop_values(row, legacy=legacy)
+        if (
+            (require_ids and not ids)
+            or seen.intersection(ids)
+            or not _matches_short_leg(position, row, ownership)
+            or not values
+            or (ownership and not ownership.owns(row))
+        ):
+            issue = f"unexpected strategy order {row.get('orderId') or '<unknown>'}"
+            continue
+        seen.update(ids)
+        qty, stop = values
+        if raw_liquidation not in (None, "") and stop >= liquidation:
+            issue = f"stop {stop:.8g} is not before liquidation {liquidation:.8g}"
+            continue
+        if expected_stop is not None:
+            tick = getattr(spec, "price_multiplier", 0.0)
+            tolerance = tick / 2 if tick > 0 else 0.0
+            # Bitget may explicitly reject replacing a single legacy preset
+            # (45115). Only its exact original trigger survives that rejection.
+            retained = ownership and ownership.rejected_presets.get(
+                (symbol, str(row.get("orderId") or ""))
+            ) == stop
+            if (legacy and not row.get("clientOid") and "reduceOnly" not in row
+                    and (retained or (not tick and ownership is None))):
+                tolerance = max(tolerance, expected_stop * _STOP_NORMALIZATION_TOLERANCE)
+            if abs(stop - expected_stop) > max(tolerance, 4 * ulp(expected_stop)):
+                issue = f"stop {stop:.8g} differs from expected {expected_stop:.8g}"
+                continue
+        valid.append((qty, stop))
+    return valid, issue
+
+
 def short_stop_symbol_issue(
     position: dict[str, Any],
     strategy_orders: list[dict[str, Any]],
     *,
     expected_stop: float | None = None,
+    ownership: _StrategyOwnership | None = None,
+    spec: ContractSpec | None = None,
+    legacy: bool = True,
+    coverage_only: bool = False,
+    allow_missing_order_ids: bool = False,
 ) -> str | None:
-    """Explain why the live stop orders do not protect one short position."""
-
-    symbol = str(position.get("symbol") or "").upper()
-    active = [
-        row
-        for row in strategy_orders
-        if str(row.get("symbol") or "").upper() == symbol
-        and not _terminal_strategy_order(row)
-    ]
-    if not active:
-        return "no active strategy stop"
-
-    parsed: list[tuple[float, float]] = []
-    for row in active:
-        values = _short_stop_values(row)
-        if values is None:
-            order_id = str(row.get("orderId") or row.get("clientOid") or "<unknown>")
-            return f"unexpected strategy order {order_id}"
-        parsed.append(values)
-
+    """Check each trigger independently before summing active protection."""
+    valid, issue = _stop_coverage(
+        position, strategy_orders, expected_stop=expected_stop, ownership=ownership,
+        spec=spec, legacy=legacy, allow_missing_order_ids=allow_missing_order_ids,
+    )
+    if not valid:
+        return issue or "no active strategy stop"
     position_qty = abs(_signed_position_qty(position))
-    stop_qty = sum(qty for qty, _ in parsed)
-    qty_tolerance = max(1e-9, position_qty * 1e-6)
-    if stop_qty + qty_tolerance < position_qty:
-        return f"stop quantity {stop_qty:.8g} < position {position_qty:.8g}"
-    if stop_qty - qty_tolerance > position_qty:
+    stop_qty = fsum(qty for qty, _ in valid)
+    tolerance = _stop_qty_tolerance(position_qty, spec)
+    if position_qty - stop_qty > tolerance:
+        return issue or f"stop quantity {stop_qty:.8g} < position {position_qty:.8g}"
+    if coverage_only:
+        return issue if legacy and issue and issue.startswith("unexpected") else None
+    if stop_qty - position_qty > tolerance:
         return f"stop quantity {stop_qty:.8g} > position {position_qty:.8g}"
-
-    if expected_stop is not None and expected_stop > 0.0:
-        weighted_stop = (
-            parsed[0][1]
-            if len({stop for _, stop in parsed}) == 1
-            else sum(qty * stop for qty, stop in parsed) / stop_qty
-        )
-        # Multiple increase orders leave multiple exchange stops, each rounded
-        # independently, so compare their quantity-weighted protection to the
-        # latest weighted-entry stop.  The allowance must cover entry slippage,
-        # not just rounding -- see _STOP_NORMALIZATION_TOLERANCE.
-        tolerance = max(1e-9, float(expected_stop) * _STOP_NORMALIZATION_TOLERANCE)
-        if abs(weighted_stop - float(expected_stop)) > tolerance:
-            return (
-                f"weighted stop {weighted_stop:.8g} differs from expected "
-                f"{float(expected_stop):.8g}"
-            )
-    else:
-        weighted_stop = (
-            parsed[0][1]
-            if len({stop for _, stop in parsed}) == 1
-            else sum(qty * stop for qty, stop in parsed) / stop_qty
-        )
-    liquidation_raw = position.get("liquidationPrice")
-    if liquidation_raw not in (None, ""):
-        liquidation = _to_float(liquidation_raw)
-        if not isfinite(liquidation) or liquidation <= 0.0:
-            return f"liquidationPrice is invalid: {liquidation_raw!r}"
-        if weighted_stop >= liquidation:
-            return (
-                f"stop {weighted_stop:.8g} is not before liquidation "
-                f"{liquidation:.8g}"
-            )
-    return None
+    return issue
 
 
 def _venue_stop_protected_symbols(
@@ -1525,6 +1878,9 @@ def _venue_stop_protected_symbols(
     positions: list[dict[str, Any]],
     *,
     expected_stops: dict[str, float] | None = None,
+    ownership: _StrategyOwnership | None = None,
+    specs: Mapping[str, ContractSpec] | None = None,
+    legacy: bool = True,
 ) -> tuple[set[str], dict[str, str]]:
     wanted = {
         str(symbol).upper(): float(stop)
@@ -1540,6 +1896,7 @@ def _venue_stop_protected_symbols(
             position,
             strategy_orders,
             expected_stop=wanted.get(symbol),
+            ownership=ownership, spec=(specs or {}).get(symbol), legacy=legacy, coverage_only=True,
         )
         if issue is None:
             protected.add(symbol)
@@ -1551,37 +1908,26 @@ def _venue_stop_protected_symbols(
 def _venue_readback_short_stops(
     strategy_orders: list[dict[str, Any]] | None,
     positions: list[dict[str, Any]],
+    *,
+    ownership: _StrategyOwnership | None = None,
+    expected_stops: Mapping[str, float] | None = None,
+    specs: Mapping[str, ContractSpec] | None = None,
+    legacy: bool = True,
 ) -> dict[str, float]:
-    """Return the actual live stop trigger price read back from the venue."""
-
-    if not strategy_orders:
-        return {}
+    """Only persist a real, individually verified trigger covering the full leg."""
     readback: dict[str, float] = {}
     for position in positions:
-        if _signed_position_qty(position) >= 0.0:
-            continue
         symbol = str(position.get("symbol") or "").upper()
-        if not symbol:
+        if not symbol or _signed_position_qty(position) >= 0:
             continue
-        parsed: list[tuple[float, float]] = []
-        for row in strategy_orders:
-            if (
-                str(row.get("symbol") or "").upper() != symbol
-                or _terminal_strategy_order(row)
-            ):
-                continue
-            values = _short_stop_values(row)
-            if values is not None:
-                parsed.append(values)
-        if not parsed:
-            continue
-        total_qty = sum(qty for qty, _ in parsed)
-        if total_qty > 0.0:
-            readback[symbol] = (
-                parsed[0][1]
-                if len({stop for _, stop in parsed}) == 1
-                else sum(qty * stop for qty, stop in parsed) / total_qty
-            )
+        spec = (specs or {}).get(symbol)
+        valid, _ = _stop_coverage(
+            position, strategy_orders or [], ownership=ownership, legacy=legacy,
+            expected_stop=(expected_stops or {}).get(symbol), spec=spec,
+        )
+        size = abs(_signed_position_qty(position))
+        if valid and size - fsum(q for q, _ in valid) <= _stop_qty_tolerance(size, spec):
+            readback[symbol] = max(trigger for _, trigger in valid)
     return readback
 
 
@@ -1591,15 +1937,17 @@ def _reconcile_short_stop_orders(
     positions: list[dict[str, Any]],
     *,
     expected_stops: dict[str, float],
+    ownership: _StrategyOwnership | None = None,
+    specs: Mapping[str, ContractSpec] | None = None,
 ) -> tuple[list[dict[str, Any]] | None, str | None, bool]:
     """Collapse per-order exchange stops into one full-position stop per short."""
 
     try:
         strategy_orders = client.unfilled_strategy_orders(category=UTA_CATEGORY)
-    except (BitgetAPIError, ValueError, requests.RequestException) as exc:
+    except (BitgetAPIError, ValueError, requests.RequestException, TimeoutError) as exc:
         return None, _error_text(exc), False
 
-    changed = False
+    legacy = getattr(client, "venue", "bitget") == "bitget"
     mutated = False
     for position in positions:
         if _signed_position_qty(position) >= 0.0:
@@ -1619,8 +1967,22 @@ def _reconcile_short_stop_orders(
         parsed: list[tuple[dict[str, Any], float, float]] = []
         invalid = False
         for row in active:
-            values = _short_stop_values(row)
-            if values is None:
+            values = _short_stop_values(row, legacy=legacy)
+            # Standalone Bitget normalization historically receives just one
+            # full-leg attached stop and its committed price, without a ledger.
+            legacy_match = (
+                ownership is None
+                and getattr(client, "venue", "bitget") == "bitget"
+                and not row.get("clientOid")
+                and len(active) == 1
+                and values is not None
+                and abs(values[0] - abs(_signed_position_qty(position))) <= _stop_qty_tolerance(values[0])
+                and abs(values[1] - expected)
+                <= expected * _STOP_NORMALIZATION_TOLERANCE
+            )
+            if values is None or not _matches_short_leg(position, row, ownership) or not (
+                legacy_match or ownership and ownership.owns(row)
+            ):
                 invalid = True
                 break
             parsed.append((row, values[0], values[1]))
@@ -1659,77 +2021,106 @@ def _reconcile_short_stop_orders(
             )
             continue
         position_qty = abs(_signed_position_qty(position))
-        # Always normalize to the exact weighted-entry 20% stop on the venue
-        # grid (never skipping up to 0.5%).  ``_STOP_NORMALIZATION_TOLERANCE``
-        # remains in ``short_stop_symbol_issue`` only as the emergency-close
-        # fallback tolerance if the venue rejects a tick-rounded modify.
-        exact_price_tolerance = max(1e-9, abs(float(expected)) * 1e-8)
-        symbol_changed = False
-        try:
-            if (
-                abs(keeper_qty - position_qty) > max(1e-9, position_qty * 1e-8)
-                or abs(keeper_stop - float(expected)) > exact_price_tolerance
-            ):
-                mutated = True
-                client.modify_strategy_order(
-                    order_id=keeper_id,
-                    qty=position_qty,
-                    stop_loss=float(expected),
-                    sl_trigger_by=MARK_PRICE_TRIGGER,
-                    sl_order_type="market",
-                )
-                changed = True
-                symbol_changed = True
-            cancelled = 0
-            for row, _, _ in parsed:
-                order_id = str(row.get("orderId") or "")
-                if not order_id or order_id == keeper_id:
-                    continue
-                mutated = True
-                client.cancel_strategy_order(order_id=order_id)
-                cancelled += 1
-                changed = True
-                symbol_changed = True
-        except (BitgetAPIError, ValueError, requests.RequestException) as exc:
-            if (
-                len(parsed) == 1
-                and abs(keeper_qty - position_qty) <= max(1e-9, position_qty * 1e-8)
-                and short_stop_symbol_issue(
-                    position, active, expected_stop=float(expected)
-                )
-                is None
-            ):
-                report.margin_notes.append(
-                    f"{symbol}: 止损微调被交易所拒绝（{_error_text(exc)}），"
-                    f"保留现有保护止损 {keeper_stop:.8g}"
-                )
-            else:
-                report.failures.append(
-                    {
-                        "symbol": symbol,
-                        "action": "VERIFY",
-                        "side": "short",
-                        "size": f"{position_qty:.12g}",
-                        "error": f"could not normalize short stop orders: {_error_text(exc)}",
-                    }
-                )
+        spec = (specs or {}).get(symbol)
+        tolerance = _stop_qty_tolerance(position_qty, spec)
+        cancelled = 0
+        error = ""
+        needs_amend = (
+            abs(keeper_qty - position_qty) > tolerance
+            or abs(keeper_stop - float(expected)) > 4 * ulp(float(expected))
+        )
+        if not needs_amend and len(parsed) == 1:
             continue
-        if symbol_changed:
+
+        def verified_keeper() -> bool:
+            current = [
+                r for r in strategy_orders
+                if str(r.get("symbol") or "").upper() == symbol
+                and str(r.get("orderId") or "") == keeper_id
+                and not _terminal_strategy_order(r)
+            ]
+            return len(current) == 1 and short_stop_symbol_issue(
+                position, current, expected_stop=expected, ownership=ownership,
+                spec=spec, legacy=legacy,
+            ) is None
+
+        # An acknowledgement is not execution evidence. Re-read after every
+        # attempted mutation, including timeouts and explicit rejections.
+        if needs_amend:
+            mutated = True
+            try:
+                ack = client.modify_strategy_order(
+                    order_id=keeper_id, qty=position_qty, stop_loss=float(expected),
+                    sl_trigger_by=MARK_PRICE_TRIGGER, sl_order_type="market",
+                    **_symbol_scope(client.modify_strategy_order, symbol),
+                )
+                if ownership:
+                    ownership.capture(client, {symbol})
+                    replacement = str(ack.get("orderId") or "") if isinstance(ack, dict) else ""
+                    if replacement and (symbol, replacement) in ownership.confirmed:
+                        keeper_id = replacement
+            except (BitgetAPIError, ValueError, requests.RequestException) as exc:
+                error = _error_text(exc)
+                if (
+                    legacy and ownership and len(parsed) == 1
+                    and isinstance(exc, BitgetAPIError) and re.search(r"\b45115\b", error)
+                    and symbol in ownership.legacy_attached and not keeper.get("clientOid")
+                    and "reduceOnly" not in keeper and abs(keeper_qty - position_qty) <= tolerance
+                    and position.get("liquidationPrice") not in (None, "")
+                ):
+                    ownership.rejected_presets[symbol, keeper_id] = keeper_stop
+            try:
+                strategy_orders = client.unfilled_strategy_orders(category=UTA_CATEGORY)
+            except (BitgetAPIError, ValueError, requests.RequestException) as exc:
+                return None, _error_text(exc), mutated
+            if error and len(parsed) == 1 and verified_keeper():
+                report.margin_notes.append(
+                    f"{symbol}: 止损微调被交易所拒绝（{error}），保留现有保护止损 {keeper_stop:.8g}"
+                )
+                continue
+        for row, _, _ in parsed:
+            if error or not verified_keeper():
+                error = error or "amended keeper coverage not confirmed"
+                break
+            order_id = str(row.get("orderId") or "")
+            if not order_id or order_id == keeper_id:
+                continue
+            if not any(
+                str(r.get("symbol") or "").upper() == symbol
+                and str(r.get("orderId") or "") == order_id
+                and not _terminal_strategy_order(r) and ownership and ownership.owns(r)
+                for r in strategy_orders
+            ):
+                continue
+            mutated = True
+            try:
+                client.cancel_strategy_order(
+                    order_id=order_id, **_symbol_scope(client.cancel_strategy_order, symbol)
+                )
+            except (BitgetAPIError, ValueError, requests.RequestException) as exc:
+                error = _error_text(exc)
+            try:
+                strategy_orders = client.unfilled_strategy_orders(category=UTA_CATEGORY)
+            except (BitgetAPIError, ValueError, requests.RequestException) as exc:
+                return None, _error_text(exc), mutated
+            if any(str(r.get("symbol") or "").upper() == symbol and
+                   str(r.get("orderId") or "") == order_id and not _terminal_strategy_order(r)
+                   for r in strategy_orders):
+                error = error or "sibling cancellation not confirmed"
+                break
+            cancelled += 1
+        if error or not verified_keeper():
+            report.failures.append({
+                "symbol": symbol, "action": "VERIFY", "side": "short",
+                "size": f"{position_qty:.12g}",
+                "error": f"could not normalize short stop orders: {error or 'keeper missing'}",
+            })
+        else:
             report.margin_notes.append(
                 f"{symbol}: 止损策略单已归一为 {position_qty:.8g} 张 @ "
                 f"{float(expected):.8g}，取消 {cancelled} 张重复单"
             )
-
-    if not changed:
-        return strategy_orders, None, mutated
-    try:
-        return (
-            client.unfilled_strategy_orders(category=UTA_CATEGORY),
-            None,
-            mutated,
-        )
-    except (BitgetAPIError, ValueError, requests.RequestException) as exc:
-        return None, _error_text(exc), mutated
+    return strategy_orders, None, mutated
 
 
 def _cancel_symbol_strategy_orders(
@@ -1739,6 +2130,7 @@ def _cancel_symbol_strategy_orders(
     symbol: str,
     strict: bool = True,
     note_label: str = "紧急平仓后",
+    ownership: _StrategyOwnership | None = None,
 ) -> bool:
     """Cancel residual strategy orders only after the leg has been flattened."""
 
@@ -1766,7 +2158,9 @@ def _cancel_symbol_strategy_orders(
             )
         return mutated
     for row in rows:
-        if str(row.get("symbol") or "").upper() != upper or _terminal_strategy_order(row):
+        if str(row.get("symbol") or "").upper() != upper or _terminal_strategy_order(
+            row
+        ):
             continue
         order_id = str(row.get("orderId") or "")
         client_oid = str(row.get("clientOid") or "")
@@ -1782,11 +2176,23 @@ def _cancel_symbol_strategy_orders(
                     }
                 )
             continue
+        if ownership is None or not ownership.owns(row):
+            report.failures.append(
+                {
+                    "symbol": upper,
+                    "action": "VERIFY",
+                    "side": "-",
+                    "size": "-",
+                    "error": f"foreign strategy order {order_id or client_oid} left untouched; new opens are blocked",
+                }
+            )
+            continue
         mutated = True
         try:
             client.cancel_strategy_order(
                 order_id=order_id or None,
                 client_oid=None if order_id else client_oid,
+                **_symbol_scope(client.cancel_strategy_order, upper),
             )
             report.margin_notes.append(
                 f"{upper}: {note_label}已撤销策略单 {order_id or client_oid}"
@@ -1815,20 +2221,38 @@ def _cancel_symbol_strategy_orders(
 
 
 def _verify_no_strategy_orders(
-    client: LiveTradingClient, report: ExecutionReport, symbols: set[str] | None = None,
+    client: LiveTradingClient,
+    report: ExecutionReport,
+    symbols: set[str] | None = None,
 ) -> None:
     """A cancellation acknowledgement is insufficient for a cutover commit."""
     try:
         rows = client.unfilled_strategy_orders(category=UTA_CATEGORY)
         for row in rows:
             symbol = str(row.get("symbol") or "").upper()
-            if _terminal_strategy_order(row) or (symbols is not None and symbol not in symbols):
+            if _terminal_strategy_order(row) or (
+                symbols is not None and symbol not in symbols
+            ):
                 continue
-            report.failures.append({"symbol": symbol or "*", "action": "VERIFY", "side": "-", "size": "-",
-                                    "error": "active strategy order remains after close or long-only execution"})
+            report.failures.append(
+                {
+                    "symbol": symbol or "*",
+                    "action": "VERIFY",
+                    "side": "-",
+                    "size": "-",
+                    "error": "active strategy order remains after close or long-only execution",
+                }
+            )
     except (BitgetAPIError, ValueError, requests.RequestException) as exc:
-        report.failures.append({"symbol": "*", "action": "VERIFY", "side": "-", "size": "-",
-                                "error": f"final strategy order readback failed: {_error_text(exc)}"})
+        report.failures.append(
+            {
+                "symbol": "*",
+                "action": "VERIFY",
+                "side": "-",
+                "size": "-",
+                "error": f"final strategy order readback failed: {_error_text(exc)}",
+            }
+        )
 
 
 def _short_stop_confirmed(requested: float | None, payload: dict[str, Any]) -> bool:
@@ -1891,12 +2315,18 @@ def _positions_funding_signature(
 
 
 def _live_margin_delta(
-    row: dict[str, Any], margin_ratio: float, *, leverage: float | None = None,
+    row: dict[str, Any],
+    margin_ratio: float,
+    *,
+    leverage: float | None = None,
 ) -> tuple[str, float, float] | None:
     """Get side, starting balance and signed adjustment for one live leg."""
 
     qty = _signed_position_qty(row)
-    if abs(qty) <= 1e-12 or str(row.get("marginMode") or "").lower() != MARGIN_MODE_ISOLATED:
+    if (
+        abs(qty) <= 1e-12
+        or str(row.get("marginMode") or "").lower() != MARGIN_MODE_ISOLATED
+    ):
         return None
     mark = _to_float(row.get("markPrice"))
     entry = _to_float(row.get("avgPrice"))
@@ -1907,20 +2337,31 @@ def _live_margin_delta(
         return None
     side = "long" if qty > 0.0 else "short"
     target = isolated_target_margin(
-        qty=abs(qty), mark_price=mark, entry_price=entry,
-        margin_ratio=margin_ratio, side=side, current_locked=balance,
-        leverage=leverage or _to_float(row.get("leverage") or row.get(f"{side}Leverage")) or 4.0,
+        qty=abs(qty),
+        mark_price=mark,
+        entry_price=entry,
+        margin_ratio=margin_ratio,
+        side=side,
+        current_locked=balance,
+        leverage=leverage
+        or _to_float(row.get("leverage") or row.get(f"{side}Leverage"))
+        or 4.0,
     )
     return side, balance, target - balance
 
 
 def _release_position(
-    rows: list[dict[str, Any]], symbol: str, side: str, ratio: float,
+    rows: list[dict[str, Any]],
+    symbol: str,
+    side: str,
+    ratio: float,
 ) -> tuple[float, float, float]:
     """Require one isolated position on the intended side for a margin release."""
 
     matches = [
-        row for row in rows if str(row.get("symbol") or "").upper() == symbol
+        row
+        for row in rows
+        if str(row.get("symbol") or "").upper() == symbol
         and _signed_position_qty(row) * (1 if side == "long" else -1) > 0.0
     ]
     adjustment = _live_margin_delta(matches[0], ratio) if len(matches) == 1 else None
@@ -1930,7 +2371,10 @@ def _release_position(
 
 
 def _portfolio_margin(
-    rows: list[dict[str, Any]], *, reserve_ratio: float | None = None, leverage: float | None = None,
+    rows: list[dict[str, Any]],
+    *,
+    reserve_ratio: float | None = None,
+    leverage: float | None = None,
 ) -> float:
     """Sum posted balances, reserving any outstanding buffer before buying."""
 
@@ -1940,12 +2384,16 @@ def _portfolio_margin(
             continue
         symbol = str(row.get("symbol") or "<unknown>")
         balance = _required_float(
-            row.get("positionBalance"), f"{symbol} positionBalance", positive=True,
+            row.get("positionBalance"),
+            f"{symbol} positionBalance",
+            positive=True,
         )
         if reserve_ratio is not None:
             adjustment = _live_margin_delta(row, reserve_ratio, leverage=leverage)
             if adjustment is None:
-                raise ValueError(f"cannot verify isolated margin utilization for {symbol}")
+                raise ValueError(
+                    f"cannot verify isolated margin utilization for {symbol}"
+                )
             balance += max(0.0, adjustment[2])
         total += balance
     return total
@@ -1956,28 +2404,39 @@ def _marked_gross(rows: list[dict[str, Any]]) -> float:
     for row in rows:
         qty = abs(_signed_position_qty(row))
         if qty > 1e-12:
-            mark = _required_float(row.get("markPrice"), "gross exposure markPrice", positive=True)
+            mark = _required_float(
+                row.get("markPrice"), "gross exposure markPrice", positive=True
+            )
             gross += qty * mark
     return gross
 
 
 def _read_consistent_positions(
-    client: LiveTradingClient, check_fn: Callable[[list[dict[str, Any]]], None], *,
-    sleep: Callable[[float], None], clock: Callable[[], float],
-    timeout_seconds: float = 2.0, poll_seconds: float = 0.25,
+    client: LiveTradingClient,
+    check_fn: Callable[[list[dict[str, Any]]], None],
+    *,
+    sleep: Callable[[float], None],
+    clock: Callable[[], float],
+    timeout_seconds: float = 2.0,
+    poll_seconds: float = 0.25,
 ) -> list[dict[str, Any]]:
     """Retry a read-only consistency check, never an order or margin mutation."""
-    if not isfinite(timeout_seconds) or timeout_seconds < 0 or not isfinite(poll_seconds) or poll_seconds <= 0:
+    if (
+        not isfinite(timeout_seconds)
+        or timeout_seconds < 0
+        or not isfinite(poll_seconds)
+        or poll_seconds <= 0
+    ):
         raise ValueError("invalid position polling parameters")
     deadline = clock() + timeout_seconds
     # Bound attempts independently of the clock (including frozen test clocks).
     retries = ceil(timeout_seconds / poll_seconds)
     while True:
-        rows = client.current_positions()
         try:
+            rows = client.current_positions()
             check_fn(rows)
             return rows
-        except ValueError:
+        except (BitgetAPIError, ValueError, requests.RequestException):
             remaining = deadline - clock()
             if retries <= 0 or remaining <= 0:
                 raise
@@ -1993,8 +2452,12 @@ def _utc_now(clock: Callable[[], float]) -> datetime:
 
 
 def _check_planned_positions(
-    baseline: Mapping[str, float], rows: list[dict[str, Any]], fills: list[OrderFill],
-    *, order: OrderIntent | None = None, partial: float = 0.0,
+    baseline: Mapping[str, float],
+    rows: list[dict[str, Any]],
+    fills: list[OrderFill],
+    *,
+    order: OrderIntent | None = None,
+    partial: float = 0.0,
 ) -> None:
     """Reconcile the plan snapshot plus only the fills made by this process."""
 
@@ -2022,13 +2485,17 @@ def _check_planned_positions(
         rounding[symbol] = rounding.get(symbol, 0.0) + ulp(delta)
     if order is not None and partial > 0.0:
         symbol = order.symbol.upper()
-        expected[symbol] = expected.get(symbol, 0.0) + (partial if order.side == "buy" else -partial)
+        expected[symbol] = expected.get(symbol, 0.0) + (
+            partial if order.side == "buy" else -partial
+        )
     for symbol in sorted(actual.keys() | expected.keys()):
         want = expected.get(symbol, 0.0)
         got = actual.get(symbol, 0.0)
         # A large sale can leave a tiny remainder. Include the precision of
         # both operands, since subtraction can lose significant digits.
-        if abs(want - got) > max(1e-12, 4 * ulp(want), 4 * ulp(got), rounding.get(symbol, 0.0)):
+        if abs(want - got) > max(
+            1e-12, 4 * ulp(want), 4 * ulp(got), rounding.get(symbol, 0.0)
+        ):
             raise ValueError(
                 f"{symbol} position changed since planning "
                 f"(expected={want:.12g}, observed={got:.12g})"
@@ -2057,7 +2524,9 @@ def _allocate_margin_adds(
     floor_scale = min(1.0, headroom / minimum) if minimum > 0 else 0.0
     extra_scale = min(1.0, max(0.0, headroom - minimum) / extra) if extra > 0 else 0.0
     funded = []
-    for (symbol, amount, side, balance), floor in zip(adjustments, required, strict=True):
+    for (symbol, amount, side, balance), floor in zip(
+        adjustments, required, strict=True
+    ):
         amount = floor * floor_scale + (amount - floor) * extra_scale
         if amount > 0.01:
             funded.append((symbol, amount, side, balance))
@@ -2086,6 +2555,81 @@ class SmartOrderOutcome:
     failures: list[dict[str, str]] = field(default_factory=list)
     halt_all_orders: bool = False
     isolated_ok: bool = True
+    submitted_client_oids: list[str] = field(default_factory=list, repr=False)
+
+
+@dataclass
+class _PendingChild:
+    order_id: str
+    client_oid: str
+    qty: float
+    leg: str
+    progress: _FillProgress = field(default_factory=_FillProgress)
+    wire_oid: str = ""
+
+
+def _cancel_and_verify_order(
+    client: LiveTradingClient,
+    child: _PendingChild,
+    *,
+    order: OrderIntent,
+    pos_side: str,
+    notes: list[str],
+    fill_timeout_seconds: float,
+    poll_interval_seconds: float,
+    sleep: Callable[[float], None],
+    clock: Callable[[], float],
+) -> tuple[dict[str, Any], str]:
+    cancel_err = ""
+    try:
+        if child.order_id:
+            client.cancel_order(category=UTA_CATEGORY, order_id=child.order_id, **_symbol_scope(client.cancel_order, order.symbol))
+        else:
+            client.cancel_order(category=UTA_CATEGORY, client_oid=child.client_oid, **_symbol_scope(client.cancel_order, order.symbol))
+    except Exception as exc:
+        if not _is_benign_cancel_race_error(exc):
+            cancel_err = _error_text(exc)
+    try:
+        if not child.order_id:
+            detail = client.order_info(client_oid=child.client_oid, **_symbol_scope(client.order_info, order.symbol))
+            child.order_id, detail = _confirmed_placement(
+                client,
+                detail,
+                client_oid=child.client_oid,
+                order=order,
+                pos_side=pos_side,
+                requested_qty=child.qty,
+                notes=notes,
+            )
+            if _is_terminal_order_status(str(detail.get("orderStatus") or "")):
+                return detail, ""
+            child.progress.observe(detail)
+        after = wait_for_fill(
+            client,
+            order_id=child.order_id,
+            symbol=order.symbol,
+            progress=child.progress,
+            timeout_seconds=min(max(fill_timeout_seconds, 1.0), 5.0),
+            poll_interval_seconds=min(max(poll_interval_seconds, 0.2), 1.0),
+            sleep=sleep,
+            clock=clock,
+        )
+        _check_order_echo(
+            after,
+            order_id=child.order_id,
+            client_oid=child.client_oid,
+            symbol=order.symbol,
+            side=order.side,
+            pos_side=pos_side,
+            requested_qty=child.qty,
+        )
+    except Exception as exc:
+        after = {}
+        cancel_err = f"{cancel_err}; {_error_text(exc)}".strip("; ")
+    final_status = str(after.get("orderStatus") or "")
+    if _is_terminal_order_status(final_status):
+        return after, ""
+    return after, cancel_err or f"non-terminal status={final_status or 'unknown'}"
 
 
 class _LocalOrderBlocked(ValueError):
@@ -2116,7 +2660,10 @@ def fetch_single_execution_quote(
         payload = response.json()
     except (requests.RequestException, ValueError):
         return None
-    if not isinstance(payload, dict) or str(payload.get("code", "")) not in {"0", "00000"}:
+    if not isinstance(payload, dict) or str(payload.get("code", "")) not in {
+        "0",
+        "00000",
+    }:
         return None
     try:
         received_at = _timestamp_ms(payload.get("requestTime"))
@@ -2207,7 +2754,12 @@ def _minimum_tradeable_qty(spec: ContractSpec, price: float) -> float | None:
 
 
 def _sell_collar_price(
-    spec: ContractSpec, bid: float, collar: float, qty: float, *, closing: bool,
+    spec: ContractSpec,
+    bid: float,
+    collar: float,
+    qty: float,
+    *,
+    closing: bool,
 ) -> float:
     """Keep the sell limit marketable and above the minimum amount if possible."""
 
@@ -2260,16 +2812,24 @@ def _child_client_oid(
 
 
 def recover_long_order_action(
-    client_oid: str, *, prefix: str, symbol: str, side: str, max_reprices: int, pos_side: str = "long",
+    client_oid: str,
+    *,
+    prefix: str,
+    symbol: str,
+    side: str,
+    max_reprices: int,
+    pos_side: str = "long",
 ) -> str:
     """Recover long intents and the one permitted legacy short unwind by exact client ID."""
 
     if side not in {"buy", "sell"}:
         raise ValueError("invalid order side")
-    tag = client_oid[len(prefix):len(prefix) + 1]
+    tag = client_oid[len(prefix) : len(prefix) + 1]
     if pos_side not in {"long", "short"} or (pos_side == "short" and side != "buy"):
         raise ValueError("invalid long-only cutover position side")
-    actions: tuple[str, ...] = ("OPEN", "INCREASE") if side == "buy" else ("REDUCE", "CLOSE")
+    actions: tuple[str, ...] = (
+        ("OPEN", "INCREASE") if side == "buy" else ("REDUCE", "CLOSE")
+    )
     # Hedge-mode short unwinds have also been encoded with the wire flag
     # (false), while earlier IDs used the logical reduce-only intent (true).
     intents = [(action, action in {"CLOSE", "REDUCE"}) for action in actions]
@@ -2278,8 +2838,13 @@ def recover_long_order_action(
     for action, reduce_only in intents:
         if tag in {"o", "f"}:
             expected = _client_oid(
-                prefix, purpose="order" if tag == "o" else "fallback", symbol=symbol,
-                action=action, side=side, pos_side=pos_side, reduce_only=reduce_only,
+                prefix,
+                purpose="order" if tag == "o" else "fallback",
+                symbol=symbol,
+                action=action,
+                side=side,
+                pos_side=pos_side,
+                reduce_only=reduce_only,
             )
             if expected == client_oid:
                 return action
@@ -2287,12 +2852,19 @@ def recover_long_order_action(
             continue
         # IOC and market attempts are numbered separately for capped orders.
         attempts = {
-            "m": max_reprices + 1, "f": max_reprices + 2 * MAX_ORDER_SLICES + 2,
+            "m": max_reprices + 1,
+            "f": max_reprices + 2 * MAX_ORDER_SLICES + 2,
         }.get(tag, MAX_ORDER_SLICES)
         for attempt in range(attempts):
             expected = _child_client_oid(
-                prefix, tag_char=tag, attempt=attempt, symbol=symbol, action=action,
-                side=side, pos_side=pos_side, reduce_only=reduce_only,
+                prefix,
+                tag_char=tag,
+                attempt=attempt,
+                symbol=symbol,
+                action=action,
+                side=side,
+                pos_side=pos_side,
+                reduce_only=reduce_only,
             )
             if expected == client_oid:
                 return action
@@ -2306,12 +2878,23 @@ def _is_post_only_reject(error: Exception) -> bool:
     if not isinstance(error, BitgetAPIError):
         return False
     text = _error_text(error).lower().replace("_", " ").replace("-", " ")
-    if any(marker in text for marker in ("timeout", "timed out", "request failed", "duplicate")):
+    if any(
+        marker in text
+        for marker in ("timeout", "timed out", "request failed", "duplicate")
+    ):
         return False
-    return any(marker in text for marker in (
-        "immediately match", "would match", "would execute immediately", "would take liquidity",
-        "post only order rejected", "post only order was rejected", "maker only order rejected",
-    ))
+    return any(
+        marker in text
+        for marker in (
+            "immediately match",
+            "would match",
+            "would execute immediately",
+            "would take liquidity",
+            "post only order rejected",
+            "post only order was rejected",
+            "maker only order rejected",
+        )
+    )
 
 
 def _is_benign_cancel_race_error(error: Exception) -> bool:
@@ -2372,15 +2955,20 @@ def _extract_child_fill_record(
         and all(payload.get(key) not in (None, "") for key in ("symbol", "side", "qty"))
     )
     filled = _checked_filled_qty(
-        payload, order_id=order_id, client_oid=observed_oid if disputed else client_oid,
-        symbol=order.symbol, side=order.side, pos_side=order.pos_side,
-        requested_qty=requested_qty, observed_qty=observed_qty,
+        payload,
+        order_id=order_id,
+        client_oid=observed_oid if disputed else client_oid,
+        symbol=order.symbol,
+        side=order.side,
+        pos_side=order.pos_side,
+        requested_qty=requested_qty,
+        observed_qty=observed_qty,
     )
     if status == _FILLED and abs(filled - requested_qty) > 1e-12:
         raise ValueError("order cumExecQty conflicts with child order size and status")
     unvalued = native_order_fees(payload)
     try:
-        fee, fee_coin = _fee_from_detail(payload)
+        fee, fee_coin = _execution_fee(payload)
     except ValueError:
         if not unvalued and order.action != "EMERGENCY_CLOSE":
             raise
@@ -2423,7 +3011,9 @@ def _size_remainder_for_sweep(
 ) -> tuple[float, float, str]:
     """Resolve sub-$5 partial-fill remainder per _minimum_trade_would_improve."""
 
-    raw_remaining = max(0.0, float(Decimal(str(order.size)) - Decimal(str(filled_so_far))))
+    raw_remaining = max(
+        0.0, float(Decimal(str(order.size)) - Decimal(str(filled_so_far)))
+    )
     remaining_qty = (
         spec.round_down_qty(raw_remaining)
         if spec is not None and raw_remaining > 1e-12
@@ -2431,21 +3021,34 @@ def _size_remainder_for_sweep(
     )
     if remaining_qty <= 1e-12:
         return 0.0, float(filled_so_far), ""
-    if filled_so_far <= 1e-12 or order.action in {"CLOSE", "EMERGENCY_CLOSE"} or spec is None:
+    if (
+        filled_so_far <= 1e-12
+        or order.action in {"CLOSE", "EMERGENCY_CLOSE"}
+        or spec is None
+    ):
         return remaining_qty, float(order.size), ""
-    if not isfinite(ref_price) or ref_price <= 0.0 or spec.is_tradeable(remaining_qty, ref_price):
+    if (
+        not isfinite(ref_price)
+        or ref_price <= 0.0
+        or spec.is_tradeable(remaining_qty, ref_price)
+    ):
         return remaining_qty, float(order.size), ""
 
     min_qty = _minimum_tradeable_qty(spec, ref_price)
     if min_qty is not None and _minimum_trade_would_improve(
         filled_so_far, float(order.size), min_qty
     ):
-        if order.max_size is not None and filled_so_far + min_qty > order.max_size + 1e-12:
+        if (
+            order.max_size is not None
+            and filled_so_far + min_qty > order.max_size + 1e-12
+        ):
             notes.append(f"{symbol}: 最小补单将超过组合风险上限，保留尾差")
             return 0.0, float(filled_so_far), "maker_sub_min_risk_cap"
         sweep_qty = min_qty
         if order.reduce_only and initial_leg_qty > 0.0:
-            max_reducible = spec.round_down_qty(max(0.0, initial_leg_qty - filled_so_far))
+            max_reducible = spec.round_down_qty(
+                max(0.0, initial_leg_qty - filled_so_far)
+            )
             if max_reducible + 1e-12 < min_qty:
                 notes.append(
                     f"{symbol}: 部分减仓后剩余尾差 {remaining_qty:.8g} 低于最小单阈值且不足补手，保留微尘"
@@ -2456,13 +3059,91 @@ def _size_remainder_for_sweep(
             f"{symbol}: 部分成交后尾差 {remaining_qty:.8g} 小于最小下单额，"
             f"按最小可交易手数 {sweep_qty:.8g} 扫单对齐"
         )
-        return sweep_qty, float(filled_so_far) + sweep_qty, "maker_sub_min_min_lot_swept"
+        return (
+            sweep_qty,
+            float(filled_so_far) + sweep_qty,
+            "maker_sub_min_min_lot_swept",
+        )
 
     notes.append(
         f"{symbol}: 已成交 {filled_so_far:.8g}/{order.size:.8g}，"
         f"剩余微尘 {remaining_qty:.8g} 低于半手最小单阈值，无需补单"
     )
     return 0.0, float(filled_so_far), "maker_sub_min_dust_skipped"
+
+
+def _executable_quote(
+    quote: Any,
+    symbol: str,
+    *,
+    clock: Callable[[], float],
+    max_age_seconds: float,
+) -> bool:
+    if not isinstance(quote, ExecutionQuote) or quote.symbol.upper() != symbol.upper():
+        return False
+    if not (
+        0 < _to_float(quote.bid_price) <= _to_float(quote.ask_price) < float("inf")
+        and 0 < _to_float(quote.bid_size) < float("inf")
+        and 0 < _to_float(quote.ask_size) < float("inf")
+    ):
+        return False
+    now = _utc_now(clock)
+    try:
+        require_fresh_quotes(
+            {symbol: quote}, [symbol], max_age_seconds=max_age_seconds, now=now
+        )
+    except (QuoteError, TypeError, ValueError):
+        return False
+    return True
+
+
+def _require_open_quote(
+    quote: Any,
+    symbol: str,
+    fetcher: Callable[[str], Any | None] | None,
+    *,
+    clock: Callable[[], float],
+    max_age_seconds: float,
+) -> ExecutionQuote:
+    if isinstance(quote, ExecutionQuote) and _executable_quote(
+        quote, symbol, clock=clock, max_age_seconds=max_age_seconds
+    ):
+        return quote
+    if fetcher:
+        try:
+            quote = fetcher(symbol)
+        except Exception as exc:
+            raise ValueError(
+                f"{symbol}: no fresh quote for an opening order: {exc}"
+            ) from exc
+    if not isinstance(quote, ExecutionQuote) or not _executable_quote(
+        quote,
+        symbol,
+        clock=clock,
+        max_age_seconds=max_age_seconds,
+    ):
+        raise ValueError(f"{symbol}: no fresh quote for an opening order")
+    return quote
+
+
+SubmissionRecorder = Callable[[dict[str, Any]], None]
+
+
+def _pending_identity(logical: str, wire: str) -> dict[str, str]:
+    return {"pending_oid": logical, "logical_oid": logical, "wire_oid": wire}
+
+
+def _submission_intent(
+    client: LiveTradingClient, order: OrderIntent, body: Mapping[str, Any], position_side: str
+) -> dict[str, Any]:
+    logical = str(body["client_oid"])
+    return {
+        "symbol": order.symbol.upper(), "asset": order.asset, "order_kind": "order",
+        "action": order.action, "side": order.side, "position_side": position_side,
+        "reduce_only": order.reduce_only, "qty": body["qty"],
+        "expected_stop": order.stop_loss, "logical_oid": logical,
+        "wire_oid": _wire_oid(client, logical), "time_in_force": body.get("time_in_force"),
+    }
 
 
 def execute_smart_maker_or_ioc(
@@ -2479,6 +3160,7 @@ def execute_smart_maker_or_ioc(
     quote_fetcher: Callable[[str], Any | None] | None,
     maker_config: MakerExecutionConfig,
     ioc_collar_bps: float | None,
+    max_quote_age_seconds: float = 120.0,
     initial_leg_qty: float = 0.0,
     max_qty: float | None = None,
     fill_timeout_seconds: float = 20.0,
@@ -2486,6 +3168,8 @@ def execute_smart_maker_or_ioc(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
     prefix: str = "atlas20",
+    before_submit: SubmissionRecorder | None = None,
+    used_client_ids: set[tuple[str, str]] | None = None,
     kill_switch: Callable[[], bool] | None = None,
     check_open: Callable[[float, float, Any | None], None] | None = None,
 ) -> SmartOrderOutcome:
@@ -2503,15 +3187,24 @@ def execute_smart_maker_or_ioc(
     order_pos_side = str(pos_side).lower()
     active_margin_mode = margin_mode
     stopped = _latched_kill_switch(kill_switch)
+    collared_open = not order.reduce_only and (ioc_collar_bps or 0.0) > 0
+    current_quote = initial_quote
+    pending: _PendingChild | None = None
     slice_spec = spec
     closing = order.action in {"CLOSE", "EMERGENCY_CLOSE"}
     stop_confirmed = True
 
-    def _next_qty(remaining: float, price: float) -> float:
+    def _next_qty(remaining: float, price: float, *, limit: bool = False) -> float:
         if slice_spec is None:
             return remaining
         try:
-            return slice_spec.order_slices(remaining, price, closing=closing)[0]
+            qty = slice_spec.order_slices(remaining, price, closing=closing)[0]
+            cap = getattr(slice_spec, "max_limit_notional_usd", None) if limit else None
+            if cap is not None and qty * price > cap:
+                qty = slice_spec.round_down_qty(float(cap) / price)
+                if qty <= 0 or not slice_spec.is_tradeable(qty, price):
+                    raise ValueError("limit notional cap below minimum order")
+            return qty
         except ValueError as exc:
             raise _LocalOrderBlocked(str(exc)) from exc
 
@@ -2527,7 +3220,7 @@ def execute_smart_maker_or_ioc(
     ) -> tuple[dict[str, Any] | None, str, bool]:
         """Place one child order; returns (placed_payload, final_coid, post_only_rejected)."""
 
-        nonlocal active_margin_mode
+        nonlocal active_margin_mode, pending
         if slice_spec is not None and slice_spec.child_qty_cap is not None:
             if qty > slice_spec.child_qty_cap:
                 raise ValueError(f"{symbol}: child exceeds venue quantity limit")
@@ -2537,13 +3230,17 @@ def execute_smart_maker_or_ioc(
             "side": order.side,
             "order_type": order_type,
             "pos_side": order_pos_side if hedging else None,
-            "reduce_only": order.reduce_only and not hedging,
+            "reduce_only": order.reduce_only and (not hedging or getattr(client, "venue", "bitget") != "bitget"),
             "client_oid": client_oid,
         }
         if active_margin_mode:
             body["margin_mode"] = active_margin_mode
         if order.stop_loss is not None and not order.reduce_only:
-            body.update(stop_loss=order.stop_loss, sl_trigger_by=MARK_PRICE_TRIGGER, sl_order_type="market")
+            body.update(
+                stop_loss=order.stop_loss,
+                sl_trigger_by=MARK_PRICE_TRIGGER,
+                sl_order_type="market",
+            )
         if order_type == "limit" and price is not None:
             body["price"] = price
         if time_in_force is not None:
@@ -2552,21 +3249,39 @@ def execute_smart_maker_or_ioc(
         if stopped():
             raise ValueError("kill switch active before child order")
         if (
-            order.reduce_only and slice_spec is not None and slice_spec.child_qty_cap is not None
+            order.reduce_only
+            and slice_spec is not None
+            and slice_spec.child_qty_cap is not None
             and order.size > slice_spec.child_qty_cap
         ):
+
             def check_reduction(rows: list[dict[str, Any]]) -> None:
                 sign = 1 if order_pos_side == "long" else -1
-                observed = [row for row in rows if str(row.get("symbol") or "").upper() == symbol.upper()
-                            and _signed_position_qty(row) * sign > 0]
+                observed = [
+                    row
+                    for row in rows
+                    if str(row.get("symbol") or "").upper() == symbol.upper()
+                    and _signed_position_qty(row) * sign > 0
+                ]
                 _check_planned_positions(
-                    {symbol: sign * initial_leg_qty}, observed, [], order=order, partial=float(filled_total),
+                    {symbol: sign * initial_leg_qty},
+                    observed,
+                    [],
+                    order=order,
+                    partial=float(filled_total),
                 )
                 if not observed or qty > abs(_signed_position_qty(observed[0])) + 1e-12:
-                    raise ValueError(f"{symbol}: reduction exceeds remaining {order_pos_side} position")
+                    raise ValueError(
+                        f"{symbol}: reduction exceeds remaining {order_pos_side} position"
+                    )
 
-            _read_consistent_positions(client, check_reduction, sleep=sleep, clock=clock,
-                                       timeout_seconds=2.0 if filled_total else 0.0)
+            _read_consistent_positions(
+                client,
+                check_reduction,
+                sleep=sleep,
+                clock=clock,
+                timeout_seconds=2.0 if filled_total else 0.0,
+            )
             if stopped():
                 raise ValueError("kill switch active before child order")
         if check_open is not None and not order.reduce_only:
@@ -2576,11 +3291,65 @@ def execute_smart_maker_or_ioc(
                 raise _LocalOrderBlocked(str(exc)) from exc
             if stopped():
                 raise ValueError("kill switch active before child order")
+
+        def submit_child() -> dict[str, Any]:
+            nonlocal current_quote, pending
+            if collared_open and not _usable_quote(current_quote):
+                current_quote = _require_open_quote(
+                    current_quote,
+                    symbol,
+                    quote_fetcher,
+                    clock=clock,
+                    max_age_seconds=max_quote_age_seconds,
+                )
+                if time_in_force == "post_only":
+                    raise _LocalOrderBlocked(
+                        f"{symbol}: maker quote expired during preflight"
+                    )
+                if time_in_force == "ioc" and spec is not None:
+                    collar = float(ioc_collar_bps or 0) / 10_000
+                    body["price"] = (
+                        spec.round_up_price(current_quote.ask_price * (1 + collar))
+                        if order.side == "buy"
+                        else _sell_collar_price(
+                            spec, current_quote.bid_price, collar, qty, closing=False
+                        )
+                    )
+                    if body["price"] <= 0:
+                        raise _LocalOrderBlocked(
+                            f"{symbol}: opening IOC collar is not executable"
+                        )
+                if check_open:
+                    check_open(qty, float(filled_total), current_quote)
+                if stopped() or not _usable_quote(current_quote):
+                    raise _LocalOrderBlocked(
+                        f"{symbol}: opening order blocked after quote refresh"
+                    )
+            # A transport timeout can hide a successful placement. Take cleanup
+            # responsibility before the wire call, including the client-ID lookup.
+            logical_id = str(body["client_oid"])
+            leg = {"ioc": "ioc_collar", "post_only": "post_only"}.get(
+                time_in_force or "", "market"
+            )
+            if before_submit:
+                intent = _submission_intent(client, order, body, order_pos_side)
+                before_submit(intent)
+                wire = intent["wire_oid"]
+            else:
+                from atlas20.derivatives.venues_private import wire_client_oid
+
+                venue_name = getattr(client, "venue", "bitget")
+                wire = wire_client_oid(venue_name, logical_id) if isinstance(venue_name, str) else logical_id
+            pending = _PendingChild("", logical_id, qty, leg, wire_oid=wire)
+            outcome.submitted_client_oids.append(logical_id)
+            return client.place_order(**body)
+
         try:
-            placed = client.place_order(**body)
+            placed = submit_child()
             return placed, str(body["client_oid"]), False
         except (BitgetAPIError, requests.RequestException) as exc:
             if "margin_mode" in body and is_isolated_unsupported(exc):
+                pending = None  # explicit venue rejection
                 if require_isolated:
                     raise BitgetAPIError(
                         f"isolated margin is required but order setup failed: {exc}"
@@ -2604,11 +3373,11 @@ def execute_smart_maker_or_ioc(
                 try:
                     if stopped():
                         raise ValueError("kill switch active before fallback order")
-                    placed = client.place_order(**body)
+                    placed = submit_child()
                     return placed, str(body["client_oid"]), False
                 except (BitgetAPIError, requests.RequestException) as retry_exc:
                     recovered = _lookup_order_by_client_oid(
-                        client, str(body["client_oid"])
+                        client, str(body["client_oid"]), symbol
                     )
                     if _recovered_order_matches(
                         recovered,
@@ -2621,12 +3390,14 @@ def execute_smart_maker_or_ioc(
                         )
                         return recovered, str(body["client_oid"]), False
                     if recovered:
-                        raise ValueError(f"{symbol}: conflicting recovered child identity") from retry_exc
+                        raise ValueError(
+                            f"{symbol}: conflicting recovered child identity"
+                        ) from retry_exc
                     if allow_post_only_reject and _is_post_only_reject(retry_exc):
                         return None, str(body["client_oid"]), True
                     raise retry_exc
 
-            recovered = _lookup_order_by_client_oid(client, str(body["client_oid"]))
+            recovered = _lookup_order_by_client_oid(client, str(body["client_oid"]), symbol)
             if _recovered_order_matches(
                 recovered,
                 symbol=symbol,
@@ -2638,50 +3409,54 @@ def execute_smart_maker_or_ioc(
                 )
                 return recovered, str(body["client_oid"]), False
             if recovered:
-                raise ValueError(f"{symbol}: conflicting recovered child identity") from exc
+                raise ValueError(
+                    f"{symbol}: conflicting recovered child identity"
+                ) from exc
             if allow_post_only_reject and _is_post_only_reject(exc):
                 return None, str(body["client_oid"]), True
             raise
 
-    def _resolve_child(placed: dict[str, Any], coid: str, qty: float) -> tuple[str, _FillProgress]:
+    def _resolve_child(placed: dict[str, Any], child: _PendingChild) -> str:
+        # Only trust a venue ID that belongs to our submission. If validation
+        # fails before that binding, cleanup can still use our own client ID.
+        if _recovered_order_matches(
+            placed, symbol=symbol, side=order.side, pos_side=order_pos_side
+        ) and (not placed.get("clientOid") or placed["clientOid"] == child.client_oid):
+            child.order_id = str(placed.get("orderId") or "").strip()
         oid, confirmed = _confirmed_placement(
-            client, placed, client_oid=coid, order=order, pos_side=order_pos_side,
-            requested_qty=qty, notes=outcome.notes,
+            client,
+            placed,
+            client_oid=child.client_oid,
+            order=order,
+            pos_side=order_pos_side,
+            requested_qty=child.qty,
+            notes=outcome.notes,
         )
         if oid in submitted_ids:
+            child.order_id = ""
             raise ValueError(f"{symbol}: venue reused orderId {oid} for another child")
+        child.order_id = oid
         submitted_ids.add(oid)
-        progress = _FillProgress()
-        progress.observe(placed)
-        progress.observe(confirmed)
-        return oid, progress
+        child.progress.observe(placed)
+        child.progress.observe(confirmed)
+        return oid
+
+    unresolved_child: dict[str, str] = {}
 
     def _cancel_and_confirm_terminal(
-        order_id: str, progress: _FillProgress,
+        child: _PendingChild,
     ) -> tuple[dict[str, Any], str]:
-        cancel_err = ""
-        try:
-            client.cancel_order(category=UTA_CATEGORY, order_id=order_id)
-        except (BitgetAPIError, ValueError, requests.RequestException) as exc:
-            if not _is_benign_cancel_race_error(exc):
-                cancel_err = _error_text(exc)
-        try:
-            after = wait_for_fill(
-                client,
-                order_id=order_id,
-                progress=progress,
-                timeout_seconds=min(max(fill_timeout_seconds, 1.0), 5.0),
-                poll_interval_seconds=min(max(poll_interval_seconds, 0.2), 1.0),
-                sleep=sleep,
-                clock=clock,
-            )
-        except (BitgetAPIError, ValueError, requests.RequestException) as exc:
-            after = {}
-            cancel_err = f"{cancel_err}; {_error_text(exc)}".strip("; ")
-        final_status = str(after.get("orderStatus") or "")
-        if _is_terminal_order_status(final_status):
-            return after, ""
-        return after, cancel_err or f"non-terminal status={final_status or 'unknown'}"
+        return _cancel_and_verify_order(
+            client,
+            child,
+            order=order,
+            pos_side=order_pos_side,
+            notes=outcome.notes,
+            fill_timeout_seconds=fill_timeout_seconds,
+            poll_interval_seconds=poll_interval_seconds,
+            sleep=sleep,
+            clock=clock,
+        )
 
     submitted_ids: set[str] = set()
     filled_children: list[dict[str, Any]] = []
@@ -2695,15 +3470,30 @@ def execute_smart_maker_or_ioc(
                 child["price_tick"] = spec.price_multiplier
             if child.get("observed_client_oid"):
                 outcome.halt_all_orders = True
-                outcome.failures.append({
-                    "symbol": symbol, "action": "VERIFY", "side": order.side,
-                    "size": str(child["qty"]),
-                    "error": f"{child['order_id']}: order detail has a different clientOid",
-                })
+                outcome.failures.append(
+                    {
+                        "symbol": symbol,
+                        "action": "VERIFY",
+                        "side": order.side,
+                        "size": str(child["qty"]),
+                        "error": f"{child['order_id']}: order detail has a different clientOid",
+                    }
+                )
             if child["avg_price"] <= 0 or not child.get("fee_coin"):
-                issue = "invalid avgPrice" if child["avg_price"] <= 0 else f"unvalued fee {child.get('unvalued_fees', {})}"
-                outcome.failures.append({"symbol": symbol, "action": "VERIFY", "side": order.side,
-                                         "size": str(child["qty"]), "error": f"{child['order_id']}: {issue}"})
+                issue = (
+                    "invalid avgPrice"
+                    if child["avg_price"] <= 0
+                    else f"unvalued fee {child.get('unvalued_fees', {})}"
+                )
+                outcome.failures.append(
+                    {
+                        "symbol": symbol,
+                        "action": "VERIFY",
+                        "side": order.side,
+                        "size": str(child["qty"]),
+                        "error": f"{child['order_id']}: {issue}",
+                    }
+                )
             # Subtract exact decimal lots before putting the remainder back
             # on the grid. Binary subtraction can lose a lot on large books.
             filled_total += Decimal(str(child["qty"]))
@@ -2711,38 +3501,23 @@ def execute_smart_maker_or_ioc(
     last_order_id = ""
     last_client_oid = ""
     last_status = ""
-    current_quote = initial_quote
     expected_final_qty = float(order.size)
     dust_reason = ""
     minimum_qty = 0.0
 
     def _usable_quote(quote: Any | None) -> bool:
-        if quote is None:
-            return False
-        if isinstance(quote, ExecutionQuote):
-            now = _utc_now(clock)
-            try:
-                require_fresh_quotes({symbol: quote}, [symbol], now=now)
-            except QuoteError:
-                # An injected deadline clock can have a different epoch from
-                # the feed. Only a snapshot entirely ahead of that clock can
-                # use the feed's own independent UTC freshness check.
-                if clock is time.monotonic:
-                    return False
-                try:
-                    if quote.observed_at <= now or quote.received_at <= now:
-                        return False
-                    require_fresh_quotes({symbol: quote}, [symbol])
-                except (QuoteError, TypeError, ValueError):
-                    return False
-        return True
+        if not collared_open and not isinstance(quote, ExecutionQuote):
+            return quote is not None
+        return _executable_quote(
+            quote, symbol, clock=clock, max_age_seconds=max_quote_age_seconds
+        )
 
     def _refresh_quote() -> Any | None:
         nonlocal current_quote
         if quote_fetcher is not None:
             try:
                 current_quote = quote_fetcher(symbol)
-            except (QuoteError, BitgetAPIError, ValueError, requests.RequestException):
+            except Exception:
                 current_quote = None
         if not _usable_quote(current_quote):
             current_quote = None
@@ -2765,13 +3540,13 @@ def execute_smart_maker_or_ioc(
     bid_px, ask_px, initial_mid, spread_bps = _quote_prices(current_quote)
     maker_eligible = (
         maker_config.mode == "maker_first"
-        and order.stop_loss is None and order.action != "EMERGENCY_CLOSE"
+        and order.stop_loss is None
+        and order.action != "EMERGENCY_CLOSE"
         and spec is not None
         and initial_mid > 0.0
         and spread_bps <= float(maker_config.max_spread_bps)
         and (
-            order.action == "CLOSE"
-            or spec.is_tradeable(float(order.size), initial_mid)
+            order.action == "CLOSE" or spec.is_tradeable(float(order.size), initial_mid)
         )
     )
 
@@ -2782,7 +3557,11 @@ def execute_smart_maker_or_ioc(
     inner_poll = min(max(0.2, float(maker_config.order_poll_seconds)), slice_seconds)
 
     try:
-        while maker_eligible and (closing or not outcome.failures) and clock() < chase_deadline:
+        while (
+            maker_eligible
+            and (closing or not outcome.failures)
+            and clock() < chase_deadline
+        ):
             raw_rem = max(0.0, float(Decimal(str(order.size)) - filled_total))
             assert spec is not None
             rem_qty = spec.round_down_qty(raw_rem) if raw_rem > 1e-12 else 0.0
@@ -2810,7 +3589,7 @@ def execute_smart_maker_or_ioc(
             if passive_price <= 0.0:
                 break
             try:
-                rem_qty = _next_qty(rem_qty, passive_price)
+                rem_qty = _next_qty(rem_qty, passive_price, limit=True)
             except _LocalOrderBlocked:
                 # A split just under the minimum at the passive bid may
                 # still be feasible at the ask. Recheck the entire remainder
@@ -2828,6 +3607,10 @@ def execute_smart_maker_or_ioc(
                 reduce_only=order.reduce_only,
             )
             maker_attempts += 1
+            if (symbol.upper(), maker_coid) in (used_client_ids or ()):
+                if maker_attempts >= MAX_ORDER_SLICES:
+                    raise ValueError("maker client id namespace exhausted")
+                continue
             placed, final_coid, post_only_rejected = _place_with_recovery(
                 qty=rem_qty,
                 order_type="limit",
@@ -2838,16 +3621,23 @@ def execute_smart_maker_or_ioc(
                 allow_post_only_reject=True,
             )
             last_client_oid = final_coid
-            if post_only_rejected or placed is None:
+            if post_only_rejected:
+                pending = None
                 last_status = _CANCELLED
-                if reprices >= int(maker_config.max_reprices) or clock() >= chase_deadline:
+                if (
+                    reprices >= int(maker_config.max_reprices)
+                    or clock() >= chase_deadline
+                ):
                     break
                 reprices += 1
                 _refresh_quote()
                 sleep(min(0.2, max(0.0, chase_deadline - clock())))
                 continue
 
-            child_id, progress = _resolve_child(placed, final_coid, rem_qty)
+            if pending is None or placed is None:
+                raise ValueError("missing maker order acknowledgement")
+            child_id = _resolve_child(placed, pending)
+            progress = pending.progress
             last_order_id = child_id
             resting_price = passive_price
             slice_deadline = min(chase_deadline, clock() + slice_seconds)
@@ -2855,15 +3645,12 @@ def execute_smart_maker_or_ioc(
             # Poll inside slice; preserve FIFO queue across slices when BBO is unchanged.
             exit_outer_chase = False
             while True:
-                try:
-                    info = client.order_info(order_id=child_id)
-                except (BitgetAPIError, requests.RequestException):
-                    info = {}
+                info = client.order_info(order_id=child_id, **_symbol_scope(client.order_info, symbol))
                 status = str(info.get("orderStatus") or "")
                 last_status = status or last_status
                 if _is_terminal_order_status(status):
                     child_qty, child_rec = _extract_child_fill_record(
-                        info,
+                        hydrate_execution_fee(client, info, symbol=symbol, order_id=child_id),
                         order_id=child_id,
                         client_oid=final_coid,
                         leg_type="post_only",
@@ -2871,13 +3658,17 @@ def execute_smart_maker_or_ioc(
                         requested_qty=rem_qty,
                         observed_qty=progress.qty,
                     )
+                    pending = None
                     _record_child(child_rec)
                     if float(filled_total) + 1e-12 >= float(order.size):
                         exit_outer_chase = True
                         break
                     # A filled slice may leave more to work. Stay inside the
                     # original repricing and time budget for the whole order.
-                    if reprices >= int(maker_config.max_reprices) or clock() >= chase_deadline:
+                    if (
+                        reprices >= int(maker_config.max_reprices)
+                        or clock() >= chase_deadline
+                    ):
                         exit_outer_chase = True
                         break
                     reprices += 1
@@ -2887,6 +3678,12 @@ def execute_smart_maker_or_ioc(
                     break
 
                 progress.observe(info)
+                if info.get("fee_pending"):
+                    # The adapter has execution evidence but cannot yet value the
+                    # fill. Stop resting immediately and reconcile after cancel.
+                    raise ValueError(
+                        f"incomplete execution fees for cumExecQty={progress.qty}"
+                    )
                 now_val = clock()
                 if not stopped() and now_val < slice_deadline:
                     sleep(min(inner_poll, max(0.0, slice_deadline - now_val)))
@@ -2923,7 +3720,9 @@ def execute_smart_maker_or_ioc(
                     continue
 
                 # Cancel unfilled remainder and verify terminal state before any new order!
-                term_info, cancel_err = _cancel_and_confirm_terminal(child_id, progress)
+                term_info, cancel_err = _cancel_and_confirm_terminal(pending)
+                cancelled_child = pending
+                pending = None
                 if cancel_err:
                     outcome.halt_all_orders = True
                     outcome.failures.append(
@@ -2932,6 +3731,7 @@ def execute_smart_maker_or_ioc(
                             "action": order.action,
                             "side": order.side,
                             "size": f"{order.size:.12g}",
+                            **_pending_identity(cancelled_child.client_oid, cancelled_child.wire_oid),
                             "error": (
                                 "post_only child order could not be proven terminal "
                                 f"({cancel_err})"
@@ -2943,7 +3743,7 @@ def execute_smart_maker_or_ioc(
 
                 last_status = str(term_info.get("orderStatus") or _CANCELLED)
                 _, child_rec = _extract_child_fill_record(
-                    term_info,
+                    hydrate_execution_fee(client, term_info, symbol=symbol, order_id=child_id),
                     order_id=child_id,
                     client_oid=final_coid,
                     leg_type="post_only",
@@ -2983,11 +3783,19 @@ def execute_smart_maker_or_ioc(
             if maker_attempts or any(attempts.values()):
                 _refresh_quote()
             bid_px, ask_px, sweep_mid, _ = _quote_prices(current_quote)
-            if sweep_mid <= 0.0 and not order.reduce_only and (
-                quote_fetcher is not None or initial_quote is not None
+            if (
+                sweep_mid <= 0.0
+                and not order.reduce_only
+                and (
+                    collared_open
+                    or quote_fetcher is not None
+                    or initial_quote is not None
+                )
             ):
                 raise ValueError("no fresh quote for an opening order")
-            ref_price = (ask_px if order.side == "buy" else bid_px) or float(order.price)
+            ref_price = (ask_px if order.side == "buy" else bid_px) or float(
+                order.price
+            )
             remaining, expected_final_qty, dust_reason = _size_remainder_for_sweep(
                 symbol=symbol,
                 order=order,
@@ -3001,49 +3809,78 @@ def execute_smart_maker_or_ioc(
                 minimum_qty = spec.minimum_tradeable_qty(ref_price) or 0.0
             if remaining <= 1e-12:
                 break
-            sweep_qty = _next_qty(remaining, ref_price)
+            sweep_qty = _next_qty(remaining, ref_price, limit=try_ioc)
             final_close = closing and sweep_qty == remaining
             collar_px = 0.0
             if try_ioc and sweep_mid > 0.0 and spec is not None:
                 collar = float(ioc_collar_bps or 0.0) / 10_000.0
                 collar_px = (
                     spec.round_up_price(ask_px * (1.0 + collar))
-                    if order.side == "buy" else _sell_collar_price(
-                        spec, bid_px, collar, sweep_qty, closing=final_close,
+                    if order.side == "buy"
+                    else _sell_collar_price(
+                        spec,
+                        bid_px,
+                        collar,
+                        sweep_qty,
+                        closing=final_close,
                     )
                 )
-            if final_close and hedging and spec and not spec.is_tradeable(sweep_qty, ref_price):
+            if collar_px > 0 and getattr(spec, "max_limit_notional_usd", None) is not None:
+                sweep_qty = min(sweep_qty, _next_qty(remaining, collar_px, limit=True))
+                final_close = closing and sweep_qty == remaining
+            if (
+                final_close
+                and hedging
+                and spec
+                and not spec.is_tradeable(sweep_qty, ref_price)
+            ):
                 collar_px = 0.0
             is_ioc = collar_px > 0.0
+            if collared_open and try_ioc and not is_ioc:
+                raise ValueError(f"{symbol}: opening IOC collar is not executable")
             tag = "c" if is_ioc else "k"
             label = "IOC collar" if is_ioc else "market fallback"
             if attempts[tag] >= MAX_ORDER_SLICES:
                 raise ValueError(f"{symbol}: too many {label} children")
             coid = _child_client_oid(
-                prefix, tag_char=tag, attempt=attempts[tag], symbol=symbol,
-                action=order.action, side=order.side, pos_side=order_pos_side,
+                prefix,
+                tag_char=tag,
+                attempt=attempts[tag],
+                symbol=symbol,
+                action=order.action,
+                side=order.side,
+                pos_side=order_pos_side,
                 reduce_only=order.reduce_only,
             )
             attempts[tag] += 1
             try:
                 placed, last_client_oid, _ = _place_with_recovery(
-                    qty=sweep_qty, order_type="limit" if is_ioc else "market",
-                    price=collar_px if is_ioc else None, time_in_force="ioc" if is_ioc else None,
-                    client_oid=coid, fallback_attempt=maker_attempts + sum(attempts.values()),
+                    qty=sweep_qty,
+                    order_type="limit" if is_ioc else "market",
+                    price=collar_px if is_ioc else None,
+                    time_in_force="ioc" if is_ioc else None,
+                    client_oid=coid,
+                    fallback_attempt=maker_attempts + sum(attempts.values()),
                 )
             except BitgetAPIError as exc:
                 # A placement rejection has no child fill. Never replace a timeout,
                 # ambiguous request, or an accepted order with uncertain finality.
                 if not (is_ioc and closing and hedging and _is_ioc_size_rejection(exc)):
                     raise
-                outcome.notes.append(f"{symbol}: zero-fill IOC close rejected, using market ({exc})")
+                outcome.notes.append(
+                    f"{symbol}: zero-fill IOC close rejected, using market ({exc})"
+                )
+                pending = None  # explicit IOC quantity rejection
                 try_ioc = False
                 continue
-            assert placed is not None
-            last_order_id, progress = _resolve_child(placed, last_client_oid, sweep_qty)
+            if pending is None or placed is None:
+                raise ValueError("missing sweep order acknowledgement")
+            last_order_id = _resolve_child(placed, pending)
+            progress = pending.progress
             info = wait_for_fill(
                 client,
                 order_id=last_order_id,
+                    symbol=symbol,
                 progress=progress,
                 kill_switch=stopped,
                 timeout_seconds=fill_timeout_seconds,
@@ -3052,17 +3889,30 @@ def execute_smart_maker_or_ioc(
                 clock=clock,
             )
             if not _is_terminal_order_status(str(info.get("orderStatus") or "")):
-                info, cancel_err = _cancel_and_confirm_terminal(last_order_id, progress)
+                info, cancel_err = _cancel_and_confirm_terminal(pending)
                 if cancel_err:
-                    raise ValueError(f"{label} child remained non-terminal ({cancel_err})")
+                    unresolved_child = _pending_identity(pending.client_oid, pending.wire_oid)
+                    pending = None
+                    raise ValueError(
+                        f"{label} child remained non-terminal ({cancel_err})"
+                    )
             last_status = str(info.get("orderStatus") or _CANCELLED)
             child_qty, child_rec = _extract_child_fill_record(
-                info, order_id=last_order_id, client_oid=last_client_oid,
-                leg_type="ioc_collar" if is_ioc else "market", order=order,
-                requested_qty=sweep_qty, observed_qty=progress.qty,
+                hydrate_execution_fee(client, info, symbol=symbol, order_id=last_order_id),
+                order_id=last_order_id,
+                client_oid=last_client_oid,
+                leg_type="ioc_collar" if is_ioc else "market",
+                order=order,
+                requested_qty=sweep_qty,
+                observed_qty=progress.qty,
             )
+            pending = None
             _record_child(child_rec)
-            if child_qty > 0 and order.stop_loss is not None and not _short_stop_confirmed(order.stop_loss, info):
+            if (
+                child_qty > 0
+                and order.stop_loss is not None
+                and not _short_stop_confirmed(order.stop_loss, info)
+            ):
                 stop_confirmed = False
                 raise ValueError("short stop loss was not confirmed by the venue")
             if child_qty + 1e-12 < sweep_qty:
@@ -3070,20 +3920,74 @@ def execute_smart_maker_or_ioc(
                     # The market order is terminal. Preserve all receipts and
                     # leave the unfilled quantity for reconciliation.
                     break
+                # Only the legacy Bitget route explicitly sweeps a confirmed
+                # IOC miss. A missing quote never authorizes a market entry.
+                if collared_open:
+                    if getattr(client, "venue", "bitget") != "bitget":
+                        break
+                    outcome.notes.append(
+                        f"{symbol}: confirmed partial or missed Bitget IOC, rechecking the quote before the legacy market sweep"
+                    )
                 try_ioc = False
             elif sweep_qty == remaining:
                 break
-    except (BitgetAPIError, ValueError, requests.RequestException) as exc:
+    except BaseException as exc:
+        # The acknowledgement is the boundary of our responsibility. Polling,
+        # fee enrichment, repricing, clocks and callbacks can all fail here.
+        failure_index = len(outcome.failures)
+        if pending is not None:
+            outcome.halt_all_orders = True
+            terminal, cleanup_error = _cancel_and_confirm_terminal(pending)
+            if not cleanup_error:
+                try:
+                    if any(
+                        rec["order_id"] == pending.order_id for rec in filled_children
+                    ):
+                        raise ValueError(f"duplicate child orderId {pending.order_id}")
+                    _, recovered_child = _extract_child_fill_record(
+                        terminal,
+                        order_id=pending.order_id,
+                        client_oid=pending.client_oid,
+                        leg_type=pending.leg,
+                        order=order,
+                        requested_qty=pending.qty,
+                        observed_qty=pending.progress.qty,
+                    )
+                    _record_child(recovered_child)
+                    if recovered_child and order.stop_loss is not None:
+                        stop_confirmed = _short_stop_confirmed(
+                            order.stop_loss, terminal
+                        )
+                except Exception as accounting_error:
+                    cleanup_error = f"terminal fill could not be reconciled: {_error_text(accounting_error)}"
+            else:
+                cleanup_error = f"child could not be proven terminal: {cleanup_error}"
+            if cleanup_error:
+                unresolved_child = _pending_identity(pending.client_oid, pending.wire_oid)
+                outcome.failures.append(
+                    {
+                        "symbol": symbol,
+                        "action": "VERIFY",
+                        "side": order.side,
+                        "size": str(pending.qty),
+                        **unresolved_child,
+                        "error": f"{pending.client_oid}: {cleanup_error}",
+                    }
+                )
+        if not isinstance(exc, Exception):
+            raise
         if not isinstance(exc, _LocalOrderBlocked):
             outcome.halt_all_orders = True
-        outcome.failures.append(
+        outcome.failures.insert(
+            failure_index,
             {
                 "symbol": symbol,
                 "action": order.action,
                 "side": order.side,
                 "size": f"{order.size:.12g}",
                 "error": _error_text(exc),
-            }
+                **unresolved_child,
+            },
         )
         if is_isolated_unsupported(exc):
             outcome.notes.append(f"{symbol}: {exc}")
@@ -3125,20 +4029,36 @@ def execute_smart_maker_or_ioc(
         if complete and dust_reason:
             sign = -1 if order.reduce_only else 1
             adjustment = {
-                "symbol": symbol.upper(), "action": order.action, "initial_size": initial_leg_qty,
+                "symbol": symbol.upper(),
+                "action": order.action,
+                "initial_size": initial_leg_qty,
                 "frozen_size": initial_leg_qty + sign * order.size,
-                "settled_size": initial_leg_qty + sign * total_qty, "dust_reason": dust_reason,
-                "minimum_qty": minimum_qty, "child_fills": [dict(c) for c in filled_children],
-                "max_qty": initial_leg_qty if order.reduce_only else (
-                    order.max_size if order.max_size is not None else order.size + minimum_qty / 2),
+                "settled_size": initial_leg_qty + sign * total_qty,
+                "dust_reason": dust_reason,
+                "minimum_qty": minimum_qty,
+                "child_fills": [dict(c) for c in filled_children],
+                "max_qty": initial_leg_qty
+                if order.reduce_only
+                else (
+                    order.max_size
+                    if order.max_size is not None
+                    else order.size + minimum_qty / 2
+                ),
             }
             try:
                 settled_dust_quantity(adjustment, frozen_size=adjustment["frozen_size"])
             except ValueError as exc:
                 adjustment = {}
                 complete = False
-                outcome.failures.append({"symbol": symbol, "action": "VERIFY", "side": order.side,
-                                         "size": str(total_qty), "error": str(exc)})
+                outcome.failures.append(
+                    {
+                        "symbol": symbol,
+                        "action": "VERIFY",
+                        "side": order.side,
+                        "size": str(total_qty),
+                        "error": str(exc),
+                    }
+                )
         parent_status = _FILLED if complete else "partially_filled"
         if not complete and not outcome.failures:
             outcome.failures.append(
@@ -3169,8 +4089,12 @@ def execute_smart_maker_or_ioc(
             side=order.side,
             stop_loss=order.stop_loss if stop_confirmed else None,
             requested_stop_loss=order.stop_loss,
-            stop_trigger_by=MARK_PRICE_TRIGGER if order.stop_loss is not None and stop_confirmed else "",
-            stop_order_type="market" if order.stop_loss is not None and stop_confirmed else "",
+            stop_trigger_by=MARK_PRICE_TRIGGER
+            if order.stop_loss is not None and stop_confirmed
+            else "",
+            stop_order_type="market"
+            if order.stop_loss is not None and stop_confirmed
+            else "",
             requested_size=order.size,
             filled_size=total_qty,
             avg_price=weighted_avg_price,
@@ -3189,8 +4113,14 @@ def execute_smart_maker_or_ioc(
             child_order_ids=child_ids,
             child_client_oids=child_coids,
             child_fills=tuple(dict(c) for c in filled_children),
-            unvalued_fees={coin: fsum(c.get("unvalued_fees", {}).get(coin, 0.0) for c in filled_children)
-                           for coin in {key for c in filled_children for key in c.get("unvalued_fees", {})}},
+            unvalued_fees={
+                coin: fsum(
+                    c.get("unvalued_fees", {}).get(coin, 0.0) for c in filled_children
+                )
+                for coin in {
+                    key for c in filled_children for key in c.get("unvalued_fees", {})
+                }
+            },
         )
         return outcome
 
@@ -3287,11 +4217,20 @@ def execute_plan(
     planned_position_quantities: Mapping[str, float] | None = None,
     known_protected_short_symbols: set[str] | None = None,
     known_protected_short_stops: dict[str, float] | None = None,
+    known_strategy_ids: set[tuple[str, str]] | None = None,
+    known_strategy_client_ids: set[tuple[str, str]] | None = None,
+    known_stop_parent_links: set[tuple[str, str]] | None = None,
+    known_order_ids: set[tuple[str, str]] | None = None,
+    known_order_client_ids: set[tuple[str, str]] | None = None,
+    bitget_cutover: bool = False,
+    before_submit: SubmissionRecorder | None = None,
+    pending_short_stops: Mapping[str, float] | None = None,
     symbol_assets: Mapping[str, str] | None = None,
     short_stop_loss_pct: float | None = None,
     contract_specs_by_symbol: Mapping[str, ContractSpec] | None = None,
     quotes_by_symbol: Mapping[str, Any] | None = None,
     marketable_limit_collar_bps: float | None = None,
+    max_quote_age_seconds: float = 120.0,
     maker_config: MakerExecutionConfig | None = None,
     quote_fetcher: Callable[[str], Any | None] | None = None,
     hold_mode: str | None = None,
@@ -3331,16 +4270,34 @@ def execute_plan(
         raise ValueError("marketable_limit_collar_bps must be finite and non-negative")
 
     report = ExecutionReport(signal_date=signal_date)
+    submitted: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def record_submission(intent: dict[str, Any]) -> None:
+        if before_submit is not None:
+            before_submit(intent)
+        if intent["action"] == "EMERGENCY_CLOSE":
+            stop_emergency_attempted.add(intent["symbol"])
+        for alias in ("logical_oid", "wire_oid"):
+            submitted[(intent["symbol"], intent[alias])] = intent
+        if intent.get("expected_stop"):
+            ownership.client_ids.update((intent["symbol"], intent[k]) for k in ("logical_oid", "wire_oid"))
+            if legacy_tpsl:
+                ownership.legacy_attached.add(intent["symbol"])
     stopped = _latched_kill_switch(kill_switch)
 
     def _stop_requested() -> bool:
         if not stopped():
             return False
         if not any("kill switch" in failure["error"] for failure in report.failures):
-            report.failures.append({
-                "symbol": "*", "action": "VERIFY", "side": "-", "size": "-",
-                "error": "kill switch active, further planned orders stopped",
-            })
+            report.failures.append(
+                {
+                    "symbol": "*",
+                    "action": "VERIFY",
+                    "side": "-",
+                    "size": "-",
+                    "error": "kill switch active, further planned orders stopped",
+                }
+            )
         return True
 
     _stop_requested()  # Latch before the read-only snapshot used by the daily journal.
@@ -3361,10 +4318,12 @@ def execute_plan(
         expected_side = "buy" if (leg == "long") != reducing else "sell"
         issue = ""
         if (
-            leg not in {"long", "short"} or order.side != expected_side
+            leg not in {"long", "short"}
+            or order.side != expected_side
             or order.reduce_only != reducing
             or (not reducing and order.action not in {"OPEN", "INCREASE"})
-            or not isfinite(order.size) or order.size <= 0
+            or not isfinite(order.size)
+            or order.size <= 0
         ):
             issue = "invalid order direction, action or size"
         elif long_only and not reducing and leg == "short":
@@ -3372,15 +4331,23 @@ def execute_plan(
         elif long_only and order.stop_loss is not None:
             issue = "long-only profile forbids attached stops"
         if issue:
-            report.failures.append({
-                "symbol": order.symbol, "action": order.action, "side": order.side,
-                "size": f"{order.size:.12g}", "error": issue,
-            })
+            report.failures.append(
+                {
+                    "symbol": order.symbol,
+                    "action": order.action,
+                    "side": order.side,
+                    "size": f"{order.size:.12g}",
+                    "error": issue,
+                }
+            )
         else:
             checked_orders.append(order)
     if report.failures:
-        plan = replace(plan, orders=[order for order in checked_orders if order.reduce_only],
-                       margin_intents=[])
+        plan = replace(
+            plan,
+            orders=[order for order in checked_orders if order.reduce_only],
+            margin_intents=[],
+        )
 
     initial_positions = [dict(row) for row in client.current_positions()]
     if _stop_requested():
@@ -3395,15 +4362,130 @@ def execute_plan(
     }
     has_open_orders = any(not order.reduce_only for order in plan.orders)
     prefix = client_oid_prefix or f"atlas20{int(time.time() * 1000):x}"
+    ownership = _StrategyOwnership(
+        set(known_strategy_ids or ()), set(known_strategy_client_ids or ())
+    )
+    legacy_tpsl = getattr(client, "venue", "bitget") == "bitget"
+    # The transport-free simulator and legacy snapshots do not model liquidation.
+    # A real venue must supply a liquidation bound for every protected leg.
+    if legacy_tpsl:
+        ownership.require_liquidation = isinstance(client, BitgetPrivateClient)
+    else:
+        from atlas20.derivatives.venues_private import DryRunVenueTradingClient
+
+        ownership.require_liquidation = not isinstance(client, DryRunVenueTradingClient)
+    if legacy_tpsl:
+        ownership.bitget_cutover = bitget_cutover and long_only
+        ownership.legacy_exits = {
+            order.symbol.upper(): order.size for order in plan.orders
+            if order.action == "CLOSE" and order.reduce_only and order.side == "buy"
+            and order.pos_side == "short" and abs(
+                initial_short_qty.get(order.symbol.upper(), 0.0) - order.size
+            ) <= _stop_qty_tolerance(order.size)
+        }
+        ownership.legacy_attached.update(
+            initial_short_qty.keys()
+            & (
+                set(known_protected_short_symbols or ())
+                | set(known_protected_short_stops or {})
+            )
+        )
+        ownership.legacy_attached.update(
+            order.symbol.upper()
+            for order in plan.orders
+            if order.pos_side == "short"
+            and order.symbol.upper() in initial_short_qty
+            and (short_stop_loss_pct is not None or order.stop_loss is not None)
+        )
+    pending_shorts = set(pending_short_stops or {}) & initial_short_qty.keys()
+    if legacy_tpsl:
+        ownership.legacy_attached.update(pending_shorts)
+    ownership.hedging = hedging
+    ownership.parent_links.update(known_stop_parent_links or ())
+    ownership.capture(client, pending_shorts)
     strategy_preflight_ok, preflight_strategy_rows = _preflight_strategy_orders(
         client,
         positions=initial_positions,
         report=report,
         required_for_opens=has_open_orders,
+        ownership=ownership,
     )
-    preflight_ok, preflight_mutated = _preflight_unfilled_orders(client, report=report)
+    # A successful empty read is negative evidence, even if a later read times out.
+    unsafe_shorts: dict[str, str] = {}
+    if preflight_strategy_rows is not None:
+        for position in initial_positions:
+            if _signed_position_qty(position) >= 0:
+                continue
+            sym = str(position["symbol"]).upper()
+            expected = _short_stop_from_position(
+                position, short_stop_loss_pct=short_stop_loss_pct,
+                contract_specs_by_symbol=contract_specs_by_symbol,
+            ) or (pending_short_stops or {}).get(sym) or (known_protected_short_stops or {}).get(sym)
+            coverage_issue = short_stop_symbol_issue(
+                position, preflight_strategy_rows, expected_stop=expected,
+                ownership=ownership, spec=(contract_specs_by_symbol or {}).get(sym), legacy=legacy_tpsl,
+            )
+            # The transport-free legacy Bitget simulator models a same-leg increase
+            # and its attached stop as one operation. Bound executions always verify
+            # the old leg before the first child, including Bitget UTA.
+            legacy_attached_increase = (
+                not hasattr(client, "venue") and not hasattr(client, "session")
+                and not isinstance(client, BitgetPrivateClient)
+                and before_submit is None and known_order_ids is None and known_strategy_ids is None
+                and not known_protected_short_stops and not known_protected_short_symbols
+                and not pending_shorts and not preflight_strategy_rows and not position.get("liquidationPrice")
+                and has_open_orders and all(o.reduce_only or (
+                    o.action == "INCREASE" and o.symbol.upper() == sym and o.pos_side == "short" and o.stop_loss
+                ) for o in plan.orders)
+            )
+            if legacy_attached_increase:
+                continue
+            if coverage_issue:
+                unsafe_shorts[sym] = coverage_issue
+        if unsafe_shorts:
+            strategy_preflight_ok = False
+    known_clients = set(known_order_client_ids or ())
+    for order in plan.orders:
+        for purpose in ("order", "fallback"):
+            logical = _client_oid(prefix, purpose=purpose, symbol=order.symbol,
+                                  action=order.action, side=order.side,
+                                  pos_side=order.pos_side or pos_side, reduce_only=order.reduce_only)
+            known_clients.update((order.symbol.upper(), ident)
+                                 for ident in (logical, _wire_oid(client, logical)))
+    # The original, transport-free Bitget simulator stores its own local
+    # receipts instead of a state file. Never derive these from an exchange
+    # query or import this compatibility path into a bound execution.
+    local_legacy = (
+        before_submit is None and known_order_ids is None and known_order_client_ids is None
+        and client_oid_prefix is not None and 3 < len(prefix) < 23
+        and not hasattr(client, "venue") and not hasattr(client, "session")
+    )
+    local_receipts: set[tuple[str, str, str]] = set()
+    if local_legacy:
+        planned = {o.symbol.upper(): f"{prefix}{i:02d}" for i, o in enumerate(plan.orders)}
+        for receipt in getattr(client, "pending_orders", ()):
+            if not isinstance(receipt, Mapping):
+                continue
+            symbol = str(receipt.get("symbol") or "").upper()
+            oid = str(receipt.get("orderId") or "")
+            cid = str(receipt.get("clientOid") or "")
+            if not (symbol and oid and receipt.get("orderStatus") == "live" and receipt.get("cumExecQty") == "0"):
+                continue
+            if symbol in planned:
+                if cid != planned[symbol]:
+                    continue
+            elif not (prefix.startswith("a20") and cid.startswith("a20")
+                      and len(cid) == len(prefix) + 2 and cid[-2:].isdigit()):
+                continue
+            local_receipts.add((symbol, oid, cid))
+    preflight_ok, preflight_mutated = _preflight_unfilled_orders(
+        client, report=report, order_ids=known_order_ids, client_ids=known_clients,
+        local_receipts=local_receipts,
+    )
     venue_mutated = bool(preflight_mutated)
-    below_equity_floor = report.equity_before <= 0.0 or report.equity_before < equity_floor
+    below_equity_floor = (
+        report.equity_before <= 0.0 or report.equity_before < equity_floor
+    )
     if below_equity_floor and has_open_orders:
         report.failures.append(
             {
@@ -3419,6 +4501,10 @@ def execute_plan(
             }
         )
     blocked_all_opens = not strategy_preflight_ok or below_equity_floor
+    if pending_shorts:
+        # Resolve a crashed entry's protection before doing any further opens.
+        blocked_all_opens = True
+        report.margin_notes.append("recovering pending short protection before new exposure")
     position_mismatch = False
     if has_open_orders and planned_position_quantities is not None:
         try:
@@ -3426,13 +4512,19 @@ def execute_plan(
         except ValueError as exc:
             blocked_all_opens = True
             position_mismatch = True
-            report.failures.append({
-                "symbol": "*", "action": "VERIFY", "side": "-", "size": "-",
-                "error": _error_text(exc),
-            })
+            report.failures.append(
+                {
+                    "symbol": "*",
+                    "action": "VERIFY",
+                    "side": "-",
+                    "size": "-",
+                    "error": _error_text(exc),
+                }
+            )
     if require_isolated:
         initial_invalid_modes = _invalid_margin_modes(initial_positions)
-        if initial_invalid_modes:
+        reduction_only = bool(plan.orders) and not has_open_orders and not legacy_tpsl
+        if initial_invalid_modes and not (reduction_only and set(initial_invalid_modes) <= {"cross", "crossed"}):
             blocked_all_opens = True
             report.failures.append(
                 {
@@ -3460,11 +4552,14 @@ def execute_plan(
                         "action": "VERIFY",
                         "side": "-",
                         "size": "-",
-                        "error": capability_error + "; only risk-reducing orders are allowed",
+                        "error": capability_error
+                        + "; only risk-reducing orders are allowed",
                     }
                 )
             else:
-                report.margin_notes.append(capability_error + "; risk-reducing close remains allowed")
+                report.margin_notes.append(
+                    capability_error + "; risk-reducing close remains allowed"
+                )
 
     isolated_ok = margin_mode == MARGIN_MODE_ISOLATED
     leverage_done: set[tuple[str, str]] = set()
@@ -3480,7 +4575,9 @@ def execute_plan(
     fills_before_recovery: int | None = None
 
     def _verify_filled_positions(
-        rows: list[dict[str, Any]], order: OrderIntent | None = None, partial: float = 0.0,
+        rows: list[dict[str, Any]],
+        order: OrderIntent | None = None,
+        partial: float = 0.0,
     ) -> None:
         # A stale snapshot after one leg filled cannot be used to spend that
         # leg's collateral again on a different leg or a further child order.
@@ -3498,33 +4595,55 @@ def execute_plan(
             sign = 1 if side == "long" else -1
             original, visible = (
                 sum(
-                    max(0.0, _signed_position_qty(row) * sign) for row in snapshot
+                    max(0.0, _signed_position_qty(row) * sign)
+                    for row in snapshot
                     if str(row.get("symbol") or "").upper() == symbol
                 )
                 for snapshot in (initial_positions, rows)
             )
             if visible + 1e-12 < original + quantity:
-                raise ValueError(f"cannot verify margin utilization after {symbol} fill")
+                raise ValueError(
+                    f"cannot verify margin utilization after {symbol} fill"
+                )
 
-    verify_open = any(value is not None for value in (
-        planned_position_quantities, max_gross_multiple, max_margin_utilization,
-    ))
+    verify_open = any(
+        value is not None
+        for value in (
+            planned_position_quantities,
+            max_gross_multiple,
+            max_margin_utilization,
+        )
+    )
 
     def _check_open(
-        order: OrderIntent, qty: float, partial: float, quote: Any | None,
+        order: OrderIntent,
+        qty: float,
+        partial: float,
+        quote: Any | None,
     ) -> None:
         _read_consistent_positions(
-            client, lambda rows: _check_open_snapshot(rows, order, qty, partial, quote),
-            sleep=sleep, clock=clock, timeout_seconds=2.0 if partial or report.fills or venue_mutated else 0.0,
+            client,
+            lambda rows: _check_open_snapshot(rows, order, qty, partial, quote),
+            sleep=sleep,
+            clock=clock,
+            timeout_seconds=2.0 if partial or report.fills or venue_mutated else 0.0,
         )
 
     def _check_open_snapshot(
-        rows: list[dict[str, Any]], order: OrderIntent, qty: float, partial: float, quote: Any | None,
+        rows: list[dict[str, Any]],
+        order: OrderIntent,
+        qty: float,
+        partial: float,
+        quote: Any | None,
     ) -> None:
         current_assets = client.account_assets()
         if planned_position_quantities is not None:
             _check_planned_positions(
-                planned_position_quantities, rows, report.fills, order=order, partial=partial,
+                planned_position_quantities,
+                rows,
+                report.fills,
+                order=order,
+                partial=partial,
             )
         equity = _account_equity(current_assets)
         _verify_filled_positions(rows, order, partial)
@@ -3538,7 +4657,11 @@ def execute_plan(
                 mark = _required_float(row.get("markPrice"), "markPrice", positive=True)
         ask = _to_float(getattr(quote, "ask_price", None)) if sign > 0 else 0.0
         reserve = opening_reserve(
-            price=price, mark=mark, side=sign, fee_rate=plan.taker_fee_rate, ask=ask or None,
+            price=price,
+            mark=mark,
+            side=sign,
+            fee_rate=plan.taker_fee_rate,
+            ask=ask or None,
             bid=_to_float(getattr(quote, "bid_price", None)) or None,
             spec=(contract_specs_by_symbol or {}).get(order.symbol.upper()),
             ioc_collar_bps=marketable_limit_collar_bps or 0.0,
@@ -3551,12 +4674,19 @@ def execute_plan(
                     f"projected gross exposure exceeds {max_gross_multiple:g}x "
                     f"(gross={gross:.8g}, equity={equity:.8g})"
                 )
-        margin = _portfolio_margin(rows, reserve_ratio=plan.target_margin_ratio, leverage=leverage)
-        margin += isolated_target_margin(
-            qty=qty, mark_price=mark, entry_price=reserve.entry,
-            margin_ratio=plan.target_margin_ratio, side=sign,
+        margin = _portfolio_margin(
+            rows, reserve_ratio=plan.target_margin_ratio, leverage=leverage
         )
-        if max_margin_utilization is not None and (equity <= 0.0 or margin > (max_margin_utilization + 1e-9) * equity):
+        margin += isolated_target_margin(
+            qty=qty,
+            mark_price=mark,
+            entry_price=reserve.entry,
+            margin_ratio=plan.target_margin_ratio,
+            side=sign,
+        )
+        if max_margin_utilization is not None and (
+            equity <= 0.0 or margin > (max_margin_utilization + 1e-9) * equity
+        ):
             raise ValueError(
                 f"projected isolated margin utilization exceeds {max_margin_utilization:.1%} "
                 f"(margin={margin:.8g}, equity={equity:.8g})"
@@ -3647,9 +4777,7 @@ def execute_plan(
             )
             return False
         except ValueError as exc:
-            report.margin_notes.append(
-                f"{symbol}: 保证金调整参数错误（{exc}）"
-            )
+            report.margin_notes.append(f"{symbol}: 保证金调整参数错误（{exc}）")
             report.failures.append(
                 {
                     "symbol": symbol,
@@ -3672,40 +4800,65 @@ def execute_plan(
             symbol, side = intent.symbol.upper(), intent.pos_side
             amount = intent.amount
             try:
+
                 def check_release(snapshot: list[dict[str, Any]]) -> None:
                     if planned_position_quantities is not None:
-                        _check_planned_positions(planned_position_quantities, snapshot, report.fills)
+                        _check_planned_positions(
+                            planned_position_quantities, snapshot, report.fills
+                        )
                     _release_position(snapshot, symbol, side, plan.target_margin_ratio)
 
-                rows = _read_consistent_positions(client, check_release, sleep=sleep, clock=clock,
-                                                  timeout_seconds=2.0 if venue_mutated or report.fills else 0.0)
+                rows = _read_consistent_positions(
+                    client,
+                    check_release,
+                    sleep=sleep,
+                    clock=clock,
+                    timeout_seconds=2.0 if venue_mutated or report.fills else 0.0,
+                )
                 if (symbol, side) in released_legs:
                     raise ValueError("duplicate pre-open margin release")
                 before = _release_position(rows, symbol, side, plan.target_margin_ratio)
                 qty, balance, delta = before
-                amount = min(amount, -delta)
+                amount = _margin_release_amount(client, min(amount, -delta))
                 if amount <= 0.01:
                     continue
-                if not _apply_margin(symbol, amount, side, "remove", before_balance=balance):
+                if not _apply_margin(
+                    symbol, amount, side, "remove", before_balance=balance
+                ):
                     return False
+
                 # The API accepts eight decimal places. A sub-cent discrepancy
                 # may still consume the entire remaining portfolio allowance.
                 def check_removed(snapshot: list[dict[str, Any]]) -> None:
                     check_release(snapshot)
-                    live_qty, observed, shortfall = _release_position(snapshot, symbol, side, plan.target_margin_ratio)
+                    live_qty, observed, shortfall = _release_position(
+                        snapshot, symbol, side, plan.target_margin_ratio
+                    )
                     tolerance = max(1e-8, 4 * ulp(balance))
-                    if live_qty != qty or abs(observed - (balance - amount)) > tolerance:
+                    if (
+                        live_qty != qty
+                        or abs(observed - (balance - amount)) > tolerance
+                    ):
                         raise ValueError("pre-open margin release was not confirmed")
                     if shortfall > tolerance:
-                        raise ValueError("pre-open margin release left an insufficient isolated buffer")
+                        raise ValueError(
+                            "pre-open margin release left an insufficient isolated buffer"
+                        )
 
-                _read_consistent_positions(client, check_removed, sleep=sleep, clock=clock)
+                _read_consistent_positions(
+                    client, check_removed, sleep=sleep, clock=clock
+                )
                 released_legs.add((symbol, side))
             except (BitgetAPIError, ValueError, requests.RequestException) as exc:
-                report.failures.append({
-                    "symbol": symbol, "action": "MARGIN", "side": side,
-                    "size": f"{amount:.12g}", "error": _error_text(exc),
-                })
+                report.failures.append(
+                    {
+                        "symbol": symbol,
+                        "action": "MARGIN",
+                        "side": side,
+                        "size": f"{amount:.12g}",
+                        "error": _error_text(exc),
+                    }
+                )
                 return False
         return True
 
@@ -3874,70 +5027,139 @@ def execute_plan(
 
     closed_shorts: set[str] = set()
 
+    def capture_submitted_stops() -> None:
+        symbols = {sym for (sym, _), intent in submitted.items() if intent.get("expected_stop")}
+        ownership.capture(client, symbols | pending_shorts)
+
     def _after_close(symbol: str, side: str) -> None:
         nonlocal venue_mutated, blocked_all_opens, blocked_all_opens_by_failure
         upper = symbol.upper()
         strict = long_only or side == "short"
         before = len(report.failures)
         if strict:
+
             def check_flat(rows: list[dict[str, Any]]) -> None:
-                if any(str(row.get("symbol") or "").upper() == upper and
-                       _signed_position_qty(row) * (1 if side == "long" else -1) > 1e-12 for row in rows):
+                if any(
+                    str(row.get("symbol") or "").upper() == upper
+                    and _signed_position_qty(row) * (1 if side == "long" else -1)
+                    > 1e-12
+                    for row in rows
+                ):
                     raise ValueError(f"{upper}: {side} position still open after close")
 
             try:
                 _read_consistent_positions(client, check_flat, sleep=sleep, clock=clock)
             except (BitgetAPIError, ValueError, requests.RequestException) as exc:
-                report.failures.append({"symbol": upper, "action": "VERIFY", "side": side,
-                                        "size": "-", "error": _error_text(exc)})
+                report.failures.append(
+                    {
+                        "symbol": upper,
+                        "action": "VERIFY",
+                        "side": side,
+                        "size": "-",
+                        "error": _error_text(exc),
+                    }
+                )
                 blocked_all_opens = blocked_all_opens_by_failure = True
                 return  # Never cancel protection on a position that may still be open.
             if side == "short":
                 closed_shorts.add(upper)
-        if strict or preflight_strategy_rows is None or upper in short_stops_placed_symbols or any(
-            str(row.get("symbol") or "").upper() == upper and not _terminal_strategy_order(row)
-            for row in preflight_strategy_rows
+        if (
+            strict
+            or preflight_strategy_rows is None
+            or upper in short_stops_placed_symbols
+            or any(
+                str(row.get("symbol") or "").upper() == upper
+                and not _terminal_strategy_order(row)
+                for row in preflight_strategy_rows
+            )
         ):
-            if _cancel_symbol_strategy_orders(client, report, symbol=upper, strict=strict, note_label="平仓后"):
+            capture_submitted_stops()
+            if _cancel_symbol_strategy_orders(
+                client,
+                report,
+                symbol=upper,
+                strict=strict,
+                note_label="平仓后",
+                ownership=ownership,
+            ):
                 venue_mutated = True
         if len(report.failures) > before:
             blocked_all_opens = blocked_all_opens_by_failure = True
 
-    def _emergency_close(symbol: str, asset: str, price: float, expected: float) -> None:
+    def _emergency_close(
+        symbol: str, asset: str, price: float, expected: float
+    ) -> None:
         """Route both a missing attached stop and a later coverage gap through the same market slices."""
         nonlocal venue_mutated
         symbol = symbol.upper()
         if symbol in stop_emergency_attempted:
             return
-        stop_emergency_attempted.add(symbol)
         venue_mutated = True
         try:
+
             def check_size(rows: list[dict[str, Any]]) -> None:
-                qty = sum(max(0.0, -_signed_position_qty(r)) for r in rows
-                          if str(r.get("symbol") or "").upper() == symbol)
+                qty = sum(
+                    max(0.0, -_signed_position_qty(r))
+                    for r in rows
+                    if str(r.get("symbol") or "").upper() == symbol
+                )
                 if abs(qty - expected) > max(1e-12, 4 * ulp(expected)):
-                    raise ValueError(f"{symbol}: emergency position readback differs from filled quantity")
+                    raise ValueError(
+                        f"{symbol}: emergency position readback differs from filled quantity"
+                    )
 
             try:
-                rows = _read_consistent_positions(client, check_size, sleep=sleep, clock=clock)
+                rows = _read_consistent_positions(
+                    client, check_size, sleep=sleep, clock=clock
+                )
             except ValueError:
                 # A stop may already have reduced the leg. Only unwind what is still visible.
                 rows = client.current_positions()
-            qty = sum(max(0.0, -_signed_position_qty(r)) for r in rows if str(r.get("symbol") or "").upper() == symbol)
+            qty = sum(
+                max(0.0, -_signed_position_qty(r))
+                for r in rows
+                if str(r.get("symbol") or "").upper() == symbol
+            )
             if qty > 0:
                 mode = _live_position_margin_mode(rows, symbol=symbol, pos_side="short")
                 if not mode:
-                    raise ValueError("cannot prove the live short leg margin mode for emergency close")
-                intent = OrderIntent(asset, symbol, "EMERGENCY_CLOSE", "buy", qty, price, qty * price,
-                                     True, "unprotected short", pos_side="short")
-                outcome = execute_smart_maker_or_ioc(
-                    client, intent, pos_side="short", hedging=hedging, margin_mode=mode,
-                    require_isolated=require_isolated, isolated_ok=isolated_ok,
-                    spec=(contract_specs_by_symbol or {}).get(symbol), initial_quote=None, quote_fetcher=None,
-                    maker_config=MakerExecutionConfig(mode="market"), ioc_collar_bps=None, initial_leg_qty=qty,
-                    fill_timeout_seconds=fill_timeout_seconds, poll_interval_seconds=poll_interval_seconds,
-                    sleep=sleep, clock=clock, prefix=prefix,
+                    raise ValueError(
+                        "cannot prove the live short leg margin mode for emergency close"
+                    )
+                intent = OrderIntent(
+                    asset,
+                    symbol,
+                    "EMERGENCY_CLOSE",
+                    "buy",
+                    qty,
+                    price,
+                    qty * price,
+                    True,
+                    "unprotected short",
+                    pos_side="short",
                 )
+                outcome = execute_smart_maker_or_ioc(
+                    client,
+                    intent,
+                    pos_side="short",
+                    hedging=hedging,
+                    margin_mode=mode,
+                    require_isolated=require_isolated,
+                    isolated_ok=isolated_ok,
+                    spec=(contract_specs_by_symbol or {}).get(symbol),
+                    initial_quote=None,
+                    quote_fetcher=None,
+                    maker_config=MakerExecutionConfig(mode="market"),
+                    ioc_collar_bps=None,
+                    initial_leg_qty=qty,
+                    fill_timeout_seconds=fill_timeout_seconds,
+                    poll_interval_seconds=poll_interval_seconds,
+                    sleep=sleep,
+                    clock=clock,
+                    prefix=prefix,
+                    before_submit=record_submission,
+                )
+                report.submitted_client_oids.extend(outcome.submitted_client_oids)
                 report.margin_notes.extend(outcome.notes)
                 report.failures.extend(outcome.failures)
                 if outcome.fill is not None:
@@ -3949,8 +5171,34 @@ def execute_plan(
             if symbol in closed_shorts:
                 emergency_closed_confirmed.add(symbol)
         except (BitgetAPIError, ValueError, requests.RequestException) as exc:
-            report.failures.append({"symbol": symbol, "action": "EMERGENCY_CLOSE", "side": "buy",
-                                    "size": f"{expected:.12g}", "error": f"emergency close failed: {_error_text(exc)}"})
+            report.failures.append(
+                {
+                    "symbol": symbol,
+                    "action": "EMERGENCY_CLOSE",
+                    "side": "buy",
+                    "size": f"{expected:.12g}",
+                    "error": f"emergency close failed: {_error_text(exc)}",
+                }
+            )
+
+    if has_open_orders and unsafe_shorts:
+        for position in initial_positions:
+            sym = str(position.get("symbol") or "").upper()
+            if sym not in unsafe_shorts or _signed_position_qty(position) >= 0 or _stop_requested():
+                continue
+            if any(o.symbol.upper() == sym and o.action == "CLOSE" and o.pos_side == "short"
+                   and o.size >= initial_short_qty[sym] for o in plan.orders):
+                continue
+            report.failures.append({
+                "symbol": sym, "action": "VERIFY", "side": "short", "size": str(initial_short_qty[sym]),
+                "error": f"existing short has no live venue stop: {unsafe_shorts[sym]}; new opens are blocked",
+            })
+            _emergency_close(sym, _asset_for_symbol(sym, symbol_assets),
+                             _to_float(position.get("markPrice") or position.get("avgPrice")), initial_short_qty[sym])
+        # Do not submit a planned buyback on top of an emergency order.
+        plan = replace(plan, orders=[o for o in plan.orders if not (
+            o.symbol.upper() in stop_emergency_attempted and o.reduce_only and o.side == "buy"
+        )])
 
     for order in plan.orders:
         if _stop_requested():
@@ -3996,7 +5244,9 @@ def execute_plan(
             )
             continue
         if blocked_all_opens and not order.reduce_only:
-            if position_mismatch:
+            if unsafe_shorts:
+                reason = "open blocked because existing short protection was not verified"
+            elif position_mismatch:
                 reason = "open blocked because a position changed since planning"
             elif blocked_all_opens_by_failure:
                 reason = "open blocked because a prior reduction/close failed"
@@ -4013,8 +5263,18 @@ def execute_plan(
             )
             continue
         contract = (contract_specs_by_symbol or {}).get(symbol.upper())
-        if contract is not None and contract.close_only and order.action not in {"CLOSE", "EMERGENCY_CLOSE"}:
-            report.failures.append({"symbol": symbol, "action": order.action, "error": "RWA contract is CLOSE only"})
+        if (
+            contract is not None
+            and contract.close_only
+            and order.action not in {"CLOSE", "EMERGENCY_CLOSE"}
+        ):
+            report.failures.append(
+                {
+                    "symbol": symbol,
+                    "action": order.action,
+                    "error": "RWA contract is CLOSE only",
+                }
+            )
             continue
         order_pos_side = str(order.pos_side or pos_side).lower()
         leverage_key = (symbol.upper(), order_pos_side)
@@ -4117,25 +5377,48 @@ def execute_plan(
 
         needs_slices = (
             contract is not None
-            and contract.child_qty_cap is not None and order.size > contract.child_qty_cap
+            and ((contract.child_qty_cap is not None and order.size > contract.child_qty_cap)
+                 or getattr(contract, "max_limit_notional_usd", None) is not None)
         )
         use_children = needs_slices or (
-            order.stop_loss is None and maker_config is not None and maker_config.mode == "maker_first"
+            order.stop_loss is None
+            and maker_config is not None
+            and maker_config.mode == "maker_first"
+        )
+        collared_open = (
+            not order.reduce_only and (marketable_limit_collar_bps or 0.0) > 0
         )
         if not use_children:
             quote = (quotes_by_symbol or {}).get(symbol.upper())
             try:
+                if collared_open:
+                    quote = _require_open_quote(
+                        quote,
+                        symbol,
+                        quote_fetcher,
+                        clock=clock,
+                        max_age_seconds=max_quote_age_seconds,
+                    )
                 if long_only and order_pos_side == "long" and contract is not None:
                     book_side = "ask_price" if order.side == "buy" else "bid_price"
-                    executable_price = _to_float(getattr(quote, book_side, None)) or order.price
-                    contract.order_slices(order.size, executable_price, closing=order.action == "CLOSE")
+                    executable_price = (
+                        _to_float(getattr(quote, book_side, None)) or order.price
+                    )
+                    contract.order_slices(
+                        order.size, executable_price, closing=order.action == "CLOSE"
+                    )
                 if not order.reduce_only and verify_open:
                     _check_open(order, order.size, 0.0, quote)
             except (BitgetAPIError, ValueError, requests.RequestException) as exc:
-                report.failures.append({
-                    "symbol": symbol, "action": order.action, "side": order.side,
-                    "size": f"{order.size:.12g}", "error": _error_text(exc),
-                })
+                report.failures.append(
+                    {
+                        "symbol": symbol,
+                        "action": order.action,
+                        "side": order.side,
+                        "size": f"{order.size:.12g}",
+                        "error": _error_text(exc),
+                    }
+                )
                 blocked_all_opens = True
                 blocked_all_opens_by_failure = True
                 continue
@@ -4190,31 +5473,56 @@ def execute_plan(
                 spec=contract,
                 initial_quote=(quotes_by_symbol or {}).get(symbol.upper()),
                 quote_fetcher=quote_fetcher,
-                maker_config=maker_config or MakerExecutionConfig(
+                maker_config=maker_config
+                or MakerExecutionConfig(
                     mode="ioc_collar" if marketable_limit_collar_bps else "market",
                 ),
                 ioc_collar_bps=marketable_limit_collar_bps,
+                max_quote_age_seconds=max_quote_age_seconds,
                 initial_leg_qty=initial_leg_qty,
                 fill_timeout_seconds=fill_timeout_seconds,
                 poll_interval_seconds=poll_interval_seconds,
                 sleep=sleep,
                 clock=clock,
                 prefix=prefix,
+                    before_submit=record_submission, used_client_ids=known_clients,
                 kill_switch=stopped,
                 check_open=(
-                    (lambda qty, partial, quote: _check_open(order, qty, partial, quote))
-                    if verify_open else None
+                    (
+                        lambda qty, partial, quote: _check_open(
+                            order, qty, partial, quote
+                        )
+                    )
+                    if verify_open
+                    else None
                 ),
             )
             isolated_ok = outcome.isolated_ok
+            report.submitted_client_oids.extend(outcome.submitted_client_oids)
             report.margin_notes.extend(outcome.notes)
             if outcome.fill is not None:
                 report.fills.append(outcome.fill)
+                if legacy_tpsl and order.stop_loss and outcome.fill.filled_size > 0:
+                    ownership.legacy_attached.add(symbol.upper())
+                if order.stop_loss and outcome.fill.filled_size > 0:
+                    for oid in outcome.fill.child_client_oids:
+                        ownership.client_ids.update((symbol.upper(), value)
+                                                    for value in (oid, _wire_oid(client, oid)))
                 report.traded = True
             if outcome.halt_all_orders:
                 halt_all_orders = True
-            if order.stop_loss and outcome.fill and outcome.fill.filled_size and not outcome.fill.short_stop_confirmed:
-                _emergency_close(symbol, order.asset, order.price, initial_leg_qty + outcome.fill.filled_size)
+            if (
+                order.stop_loss
+                and outcome.fill
+                and outcome.fill.filled_size
+                and not outcome.fill.short_stop_confirmed
+            ):
+                _emergency_close(
+                    symbol,
+                    order.asset,
+                    order.price,
+                    initial_leg_qty + outcome.fill.filled_size,
+                )
             if outcome.failures:
                 blocked_all_opens = True
                 blocked_all_opens_by_failure = True
@@ -4235,7 +5543,7 @@ def execute_plan(
             "side": order.side,
             "order_type": "market",
             "pos_side": order_pos_side if hedging else None,
-            "reduce_only": order.reduce_only and not hedging,
+            "reduce_only": order.reduce_only and (not hedging or getattr(client, "venue", "bitget") != "bitget"),
             "client_oid": _client_oid(
                 prefix,
                 purpose="order",
@@ -4250,7 +5558,6 @@ def execute_plan(
             marketable_limit_collar_bps is not None
             and float(marketable_limit_collar_bps) > 0.0
         ):
-            quote = (quotes_by_symbol or {}).get(symbol.upper())
             spec = (contract_specs_by_symbol or {}).get(symbol.upper())
             if quote is not None and spec is not None:
                 collar = float(marketable_limit_collar_bps) / 10_000.0
@@ -4265,8 +5572,12 @@ def execute_plan(
                     bid_price = _to_float(getattr(quote, "bid_price", None))
                     limit_price = (
                         _sell_collar_price(
-                            spec, bid_price, collar, order.size,
-                            closing=order.action != "REDUCE" or order_pos_side != "long",
+                            spec,
+                            bid_price,
+                            collar,
+                            order.size,
+                            closing=order.action != "REDUCE"
+                            or order_pos_side != "long",
                         )
                         if bid_price > 0.0
                         else 0.0
@@ -4314,12 +5625,65 @@ def execute_plan(
             body["sl_order_type"] = "market"
             short_stops_placed_symbols.add(symbol.upper())
 
+        submission_identity: dict[str, str] = {}
+
+        def submit_order() -> dict[str, Any]:
+            nonlocal quote, submission_identity
+            if collared_open:
+                if body.get("time_in_force") != "ioc" or contract is None:
+                    raise _LocalOrderBlocked(
+                        f"{symbol}: opening IOC collar is not executable"
+                    )
+                if not _executable_quote(
+                    quote, symbol, clock=clock, max_age_seconds=max_quote_age_seconds
+                ):
+                    quote = _require_open_quote(
+                        quote,
+                        symbol,
+                        quote_fetcher,
+                        clock=clock,
+                        max_age_seconds=max_quote_age_seconds,
+                    )
+                    collar = float(marketable_limit_collar_bps or 0.0) / 10_000
+                    price = (
+                        contract.round_up_price(quote.ask_price * (1 + collar))
+                        if order.side == "buy"
+                        else _sell_collar_price(
+                            contract, quote.bid_price, collar, order.size, closing=True
+                        )
+                    )
+                    if (
+                        price <= 0
+                        or order.stop_loss is not None
+                        and price >= order.stop_loss
+                    ):
+                        raise _LocalOrderBlocked(
+                            f"{symbol}: refreshed IOC collar is not executable"
+                        )
+                    body["price"] = price
+                    if verify_open:
+                        _check_open(order, order.size, 0.0, quote)
+                    if _stop_requested() or not _executable_quote(
+                        quote,
+                        symbol,
+                        clock=clock,
+                        max_age_seconds=max_quote_age_seconds,
+                    ):
+                        raise _LocalOrderBlocked(
+                            f"{symbol}: opening order blocked after quote refresh"
+                        )
+            intent = _submission_intent(client, order, body, order_pos_side)
+            record_submission(intent)
+            submission_identity = _pending_identity(intent["logical_oid"], intent["wire_oid"])
+            report.submitted_client_oids.append(str(body["client_oid"]))
+            return client.place_order(**body)
+
         venue_mutated = True
         try:
             try:
                 if _stop_requested():
                     break
-                placed = client.place_order(**body)
+                placed = submit_order()
             except (BitgetAPIError, requests.RequestException) as exc:
                 if "margin_mode" in body and is_isolated_unsupported(exc):
                     if require_isolated:
@@ -4345,10 +5709,10 @@ def execute_plan(
                     try:
                         if _stop_requested():
                             break
-                        placed = client.place_order(**body)
+                        placed = submit_order()
                     except (BitgetAPIError, requests.RequestException) as retry_exc:
                         recovered = _lookup_order_by_client_oid(
-                            client, str(body["client_oid"])
+                            client, str(body["client_oid"]), symbol
                         )
                         if not _recovered_order_matches(
                             recovered,
@@ -4363,7 +5727,7 @@ def execute_plan(
                         )
                 else:
                     recovered = _lookup_order_by_client_oid(
-                        client, str(body["client_oid"])
+                        client, str(body["client_oid"]), symbol
                     )
                     if not _recovered_order_matches(
                         recovered,
@@ -4376,10 +5740,39 @@ def execute_plan(
                     report.margin_notes.append(
                         f"{symbol}: 下单响应不明确，已按 clientOid 回查确认"
                     )
-            order_id, confirmed = _confirmed_placement(
-                client, placed, client_oid=str(body["client_oid"]), order=order,
-                pos_side=order_pos_side, requested_qty=order.size, notes=report.margin_notes,
-            )
+            try:
+                order_id, confirmed = _confirmed_placement(
+                    client,
+                    placed,
+                    client_oid=str(body["client_oid"]),
+                    order=order,
+                    pos_side=order_pos_side,
+                    requested_qty=order.size,
+                    notes=report.margin_notes,
+                )
+            except BaseException as confirmation_error:
+                # The venue ID is not yet trusted. Cancel only our submitted identity.
+                halt_all_orders = True
+                child = _PendingChild(
+                    "", str(body["client_oid"]), order.size, str(body["order_type"])
+                )
+                _, cleanup_error = _cancel_and_verify_order(
+                    client,
+                    child,
+                    order=order,
+                    pos_side=order_pos_side,
+                    notes=report.margin_notes,
+                    fill_timeout_seconds=fill_timeout_seconds,
+                    poll_interval_seconds=poll_interval_seconds,
+                    sleep=sleep,
+                    clock=clock,
+                )
+                if not isinstance(confirmation_error, Exception):
+                    raise
+                issue = _error_text(confirmation_error)
+                if cleanup_error:
+                    issue += f"; order could not be proven terminal: {cleanup_error}"
+                raise ValueError(issue) from confirmation_error
         except (BitgetAPIError, ValueError, requests.RequestException) as exc:
             # A failed order leaves the account different from the plan.  Do
             # not let a later OPEN/INCREASE compound that residual state in the
@@ -4388,7 +5781,7 @@ def execute_plan(
             blocked_all_opens_by_failure = True
             if long_only:
                 halt_all_orders = True
-            if isinstance(exc, ValueError):
+            if isinstance(exc, ValueError) and not isinstance(exc, _LocalOrderBlocked):
                 report.traded = True
             if order.action == "CLOSE":
                 blocked_open_assets.add(order.asset)
@@ -4399,6 +5792,7 @@ def execute_plan(
                     "side": order.side,
                     "size": f"{order.size:.12g}",
                     "error": _error_text(exc),
+                    **(submission_identity if not is_isolated_unsupported(exc) else {}),
                 }
             )
             if is_isolated_unsupported(exc):
@@ -4406,36 +5800,53 @@ def execute_plan(
             continue
 
         progress = _FillProgress()
-        progress.observe(placed)
-        progress.observe(confirmed)
-        payload = wait_for_fill(
-            client,
-            order_id=order_id,
-            progress=progress,
-            kill_switch=stopped,
-            timeout_seconds=fill_timeout_seconds,
-            poll_interval_seconds=poll_interval_seconds,
-            sleep=sleep,
-            clock=clock,
-        )
+        try:
+            progress.observe(placed)
+            progress.observe(confirmed)
+            payload = wait_for_fill(
+                client,
+                order_id=order_id,
+                symbol=symbol,
+                progress=progress,
+                kill_switch=stopped,
+                timeout_seconds=fill_timeout_seconds,
+                poll_interval_seconds=poll_interval_seconds,
+                sleep=sleep,
+                clock=clock,
+            )
+        except Exception as exc:
+            # A failed fee/status read is not evidence of a terminal order.
+            # Use the same cancel and independent readback as a timeout.
+            payload = {}
+            halt_all_orders = True
+            report.failures.append(
+                {
+                    "symbol": symbol,
+                    "action": order.action,
+                    "side": order.side,
+                    "size": str(order.size),
+                    "error": f"{order_id}: {_error_text(exc)}",
+                }
+            )
         initial_status = str(payload.get("orderStatus") or "")
         if not _is_terminal_order_status(initial_status):
             cancel_error = ""
             try:
-                client.cancel_order(category=UTA_CATEGORY, order_id=order_id)
-            except (BitgetAPIError, ValueError, requests.RequestException) as exc:
+                client.cancel_order(category=UTA_CATEGORY, order_id=order_id, **_symbol_scope(client.cancel_order, symbol))
+            except Exception as exc:
                 cancel_error = _error_text(exc)
             try:
                 payload = wait_for_fill(
                     client,
                     order_id=order_id,
+                    symbol=symbol,
                     progress=progress,
                     timeout_seconds=min(max(fill_timeout_seconds, 0.0), 5.0),
                     poll_interval_seconds=poll_interval_seconds,
                     sleep=sleep,
                     clock=clock,
                 )
-            except (BitgetAPIError, ValueError, requests.RequestException) as exc:
+            except Exception as exc:
                 cancel_error = f"{cancel_error}; {_error_text(exc)}".strip("; ")
             final_status = str(payload.get("orderStatus") or initial_status)
             if not _is_terminal_order_status(final_status):
@@ -4446,6 +5857,7 @@ def execute_plan(
                         "action": order.action,
                         "side": order.side,
                         "size": f"{order.size:.12g}",
+                        **submission_identity,
                         "error": (
                             "order did not reach a terminal status and could not be "
                             f"proven cancelled (status={final_status or 'unknown'}"
@@ -4466,13 +5878,16 @@ def execute_plan(
                     }
                 )
             else:
-                report.margin_notes.append(
-                    f"{symbol}: 市价单超时未终态，已撤单并核对"
-                )
+                report.margin_notes.append(f"{symbol}: 市价单超时未终态，已撤单并核对")
         try:
             filled = _checked_filled_qty(
-                payload, order_id=order_id, client_oid=str(body["client_oid"]),
-                symbol=symbol, side=order.side, pos_side=order_pos_side, requested_qty=order.size,
+                payload,
+                order_id=order_id,
+                client_oid=str(body["client_oid"]),
+                symbol=symbol,
+                side=order.side,
+                pos_side=order_pos_side,
+                requested_qty=order.size,
                 observed_qty=progress.qty,
             )
         except ValueError as exc:
@@ -4529,9 +5944,9 @@ def execute_plan(
                 }
             )
             continue
-        try:
-            fee, fee_coin = _fee_from_detail(payload)
-        except ValueError as exc:
+        payload = hydrate_execution_fee(client, payload, symbol=symbol, order_id=order_id)
+        fee, fee_coin, unvalued, fee_issue = _reconcile_fill_fee(payload)
+        if fee_issue:
             halt_all_orders = True
             blocked_all_opens = True
             blocked_all_opens_by_failure = True
@@ -4543,17 +5958,21 @@ def execute_plan(
                     "action": "VERIFY",
                     "side": order.side,
                     "size": f"{order.size:.12g}",
-                    "error": f"venue fee could not be reconciled: {exc}",
+                    "error": f"venue fee could not be reconciled: {fee_issue}",
                 }
             )
             # Leave the order recoverable by ID until a complete receipt
             # arrives. Recording a zero fee would suppress that recovery.
-            if long_only and not native_order_fees(payload):
+            if long_only and not unvalued:
                 report.traded = True
                 continue
-            fee, fee_coin = 0.0, ""
         attached_stop = _to_float(payload.get("stopLoss"))
         status = str(payload.get("orderStatus") or "")
+        if order.stop_loss is not None and filled > 0.0:
+            if legacy_tpsl:
+                ownership.legacy_attached.add(symbol.upper())
+            ownership.client_ids.add((symbol.upper(), str(body["client_oid"])))
+            ownership.client_ids.add((symbol.upper(), _wire_oid(client, str(body["client_oid"]))))
         stop_confirmed = _short_stop_confirmed(order.stop_loss, payload)
         report.fills.append(
             OrderFill(
@@ -4568,7 +5987,7 @@ def execute_plan(
                 notional=notional,
                 fee=fee,
                 fee_coin=fee_coin,
-                unvalued_fees=native_order_fees(payload),
+                unvalued_fees=unvalued,
                 order_id=order_id,
                 status=status or "unknown",
                 position_side=order_pos_side,
@@ -4609,7 +6028,12 @@ def execute_plan(
                     "error": "short stop loss was not confirmed by the venue",
                 }
             )
-            _emergency_close(symbol, order.asset, order.price, initial_short_qty.get(symbol.upper(), 0.0) + filled)
+            _emergency_close(
+                symbol,
+                order.asset,
+                order.price,
+                initial_short_qty.get(symbol.upper(), 0.0) + filled,
+            )
         if status != _FILLED:
             blocked_all_opens = True
             blocked_all_opens_by_failure = True
@@ -4636,7 +6060,7 @@ def execute_plan(
     # Reconcile any exposure created before the operator stopped the run.
     _stop_requested()
     positions = (
-        client.current_positions()
+        _read_consistent_positions(client, lambda _: None, sleep=sleep, clock=clock)
         if venue_mutated
         else [dict(row) for row in initial_positions]
     )
@@ -4649,6 +6073,8 @@ def execute_plan(
         positions=report.positions_after,
         symbol_assets=symbol_assets,
         long_only=long_only,
+        submitted=submitted,
+        legacy_local_history=local_legacy,
     )
     if len(report.fills) > fills_before_recovery:
         venue_mutated = True
@@ -4661,14 +6087,14 @@ def execute_plan(
     }
     if open_short_symbols:
         journal_protected = {
-            str(symbol).upper()
-            for symbol in (known_protected_short_symbols or set())
+            str(symbol).upper() for symbol in (known_protected_short_symbols or set())
         }
         journal_expected_stops = {
             str(symbol).upper(): float(stop)
             for symbol, stop in (known_protected_short_stops or {}).items()
             if isfinite(float(stop)) and float(stop) > 0.0
         }
+        journal_expected_stops.update(pending_short_stops or {})
         journal_protected.update(journal_expected_stops)
         recent_confirmed = {
             fill.symbol.upper()
@@ -4697,36 +6123,55 @@ def execute_plan(
             if signed_qty >= 0.0:
                 continue
             sym_upper = str(row.get("symbol") or "").upper()
-            if sym_upper and abs(signed_qty) > initial_short_qty.get(sym_upper, 0.0) + 1e-12:
+            if (
+                sym_upper
+                and abs(signed_qty) > initial_short_qty.get(sym_upper, 0.0) + 1e-12
+            ):
                 touched_short_symbols.add(sym_upper)
 
         actual_expected_stops = {
             str(row.get("symbol") or "").upper(): stop
             for row in report.positions_after
             if _signed_position_qty(row) < 0.0
-            and (stop := _short_stop_from_position(
-                row,
-                short_stop_loss_pct=short_stop_loss_pct,
-                contract_specs_by_symbol=contract_specs_by_symbol,
-            )) is not None
+            and (
+                stop := _short_stop_from_position(
+                    row,
+                    short_stop_loss_pct=short_stop_loss_pct,
+                    contract_specs_by_symbol=contract_specs_by_symbol,
+                )
+            )
+            is not None
         }
         expected_stops = {
             **journal_expected_stops,
             **recent_expected_stops,
             **actual_expected_stops,
         }
+        capture_submitted_stops()
         strategy_orders, strategy_error, stop_mutated = _reconcile_short_stop_orders(
             client,
             report,
             report.positions_after,
             expected_stops=expected_stops,
+            ownership=ownership,
+            specs=contract_specs_by_symbol,
         )
+        report.strategy_receipts = [
+            {"venue": getattr(client, "venue", "bitget"), "symbol": str(row["symbol"]).upper(),
+             "order_kind": "strategy", "order_id": str(row["orderId"]),
+             "client_oid": str(row.get("clientOid") or "")}
+            for row in (strategy_orders or [])
+            if row.get("symbol") and row.get("orderId") and not _terminal_strategy_order(row)
+            and ownership.owns(row) and not legacy_tpsl
+        ]
         if stop_mutated:
             venue_mutated = True
         if strategy_error is not None:
             preserved_journal_shorts = (
-                open_short_symbols & journal_protected
-            ) - touched_short_symbols
+                set() if stop_mutated else
+                (open_short_symbols & journal_protected) - touched_short_symbols - pending_shorts
+                - unsafe_shorts.keys()
+            )
             venue_protected = set(preserved_journal_shorts)
             venue_reasons = {
                 symbol: "strategy order query failed"
@@ -4751,10 +6196,12 @@ def execute_plan(
                 strategy_orders or [],
                 report.positions_after,
                 expected_stops=expected_stops,
+                ownership=ownership, specs=contract_specs_by_symbol, legacy=legacy_tpsl,
             )
         protected = venue_protected & (recent_confirmed | journal_protected)
         readback_stops = _venue_readback_short_stops(
-            strategy_orders, report.positions_after
+            strategy_orders, report.positions_after, ownership=ownership,
+            expected_stops=expected_stops, specs=contract_specs_by_symbol, legacy=legacy_tpsl,
         )
         normalized_stops: dict[str, float] = {}
         for symbol in protected:
@@ -4801,16 +6248,33 @@ def execute_plan(
             )
             if qty <= 0.0:
                 continue
-            _emergency_close(symbol, _asset_for_symbol(symbol, symbol_assets),
-                             _to_float(row.get("markPrice") or row.get("avgPrice")), qty)
+            _emergency_close(
+                symbol,
+                _asset_for_symbol(symbol, symbol_assets),
+                _to_float(row.get("markPrice") or row.get("avgPrice")),
+                qty,
+            )
         if unprotected:
-            positions = client.current_positions()
+            positions = _read_consistent_positions(client, lambda _: None, sleep=sleep, clock=clock)
+            # A GET can fail through an entire polling window. Only an actual
+            # submission consumes this symbol's guard against duplicate closes.
+            unresolved = {str(r.get("symbol") or "").upper() for r in unprotected} - stop_emergency_attempted
+            for residual in positions:
+                sym = str(residual.get("symbol") or "").upper()
+                if sym in unresolved and _signed_position_qty(residual) < 0:
+                    _emergency_close(sym, _asset_for_symbol(sym, symbol_assets),
+                                     _to_float(residual.get("markPrice") or residual.get("avgPrice")),
+                                     abs(_signed_position_qty(residual)))
+            if unresolved & stop_emergency_attempted:
+                positions = _read_consistent_positions(client, lambda _: None, sleep=sleep, clock=clock)
             report.positions_after = [dict(item) for item in positions]
     position_modes = _record_position_modes(report)
     invalid_modes = sorted(
         mode for mode in position_modes if mode != MARGIN_MODE_ISOLATED
     )
-    if require_isolated and invalid_modes:
+    if require_isolated and invalid_modes and not (
+        reduction_only and set(invalid_modes) <= {"cross", "crossed"}
+    ):
         report.failures.append(
             {
                 "symbol": "*",
@@ -4852,18 +6316,28 @@ def execute_plan(
         symbol = str(row.get("symbol") or "").upper()
         if symbol in emergency_closed_symbols:
             continue
-        adjustment = _live_margin_delta(row, plan.target_margin_ratio, leverage=leverage)
+        adjustment = _live_margin_delta(
+            row, plan.target_margin_ratio, leverage=leverage
+        )
         if adjustment is None:
             continue
         side, margin, delta = adjustment
         if side == "long" and not below_equity_floor and not report.failures:
-            full = abs(_signed_position_qty(row)) * _to_float(row.get("markPrice")) * plan.target_margin_ratio
+            full = (
+                abs(_signed_position_qty(row))
+                * _to_float(row.get("markPrice"))
+                * plan.target_margin_ratio
+            )
             extra = full - margin - max(delta, 0.0)
             if extra > 0.01:
                 ratchets[(symbol, side)] = (extra, margin)
         if delta > 0.01 and not below_equity_floor:
             reconcile_adds.append((symbol, delta, side, margin))
-        elif delta < -0.01 and not report.failures and (symbol, side) not in released_legs:
+        elif (
+            delta < -0.01
+            and not report.failures
+            and (symbol, side) not in released_legs
+        ):
             asset = _asset_for_symbol(symbol, symbol_assets)
             target_signed = float(plan.signed_target_notional.get(asset, 0.0))
             if target_signed != 0.0 and (target_signed > 0.0) == (side == "long"):
@@ -4873,37 +6347,58 @@ def execute_plan(
     # only for a proven full opening fill with no previous leg. An increase or
     # partial fill always needs a fresh venue balance to size it safely.
     visible_symbols = {
-        str(row.get("symbol") or "").upper() for row in reconciled_margin_positions
+        str(row.get("symbol") or "").upper()
+        for row in reconciled_margin_positions
         if abs(_signed_position_qty(row)) > 1e-12
     }
-    if max_margin_utilization is None and not below_equity_floor and not report.failures:
+    if (
+        max_margin_utilization is None
+        and not below_equity_floor
+        and not report.failures
+    ):
         for intent in plan.margin_intents:
             symbol = intent.symbol.upper()
-            if intent.operation != "add" or symbol in visible_symbols | emergency_closed_symbols:
+            if (
+                intent.operation != "add"
+                or symbol in visible_symbols | emergency_closed_symbols
+            ):
                 continue
             if any(
-                fill.action == "OPEN" and fill.symbol.upper() == symbol
-                and fill.position_side == intent.pos_side and fill.status == _FILLED
+                fill.action == "OPEN"
+                and fill.symbol.upper() == symbol
+                and fill.position_side == intent.pos_side
+                and fill.status == _FILLED
                 and abs(fill.filled_size - fill.requested_size) <= 1e-12
                 for fill in report.fills
             ):
                 reconcile_adds.append((symbol, intent.amount, intent.pos_side, 0.0))
     expected_balances: dict[tuple[str, str], tuple[float, float]] = {}
-    for operation, adjustments in (("remove", reconcile_removes), ("add", reconcile_adds)):
+    for operation, adjustments in (
+        ("remove", reconcile_removes),
+        ("add", reconcile_adds),
+    ):
         if operation == "add" and (adjustments or ratchets):
             try:
                 # Only a venue readback can free the collateral of a preceding
                 # removal. Acknowledgements alone are insufficient evidence.
                 def check_removed_balances(rows: list[dict[str, Any]]) -> None:
-                    if max_margin_utilization is not None and not stop_emergency_attempted:
+                    if (
+                        max_margin_utilization is not None
+                        and not stop_emergency_attempted
+                    ):
                         _verify_filled_positions(rows)
                     for (sym, leg_side), (_, expected) in expected_balances.items():
-                        if abs(_position_balance_for(rows, sym, leg_side) - expected) > 1e-8:
+                        if (
+                            abs(_position_balance_for(rows, sym, leg_side) - expected)
+                            > 1e-8
+                        ):
                             raise ValueError(f"{sym}: margin release was not confirmed")
 
                 actual = reconciled_margin_positions
                 if reconcile_removes or report.fills or venue_mutated:
-                    actual = _read_consistent_positions(client, check_removed_balances, sleep=sleep, clock=clock)
+                    actual = _read_consistent_positions(
+                        client, check_removed_balances, sleep=sleep, clock=clock
+                    )
                 else:
                     check_removed_balances(actual)
                 current_assets = client.account_assets()
@@ -4911,41 +6406,70 @@ def execute_plan(
                 headroom = _available_usdt(current_assets)
                 limit = "available USDT balance"
                 if max_margin_utilization is not None:
-                    room = max(0.0, max_margin_utilization * equity - _portfolio_margin(actual))
+                    room = max(
+                        0.0, max_margin_utilization * equity - _portfolio_margin(actual)
+                    )
                     if room < headroom:
                         headroom = room
                         limit = "isolated margin utilization limit"
             except (BitgetAPIError, ValueError, requests.RequestException) as exc:
-                report.failures.append({
-                    "symbol": "*", "action": "VERIFY", "side": "-", "size": "-",
-                    "error": f"cannot verify isolated margin utilization before top-up: {exc}",
-                })
+                report.failures.append(
+                    {
+                        "symbol": "*",
+                        "action": "VERIFY",
+                        "side": "-",
+                        "size": "-",
+                        "error": f"cannot verify isolated margin utilization before top-up: {exc}",
+                    }
+                )
                 continue
             required = sum(amount for _, amount, _, _ in adjustments)
             if required > headroom + 1e-9:
-                report.failures.append({
-                    "symbol": "*", "action": "VERIFY", "side": "-", "size": f"{required:.12g}",
-                    "error": (
-                        f"{limit} prevents the full buffer "
-                        f"(required={required:.8g}, remaining={headroom:.8g})"
-                    ),
-                })
+                report.failures.append(
+                    {
+                        "symbol": "*",
+                        "action": "VERIFY",
+                        "side": "-",
+                        "size": f"{required:.12g}",
+                        "error": (
+                            f"{limit} prevents the full buffer "
+                            f"(required={required:.8g}, remaining={headroom:.8g})"
+                        ),
+                    }
+                )
                 adjustments = _allocate_margin_adds(actual, adjustments, headroom)
             elif ratchets:
                 # Fund all protection first. Combine any optional remainder
                 # with the same leg's required transfer for one readback.
-                funded = {(sym, side): (amount, balance) for sym, amount, side, balance in adjustments}
+                funded = {
+                    (sym, side): (amount, balance)
+                    for sym, amount, side, balance in adjustments
+                }
                 left = max(0.0, headroom - required)
                 for key, (optional, balance) in ratchets.items():
                     amount = min(optional, left)
                     if amount + 1e-9 < optional:
-                        report.margin_notes.append(f"{key[0]}: optional profit ratchet capped by {limit}")
+                        report.margin_notes.append(
+                            f"{key[0]}: optional profit ratchet capped by {limit}"
+                        )
                     if amount > 0.01:
-                        funded[key] = (funded.get(key, (0.0, balance))[0] + amount, balance)
+                        funded[key] = (
+                            funded.get(key, (0.0, balance))[0] + amount,
+                            balance,
+                        )
                         left -= amount
-                adjustments = [(sym, amount, side, balance) for (sym, side), (amount, balance) in funded.items()]
+                adjustments = [
+                    (sym, amount, side, balance)
+                    for (sym, side), (amount, balance) in funded.items()
+                ]
         for symbol, amount, side, before_bal in adjustments:
-            applied = _apply_margin(symbol, amount, side, operation, before_balance=before_bal)
+            if operation == "remove":
+                amount = _margin_release_amount(client, amount)
+                if amount <= 0.01:
+                    continue
+            applied = _apply_margin(
+                symbol, amount, side, operation, before_balance=before_bal
+            )
             if applied and before_bal:
                 expected = before_bal + (amount if operation == "add" else -amount)
                 expected_balances[(symbol, side)] = (amount, expected)
@@ -4961,6 +6485,8 @@ def execute_plan(
         for row in positions_after_margin:
             qty = _signed_position_qty(row)
             if abs(qty) <= 1e-12:
+                continue
+            if reduction_only and row.get("marginMode") in {"cross", "crossed"}:
                 continue
             symbol = str(row.get("symbol") or "").upper()
             mark = _to_float(row.get("markPrice"))
@@ -4985,16 +6511,28 @@ def execute_plan(
             if (symbol, side) in expected_balances:
                 amount, expected = expected_balances[(symbol, side)]
                 if abs(margin - expected) > 0.01:
-                    report.failures.append({
-                        "symbol": symbol, "action": "VERIFY", "side": side,
-                        "size": f"{amount:.12g}",
-                        "error": "isolated margin adjustment was not confirmed by the venue balance",
-                    })
+                    report.failures.append(
+                        {
+                            "symbol": symbol,
+                            "action": "VERIFY",
+                            "side": side,
+                            "size": f"{amount:.12g}",
+                            "error": "isolated margin adjustment was not confirmed by the venue balance",
+                        }
+                    )
             required_margin = isolated_target_margin(
-                qty=abs(qty), mark_price=mark, entry_price=entry, margin_ratio=0.45, side=side,
-                current_locked=margin, leverage=leverage,
+                qty=abs(qty),
+                mark_price=mark,
+                entry_price=entry,
+                margin_ratio=0.45,
+                side=side,
+                current_locked=margin,
+                leverage=leverage,
             )
-            if not isfinite(required_margin) or margin + 1e-9 * abs(qty) * mark < required_margin:
+            if (
+                not isfinite(required_margin)
+                or margin + 1e-9 * abs(qty) * mark < required_margin
+            ):
                 report.failures.append(
                     {
                         "symbol": symbol,
@@ -5040,15 +6578,17 @@ def execute_plan(
                 ]
             except (BitgetAPIError, ValueError, requests.RequestException) as exc:
                 if max_gross_multiple is not None:
-                    report.failures.append({
-                        "symbol": "*", "action": "VERIFY", "side": "-", "size": "-",
-                        "error": f"cannot verify post-execution gross exposure: {_error_text(exc)}",
-                    })
+                    report.failures.append(
+                        {
+                            "symbol": "*",
+                            "action": "VERIFY",
+                            "side": "-",
+                            "size": "-",
+                            "error": f"cannot verify post-execution gross exposure: {_error_text(exc)}",
+                        }
+                    )
                 positions_post_assets = report.positions_after
-            if (
-                _positions_funding_signature(positions_post_assets)
-                != sig_before_assets
-            ):
+            if _positions_funding_signature(positions_post_assets) != sig_before_assets:
                 assets_after = client.account_assets()
                 report.positions_after = [
                     dict(row) for row in client.current_positions()
@@ -5070,10 +6610,15 @@ def execute_plan(
                     f"(gross={gross:.8g}, equity={equity:.8g})"
                 )
         except ValueError as exc:
-            report.failures.append({
-                "symbol": "*", "action": "VERIFY", "side": "-", "size": "-",
-                "error": _error_text(exc),
-            })
+            report.failures.append(
+                {
+                    "symbol": "*",
+                    "action": "VERIFY",
+                    "side": "-",
+                    "size": "-",
+                    "error": _error_text(exc),
+                }
+            )
     if max_margin_utilization is not None:
         try:
             _verify_filled_positions(report.positions_after)
@@ -5085,18 +6630,28 @@ def execute_plan(
                     f"(margin={posted:.8g}, equity={equity:.8g})"
                 )
         except ValueError as exc:
-            report.failures.append({
-                "symbol": "*", "action": "VERIFY", "side": "-", "size": "-",
-                "error": _error_text(exc),
-            })
+            report.failures.append(
+                {
+                    "symbol": "*",
+                    "action": "VERIFY",
+                    "side": "-",
+                    "size": "-",
+                    "error": _error_text(exc),
+                }
+            )
     if long_only or closed_shorts:
-        _verify_no_strategy_orders(client, report, None if long_only else closed_shorts - open_short_symbols)
+        _verify_no_strategy_orders(
+            client, report, None if long_only else closed_shorts - open_short_symbols
+        )
     # Bind the final readback to the frozen asset IDs for direct report consumers.
     if symbol_assets:
         for row in report.positions_after:
             symbol = str(row.get("symbol") or "").strip().upper()
             if not row.get("asset") and symbol_assets.get(symbol):
                 row["asset"] = symbol_assets[symbol]
+    venue = getattr(client, "venue", "bitget")
+    if isinstance(venue, str) and venue != "bitget":
+        report.fills = [replace(fill, venue=venue) for fill in report.fills]
     return report
 
 
@@ -5207,9 +6762,7 @@ def format_execution_report(
         position_notionals.append((row, asset, notional))
     total_notional = sum(notional_by_asset.values())
     equity = (
-        report.equity_after
-        if report.equity_after is not None
-        else report.equity_before
+        report.equity_after if report.equity_after is not None else report.equity_before
     )
     day_pnl = (
         None
@@ -5226,7 +6779,9 @@ def format_execution_report(
     lines.append(f"总权益 {_money(equity)} USDT")
     share = f"（{total_notional / equity:.1%}）" if equity > 0 else ""
     lines.append(f"仓位价值 {_money(total_notional)} USDT{share}")
-    capital_base = None if prev_equity is None else float(prev_equity) + float(capital_flow)
+    capital_base = (
+        None if prev_equity is None else float(prev_equity) + float(capital_flow)
+    )
     if day_pnl is None or not capital_base or capital_base <= 0:
         lines.append("今日盈亏 —（首个记录日）")
     else:
@@ -5305,13 +6860,17 @@ def format_execution_report(
                 )
         orphans = sorted(set(notional_by_asset) - {asset.lower() for asset in targets})
         if orphans:
-            orphan_labels = [ticker_by_asset.get(asset, asset.upper()) for asset in orphans]
+            orphan_labels = [
+                ticker_by_asset.get(asset, asset.upper()) for asset in orphans
+            ]
             checks.append(f"⚠️ 计划外持仓: {', '.join(orphan_labels)}")
         if checks or not target_rebalance_enabled:
             age = (
                 ""
                 if event_age_days is None
-                else ("（今天）" if event_age_days <= 0 else f"（{event_age_days} 天前）")
+                else (
+                    "（今天）" if event_age_days <= 0 else f"（{event_age_days} 天前）"
+                )
             )
             prefix = f"信号：{signal_date}{age}"
             if not target_rebalance_enabled:
@@ -5326,9 +6885,7 @@ def format_execution_report(
                 f"  {failure['symbol']} {failure['action']} {failure['side']}"
                 f" {failure['size']}: {failure['error'][:100]}"
             )
-    notes = _compact_execution_notes(
-        [*report.margin_notes, *(warnings or [])]
-    )
+    notes = _compact_execution_notes([*report.margin_notes, *(warnings or [])])
     if notes:
         lines += ["", "提示："]
         lines += [f"  - {note}" for note in notes]

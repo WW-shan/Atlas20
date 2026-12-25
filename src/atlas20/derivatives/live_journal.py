@@ -47,6 +47,7 @@ JOURNAL_COLUMNS = [
     "day_return",
     "fees_today",
     "funding_total",
+    "funding_observed",
     "unrealised_pnl",
     "positions",
     "trades",
@@ -58,6 +59,21 @@ DEFAULT_CAPITAL_FLOWS_FILE = Path("reports/derivatives_track_live/capital_flows.
 _FILLED_STATUS = "filled"
 _OPEN_ACTIONS = {"OPEN", "INCREASE", "EXTERNAL_OPEN"}
 _TRADE_ACTIONS = _OPEN_ACTIONS | {"REDUCE", "CLOSE", "EMERGENCY_CLOSE", "EXTERNAL_CLOSE"}
+
+
+OrderKey = tuple[str, str, str, str]
+
+
+def order_key(venue: str, symbol: str, oid: object, kind: str = "order") -> OrderKey:
+    """A numeric venue ID is unique only within this instrument and order book."""
+    return (str(venue).lower(), str(symbol).upper(), kind, str(oid).strip())
+
+
+def trade_key(trade: Mapping[str, Any], oid: object, venue: str = "") -> OrderKey:
+    return order_key(
+        str(trade.get("venue") or venue), str(trade.get("symbol") or ""),
+        oid, str(trade.get("order_kind") or "order"),
+    )
 
 
 def is_close_action(action: object) -> bool:
@@ -93,9 +109,10 @@ class JournalEntry:
     notes: list[str] = field(default_factory=list)
     reset_symbols: tuple[str, ...] = field(default=(), repr=False, compare=False)
     # Distinguish a full-day recomputation that nets to zero from missing evidence.
-    funding_observed: bool = field(default=False, repr=False, compare=False)
+    funding_observed: bool | None = field(default=None, repr=False, compare=False)
 
     def as_row(self) -> dict[str, Any]:
+        funding, observed = _funding_fields(self.funding_total, self.funding_observed)
         return {
             "date": self.date,
             "run_at_utc": self.run_at_utc,
@@ -107,7 +124,8 @@ class JournalEntry:
             "day_pnl": self.day_pnl,
             "day_return": self.day_return,
             "fees_today": self.fees_today,
-            "funding_total": self.funding_total,
+            "funding_total": funding,
+            "funding_observed": observed,
             "unrealised_pnl": self.unrealised_pnl,
             "positions": json.dumps(self.positions, ensure_ascii=False, sort_keys=True),
             "trades": json.dumps(self.trades, ensure_ascii=False, sort_keys=True),
@@ -124,7 +142,7 @@ def _read_csv(path: Path, name: str) -> list[dict[str, str]]:
             columns = next(reader, [])
             if not columns or len(set(columns)) != len(columns):
                 raise ValueError(f"{name} has a missing or duplicate header")
-            required = set(JOURNAL_COLUMNS) - {"capital_flow"} if name == "journal" else set(CAPITAL_FLOW_COLUMNS)
+            required = set(JOURNAL_COLUMNS) - {"capital_flow", "funding_observed"} if name == "journal" else set(CAPITAL_FLOW_COLUMNS)
             missing = required.difference(columns)
             if missing:
                 raise ValueError(f"{name} is missing columns: {sorted(missing)}")
@@ -363,7 +381,7 @@ def _check_child_fills(trade: Mapping[str, Any], qty: float) -> None:
 
 def _trades(row: Mapping[str, Any]) -> list[dict[str, Any]]:
     records = _json_array(row.get("trades"), "trades")
-    identities: dict[str, set[str]] = {"order_id": set(), "client_oid": set()}
+    identities: dict[str, set[OrderKey]] = {"order_id": set(), "client_oid": set()}
     for trade in records:
         _symbol(trade)
         side = str(trade.get("side") or "").lower()
@@ -395,12 +413,21 @@ def _trades(row: Mapping[str, Any]) -> list[dict[str, Any]]:
         if not (trade.get("order_id") or trade.get("client_oid")):
             raise ValueError("journal trade lacks an order identity")
         for key, seen in identities.items():
-            ids = _identifiers(trade, key)
+            ids = {trade_key(trade, value) for value in _identifiers(trade, key)}
             if seen.intersection(ids):
                 raise ValueError(f"journal duplicate trade {key}")
             seen.update(ids)
         _check_child_fills(trade, qty)
     return records
+
+
+def _funding_fields(total: Any, observed: bool | None) -> tuple[float | None, bool]:
+    if observed is False and total in (None, ""):
+        return None, False
+    amount = _number(total, "funding_total")
+    if observed is None:  # Legacy ledgers supplied only a numeric total.
+        observed = amount != 0.0
+    return (amount if observed else None), observed
 
 
 def _validated_row(row: dict[str, Any]) -> dict[str, Any]:
@@ -416,7 +443,13 @@ def _validated_row(row: dict[str, Any]) -> dict[str, Any]:
     except ValueError as exc:
         raise ValueError("journal run_at_utc is invalid or outside its UTC date") from exc
     row.setdefault("capital_flow", 0.0)  # Older ledgers predate external-flow tracking.
-    for key in ("capital_flow", "equity", "position_value", "cash", "fees_today", "funding_total", "unrealised_pnl"):
+    flag = str(row.get("funding_observed", "")).strip().lower()
+    if flag not in {"true", "false", "1", "0", ""}:
+        raise ValueError("invalid journal funding_observed")
+    row["funding_total"], row["funding_observed"] = _funding_fields(
+        row.get("funding_total"), flag in {"true", "1"} if flag else None
+    )
+    for key in ("capital_flow", "equity", "position_value", "cash", "fees_today", "unrealised_pnl"):
         row[key] = _number(row[key], key)
     for key in ("day_pnl", "day_return"):
         row[key] = None if row[key] in (None, "") else _number(row[key], key)
@@ -429,15 +462,33 @@ def _validated_row(row: dict[str, Any]) -> dict[str, Any]:
 def _check_fill_dates(rows: Iterable[Mapping[str, Any]]) -> None:
     """A venue fill belongs to one UTC ledger date, even when grouped under a parent."""
 
-    seen: set[str] = set()
-    for row in rows:
+    seen: set[OrderKey] = set()
+    totals: dict[OrderKey, tuple[float, str, str]] = {}
+    for row in sorted(rows, key=lambda item: str(item.get("date", ""))):
         for trade in _json_array(row["trades"], "trades"):
-            if float(trade.get("qty", trade.get("filled_size"))) <= 0:
-                continue  # A canceled order may have its first fill reported later.
-            ids = _identifiers(trade, "order_id")
-            if overlap := seen.intersection(ids):
+            qty = float(trade.get("qty", trade.get("filled_size")))
+            if qty <= 0:
+                continue
+            ids = {trade_key(trade, value) for value in _identifiers(trade, "order_id")}
+            overlap = seen.intersection(ids)
+            if "cumulative_qty" in trade:
+                key = trade_key(trade, trade.get("order_id"))
+                previous, side, client = totals.get(key, (0.0, "", ""))
+                cumulative = _number(trade["cumulative_qty"], "cumulative_qty", positive=True)
+                if (overlap != {key} or previous <= 0 or trade.get("child_fills")
+                        or side != trade.get("side") or client != str(trade.get("client_oid") or "")
+                        or not isclose(previous + qty, cumulative, abs_tol=1e-12, rel_tol=1e-15)):
+                    raise ValueError("journal invalid cumulative fill continuation")
+            elif overlap:
                 raise ValueError(f"journal duplicate filled order_id across dates: {sorted(overlap)}")
             seen.update(ids)
+            for receipt in trade.get("child_fills") or [trade]:
+                if receipt.get("order_id"):
+                    identity = trade_key(trade, receipt["order_id"])
+                    totals[identity] = (
+                        float(receipt.get("cumulative_qty", receipt.get("qty", qty))),
+                        str(trade.get("side") or ""), str(receipt.get("client_oid") or ""),
+                    )
 
 
 def validate_journal_entry(entry: JournalEntry, *, journal: pd.DataFrame | None = None) -> None:
@@ -624,6 +675,7 @@ def _short_cycle_state(
             continue
         snapshot_qty: dict[str, float] = {}
         snapshot_stops: dict[str, float] = {}
+        verified: set[str] = set()
         for position in snapshot:
             symbol = str(position.get("symbol") or "").upper()
             side = str(position.get("side") or "").lower()
@@ -633,9 +685,18 @@ def _short_cycle_state(
                 qty = 0.0
             if symbol and side == "short":
                 snapshot_qty[symbol] = qty
-                stop = _stop_price(position)
+                if position.get("stop_verified") is False:
+                    stops.pop(symbol, None)
+                    legacy_presets.pop(symbol, None)
+                    continue
+                retained = position.get("last_confirmed_stop_loss")
+                stop = _stop_price(position) if retained is None else _number(
+                    retained, "last_confirmed_stop_loss", positive=True
+                )
                 if stop > 0.0:
                     snapshot_stops[symbol] = stop
+                    if (position.get("stop_verified") is True or retained is not None) and short_qty.get(symbol, 0.0) > 0:
+                        verified.add(symbol)
         for symbol in set(short_qty).difference(snapshot_qty):
             short_qty.pop(symbol, None)
             protected.pop(symbol, None)
@@ -650,6 +711,10 @@ def _short_cycle_state(
                 short_qty[symbol] = 1.0
             elif qty > 1e-12:
                 short_qty[symbol] = qty
+            # A recovered entry may have no stop echo in ordinary order history.
+            # Only a confirmed full-leg venue read may establish it here.
+            if symbol in verified:
+                protected[symbol] = True
             if protected.get(symbol, False) and snapshot_stops.get(symbol, 0.0) > 0.0:
                 stops[symbol] = snapshot_stops[symbol]
                 if row_date and row_date > max_preset_open_date:
@@ -797,7 +862,7 @@ def long_position_shortfalls(
 
     held: dict[str, float] = {}
     net: dict[str, float] = {}
-    cumulative: dict[str, float] = {}
+    cumulative: dict[OrderKey, float] = {}
 
     def apply_fill(trade: Mapping[str, Any]) -> None:
         side = str(trade.get("side") or "").lower()
@@ -809,10 +874,15 @@ def long_position_shortfalls(
             return
         symbol = _symbol(trade)
         qty = _number(trade.get("qty", trade.get("filled_size")), "trade qty")
-        if order_id := trade.get("order_id"):
-            previous = cumulative.get(order_id, 0.0)
-            cumulative[order_id] = max(previous, qty)
-            qty -= previous
+        for receipt in trade.get("child_fills") or [trade]:
+            if order_id := receipt.get("order_id"):
+                key = trade_key(trade, order_id)
+                previous = cumulative.get(key, 0.0)
+                lot = float(receipt.get("qty", qty))
+                observed = float(receipt.get("cumulative_qty", lot))
+                cumulative[key] = max(previous, observed)
+                # A continuation represents only the interval (observed - lot, observed].
+                qty -= min(lot, max(0.0, previous - (observed - lot)))
         if qty <= 0:
             return
         net[symbol] = net.get(symbol, 0.0) + (qty if purchase else -qty)
@@ -919,6 +989,83 @@ def append_capital_flow(
     frame = frame.sort_values("timestamp_utc", kind="stable").reset_index(drop=True)
     atomic_write_text(path, frame.to_csv(index=False))
     return frame
+
+
+def correct_execution_fees(
+    frame: pd.DataFrame, venue: str, evidence: Mapping[OrderKey, Mapping[str, Any]], *,
+    path: Path | None = None,
+) -> None:
+    """Amend a delayed fee on its original UTC day without booking another fill."""
+    if frame.empty or not evidence:
+        return
+    corrected = frame.copy()
+    booked: dict[OrderKey, list[dict[str, Any]]] = {}
+    changed = False
+    for index, row in frame.iterrows():
+        trades = _json_array(row["trades"], "trades")
+        dirty = False
+        for trade in trades:
+            children = trade.get("child_fills") or []
+            updated = False
+            for receipt in children or [trade]:
+                if not receipt.get("order_id"):
+                    continue
+                key = trade_key(trade, receipt["order_id"], venue)
+                source = evidence.get(key)
+                if source is None:
+                    continue
+                qty = receipt.get("qty", receipt.get("filled_size"))
+                if qty is None or float(qty) <= 0:
+                    continue
+                # History reports cumulative fees. Attribute the residual to
+                # the matching continuation and leave earlier UTC lots alone.
+                prior = booked.setdefault(key, [])
+                if not isclose(float(receipt.get("cumulative_qty", qty)), source["qty"],
+                               rel_tol=1e-15, abs_tol=1e-12):
+                    prior.append(receipt)
+                    continue
+                if any(old and new and old != new for old, new in (
+                    (trade.get("side"), source.get("side")),
+                    (receipt.get("client_oid"), source.get("client_oid")),
+                )):
+                    raise ValueError("conflicting identity for delayed fee")
+                if source["fee"] and not float(receipt.get("fee") or 0):
+                    delta = source["fee"] - fsum(float(r.get("fee") or 0) for r in prior)
+                    if delta:
+                        receipt.update(fee=delta, fee_coin="USDT")
+                        updated = True
+                prior_native = receipt.get("unvalued_fees") or {}
+                merged = dict(prior_native)
+                for coin, amount in source["unvalued_fees"].items():
+                    delta = amount - fsum((r.get("unvalued_fees") or {}).get(coin, 0) for r in prior)
+                    if delta:
+                        merged[coin] = delta
+                    else:
+                        merged.pop(coin, None)
+                if merged != prior_native:
+                    receipt["unvalued_fees"] = merged
+                    updated = True
+            if updated and children:
+                trade["fee"] = fsum(float(c.get("fee") or 0) for c in children)
+                native = {coin for c in children for coin in c.get("unvalued_fees", {})}
+                if native:
+                    trade["unvalued_fees"] = {
+                        coin: fsum(c.get("unvalued_fees", {}).get(coin, 0) for c in children)
+                        for coin in native
+                    }
+            dirty |= updated
+        if dirty:
+            corrected.at[index, "trades"] = json.dumps(trades, ensure_ascii=False, sort_keys=True)
+            corrected.at[index, "fees_today"] = round(fsum(float(t.get("fee") or 0) for t in trades), 8)
+            changed = True
+    if changed:
+        if path is not None:
+            for row in corrected.to_dict("records"):
+                _trades(row)
+            _check_fill_dates(corrected.to_dict("records"))
+            atomic_write_text(path, corrected.to_csv(index=False))
+        frame["trades"] = corrected["trades"]
+        frame["fees_today"] = corrected["fees_today"]
 
 
 def upsert_entry(path: Path, entry: JournalEntry) -> pd.DataFrame:

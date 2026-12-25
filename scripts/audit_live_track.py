@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation
 from math import fsum, isfinite, ulp
@@ -454,6 +454,44 @@ def _journal_trade_rows(raw: object) -> list[dict[str, Any]]:
     return [dict(row) for row in rows]
 
 
+_OrderKey = tuple[str, str]
+
+
+def _order_key(symbol: object, order_id: object) -> _OrderKey:
+    return str(symbol or "").strip().upper(), str(order_id or "").strip()
+
+
+def _order_index(
+    rows: Iterable[dict[str, Any]], id_field: str = "orderId",
+) -> dict[_OrderKey, dict[str, Any]]:
+    return {
+        _order_key(row.get("symbol"), row[id_field]): row
+        for row in rows if row.get(id_field)
+    }
+
+
+def _indexed_order(
+    index: Mapping[Any, dict[str, Any]], symbol: object, order_id: object,
+) -> dict[str, Any] | None:
+    """Match a scoped order, allowing an unambiguous legacy row without a symbol."""
+    scope, oid = _order_key(symbol, order_id)
+    if not oid:
+        return None
+    row = index.get((scope, oid)) or index.get(("", oid))
+    if row is not None:
+        return row
+    # Older callers supplied a bare-key mapping. Never accept a different leg.
+    legacy = index.get(oid)
+    if legacy is not None:
+        observed = str(legacy.get("symbol") or "").strip().upper()
+        return legacy if not scope or not observed or scope == observed else None
+    if not scope:
+        matches = [row for key, row in index.items() if isinstance(key, tuple) and key[1] == oid]
+        if len(matches) == 1:
+            return matches[0]
+    return None
+
+
 def _position_signed_qty(row: dict[str, Any]) -> float:
     """Signed quantity from both hedge and one-way position payloads."""
 
@@ -531,7 +569,7 @@ def _short_stop_liquidation_issues(
         symbol = str(row.get("symbol") or "").upper()
         stop = _num(expected_stops.get(symbol))
         liquidation = _num(row.get("liquidationPrice"))
-        if not symbol or stop <= 0.0 or liquidation <= 0.0 or stop >= liquidation:
+        if not symbol or not (0.0 < stop < liquidation and isfinite(liquidation)):
             issues.append(symbol or "<missing-symbol>")
     return sorted(set(issues))
 
@@ -633,17 +671,14 @@ def _active_event_state_issues(
                     f"{history} history high-water mark does not cover the active event"
                 )
 
-    journal_trades: dict[str, dict[str, Any]] = {}
+    journal_trades: dict[_OrderKey, dict[str, Any]] = {}
     if not journal.empty:
         for value in journal["trades"]:
             try:
                 rows = _journal_trade_rows(value)
             except ValueError:
                 continue
-            for trade in rows:
-                order_id = str(trade.get("order_id") or "")
-                if order_id:
-                    journal_trades[order_id] = trade
+            journal_trades.update(_order_index(rows, "order_id"))
 
     risk_overlay = event.get("risk_overlay")
     if risk_overlay is not None:
@@ -705,7 +740,7 @@ def _active_event_state_issues(
         if not isfinite(expected_qty) or expected_qty <= 0.0:
             issues.append(f"{symbol}: stopped_symbols quantity is invalid")
             continue
-        trade_row = journal_trades.get(order_id)
+        trade_row = _indexed_order(journal_trades, symbol, order_id)
         raw_journal_qty = trade_row.get("qty") if trade_row is not None else None
         try:
             journal_qty = (
@@ -1385,8 +1420,9 @@ def _venue_short_stop_gaps(
     strategy_orders: list[dict[str, Any]],
     *,
     expected_stops: dict[str, float] | None = None,
+    allow_missing_order_ids: bool = True,
 ) -> list[str]:
-    """Open shorts without the expected visible mark-price market stop order."""
+    """Check mark-market stop coverage, including legacy snapshots without order IDs."""
 
     wanted = {
         str(symbol).upper(): float(stop)
@@ -1403,6 +1439,7 @@ def _venue_short_stop_gaps(
             position,
             strategy_orders,
             expected_stop=wanted.get(symbol),
+            allow_missing_order_ids=allow_missing_order_ids,
         )
         if issue is not None:
             gaps.append(symbol)
@@ -1436,11 +1473,7 @@ def _strategy_stop_history_issues(
 ) -> list[str]:
     """Verify every imported stop in the venue's closed strategy history."""
 
-    by_id = {
-        str(row.get("orderId") or ""): row
-        for row in strategy_history
-        if str(row.get("orderId") or "")
-    }
+    by_id = _order_index(strategy_history)
     issues: list[str] = []
     for raw_symbol, raw_record in stopped_symbols.items():
         symbol = str(raw_symbol).upper()
@@ -1448,7 +1481,7 @@ def _strategy_stop_history_issues(
             issues.append(f"{symbol}: stopped record is invalid")
             continue
         strategy_id = str(raw_record.get("strategy_order_id") or "")
-        row = by_id.get(strategy_id)
+        row = _indexed_order(by_id, symbol, strategy_id)
         if row is None:
             issues.append(f"{symbol}: strategy stop {strategy_id or '<missing>'} not found")
             continue
@@ -1553,7 +1586,7 @@ def _unfilled_order_issues(rows: list[dict[str, Any]]) -> list[str]:
     return issues
 
 
-def _load_drill_order_ids(path: Path) -> set[str]:
+def _load_drill_order_ids(path: Path) -> set[str | _OrderKey]:
     """Exact venue-drill order ids that are intentionally outside the live journal."""
 
     path = Path(path)
@@ -1565,7 +1598,7 @@ def _load_drill_order_ids(path: Path) -> set[str]:
         raise ValueError(f"could not read drill registry {path}: {exc}") from exc
     if not isinstance(payload, dict) or not isinstance(payload.get("orders"), list):
         raise ValueError(f"drill registry {path} must contain an orders array")
-    ids: set[str] = set()
+    ids: set[str | _OrderKey] = set()
     for index, row in enumerate(payload["orders"]):
         if not isinstance(row, dict):
             raise ValueError(f"drill registry row {index} is not an object")
@@ -1573,11 +1606,12 @@ def _load_drill_order_ids(path: Path) -> set[str]:
         purpose = str(row.get("purpose") or "").strip()
         if not order_id or not purpose:
             raise ValueError(f"drill registry row {index} needs order_id and purpose")
-        ids.add(order_id)
+        symbol, order_id = _order_key(row.get("symbol"), order_id)
+        ids.add((symbol, order_id) if symbol else order_id)
     return ids
 
 
-def _load_prior_track_order_ids(path: Path) -> set[str]:
+def _load_prior_track_order_ids(path: Path) -> set[str | _OrderKey]:
     """Exact production order ids carried in from the pre-migration track."""
 
     path = Path(path)
@@ -1590,7 +1624,7 @@ def _unjournaled_order_ids(
     history: list[dict[str, Any]],
     journal: pd.DataFrame,
     *,
-    ignored_order_ids: set[str] | None = None,
+    ignored_order_ids: set[str | _OrderKey] | None = None,
     tracked_symbols: set[str] | None = None,
 ) -> list[str]:
     """Filled/partially filled venue orders missing from the local ledger.
@@ -1601,27 +1635,44 @@ def _unjournaled_order_ids(
     registry exception for known drill / pre-migration orders.
     """
 
-    journaled, _ = known_order_identities(journal, filled_only=True)
-    ignored = {str(value) for value in (ignored_order_ids or set())}
+    journaled: dict[_OrderKey, dict[str, Any]] = {}
+    for cell in journal.get("trades", []):
+        for trade in _journal_trade_rows(cell):
+            # Child fills inherit their parent instrument. Preserve the
+            # executor's exclusion of zero fills and aggregate parent IDs.
+            filled_ids, _ = known_order_identities(trade, filled_only=True)
+            for oid in filled_ids:
+                journaled[_order_key(trade.get("symbol"), oid)] = trade
+    ignored = ignored_order_ids or set()
+    # An old symbol-less receipt cannot identify either of two instruments
+    # which share the same venue ID. Require explicit scopes in that case.
+    scopes: dict[str, set[str]] = {}
+    for row in history:
+        symbol, oid = _order_key(row.get("symbol"), row.get("orderId"))
+        if symbol:
+            scopes.setdefault(oid, set()).add(symbol)
     tracked = (
         {str(value).upper() for value in tracked_symbols}
         if tracked_symbols is not None
         else None
     )
-    missing: list[str] = []
+    missing: set[_OrderKey] = set()
     for row in history:
-        symbol = str(row.get("symbol") or "").upper()
+        symbol, order_id = _order_key(row.get("symbol"), row.get("orderId"))
         if tracked is not None and symbol not in tracked:
             continue
-        order_id = str(row.get("orderId") or "").strip()
-        if order_id in ignored:
+        ambiguous = len(scopes.get(order_id, ())) > 1
+        if (symbol, order_id) in ignored or (not ambiguous and order_id in ignored):
             continue
         issue = _finite_number_issue(row.get("cumExecQty"), "cumExecQty")
         if issue or float(row["cumExecQty"]) < 0:
-            missing.append(f"{order_id or symbol}: {issue or 'cumExecQty < 0'}")
-        elif float(row["cumExecQty"]) > 0 and order_id not in journaled:
-            missing.append(order_id or f"{symbol}: orderId 缺失")
-    return sorted(set(missing))
+            missing.add((symbol, f"{order_id or symbol}: {issue or 'cumExecQty < 0'}"))
+        elif float(row["cumExecQty"]) > 0:
+            matched = ((symbol, order_id) in journaled if ambiguous else
+                       _indexed_order(journaled, symbol, order_id) is not None)
+            if not matched:
+                missing.add((symbol, order_id or f"{symbol}: orderId 缺失"))
+    return sorted(message for _, message in missing)
 
 
 def _child_notional_matches_venue(
@@ -1673,9 +1724,40 @@ def _child_notional_matches_venue(
     return recorded_matches and history_matches
 
 
+def _aggregate_order_trades(
+    rows: list[tuple[dict[str, Any], bool]],
+) -> list[tuple[dict[str, Any], bool]]:
+    """Compare daily execution deltas to one cumulative order-history receipt."""
+    result: list[tuple[dict[str, Any], bool]] = []
+    groups: dict[_OrderKey, list[tuple[dict[str, Any], bool]]] = {}
+    for trade, recent in rows:
+        key = _order_key(trade.get("symbol"), trade.get("order_id"))
+        if not all(key) or trade.get("child_fills") or trade.get("child_order_ids"):
+            result.append((trade, recent))
+        else:
+            groups.setdefault(key, []).append((trade, recent))
+    for group in groups.values():
+        lots = [trade for trade, _ in group]
+        if len(lots) == 1 or any(
+            _finite_number_issue(t.get(k), k) is not None
+            for t in lots for k in ("qty", "avg_price", "fee")
+        ):
+            result.extend(group)
+            continue
+        qty = fsum(float(t["qty"]) for t in lots)
+        if qty <= 0:
+            result.extend(group)
+            continue
+        value = fsum(float(t["qty"]) * float(t["avg_price"]) for t in lots)
+        combined = dict(lots[-1], qty=qty, avg_price=value / qty, notional=value,
+                        fee=fsum(float(t["fee"]) for t in lots))
+        result.append((combined, any(recent for _, recent in group)))
+    return result
+
+
 def _venue_order_reconciliation(
     trade: dict[str, Any],
-    by_id: Mapping[str, dict[str, Any]],
+    by_id: Mapping[Any, dict[str, Any]],
     *,
     specs_by_symbol: Mapping[str, ContractSpec],
     flag_missing_recent: bool,
@@ -1795,7 +1877,7 @@ def _venue_order_reconciliation(
 
         for child in raw_children:
             c_id = str(child["order_id"]).strip()
-            venue_child = by_id.get(c_id)
+            venue_child = _indexed_order(by_id, symbol, c_id)
             if venue_child is None:
                 if flag_missing_recent:
                     missing_ids.append(c_id)
@@ -1819,7 +1901,7 @@ def _venue_order_reconciliation(
                 mismatches.append(f"{parent_id}[child {c_id}]: {c_mismatch}")
         return result()
 
-    venue = by_id.get(parent_id)
+    venue = _indexed_order(by_id, trade.get("symbol"), parent_id)
     if venue is None:
         if flag_missing_recent:
             missing_ids.append(parent_id)
@@ -2204,7 +2286,7 @@ def _offline_receipt_audit(args: argparse.Namespace, profile: LiveTrackProfile) 
         fills = report["fills"]
         if not isinstance(fills, list) or fills != committed_run["fills"]:
             raise ValueError("report fills differ from committed state")
-        trades = {t["order_id"]: t for t in _journal_trade_rows(last["trades"]) if t.get("order_id")}
+        trades = _order_index(_journal_trade_rows(last["trades"]), "order_id")
         errors = []
         for fill in fills:
             if float(fill["filled_size"]) <= 0:
@@ -2212,7 +2294,7 @@ def _offline_receipt_audit(args: argparse.Namespace, profile: LiveTrackProfile) 
             for child in fill.get("child_fills", []):
                 spec = ContractSpec.from_bitget_instrument(contracts[fill["symbol"]])
                 check_child_notional(child, price_tick=spec.price_multiplier)
-            trade = trades.get(fill["order_id"])
+            trade = _indexed_order(trades, fill.get("symbol"), fill["order_id"])
             if (not trade or trade["qty"] != fill["filled_size"] or fill.get("unvalued_fees")
                     or any(fill.get(k) != trade.get(k) for k in (
                         "symbol", "action", "side", "avg_price", "notional", "fee", "child_fills",
@@ -2354,7 +2436,7 @@ def main(argv: list[str] | None = None) -> int:
             True,
             f"{len(drill_order_ids)} 笔已登记；仅这些精确 orderId 不进入生产台账核对",
         )
-    prior_track_order_ids: set[str] = set()
+    prior_track_order_ids: set[str | _OrderKey] = set()
     if args.prior_track_registry is None:
         check("prior-track 订单登记表可读", True, "未配置")
     else:
@@ -2669,10 +2751,11 @@ def main(argv: list[str] | None = None) -> int:
         end_time_ms=now_ms,
         limit=100,
     )
-    by_id = {str(row.get("orderId")): row for row in history}
+    by_id = _order_index(history)
     reconciliation_issues: list[str] = []
     conservation_issues: list[str] = []
     multi_child_count = 0
+    journal_orders: list[tuple[dict[str, Any], bool]] = []
     specs_by_symbol_map = {spec.symbol.upper(): spec for spec in specs.values()}
     recent_cutoff = (checked_at - timedelta(days=args.history_days - 1)).strftime(
         "%Y-%m-%d"
@@ -2689,18 +2772,15 @@ def main(argv: list[str] | None = None) -> int:
                 status = str(trade.get("status") or "filled").lower()
                 if status != "filled" and _num(trade.get("qty")) <= 1e-12:
                     continue
-                if isinstance(trade.get("child_fills"), list) and trade.get("child_fills"):
-                    multi_child_count += 1
-                row_issues, _, row_conservation = (
-                    _venue_order_reconciliation(
-                        trade,
-                        by_id,
-                        specs_by_symbol=specs_by_symbol_map,
-                        flag_missing_recent=is_recent_row,
-                    )
-                )
-                reconciliation_issues.extend(row_issues)
-                conservation_issues.extend(row_conservation)
+                journal_orders.append((trade, is_recent_row))
+    for trade, is_recent_row in _aggregate_order_trades(journal_orders):
+        if isinstance(trade.get("child_fills"), list) and trade.get("child_fills"):
+            multi_child_count += 1
+        row_issues, _, row_conservation = _venue_order_reconciliation(
+            trade, by_id, specs_by_symbol=specs_by_symbol_map, flag_missing_recent=is_recent_row,
+        )
+        reconciliation_issues.extend(row_issues)
+        conservation_issues.extend(row_conservation)
     check(
         "台账成交都能在交易所订单历史里对上",
         not reconciliation_issues,
@@ -2803,6 +2883,7 @@ def main(argv: list[str] | None = None) -> int:
                 positions,
                 strategy_orders,
                 expected_stops=expected_stops,
+                allow_missing_order_ids=False,
             )
             check(
                 "当前空头仓位都有交易所可见的止损保护",
@@ -2846,8 +2927,8 @@ def main(argv: list[str] | None = None) -> int:
                 stopped_symbols, strategy_history
             )
             recorded_strategy_ids = {
-                str(record.get("strategy_order_id") or "")
-                for record in stopped_symbols.values()
+                _order_key(symbol, record.get("strategy_order_id"))
+                for symbol, record in stopped_symbols.items()
                 if isinstance(record, dict)
             }
             applied_at = None
@@ -2886,8 +2967,8 @@ def main(argv: list[str] | None = None) -> int:
                         continue
                     if updated < applied_at:
                         continue
-                strategy_id = str(row.get("orderId") or "")
-                if strategy_id and strategy_id not in recorded_strategy_ids:
+                symbol, strategy_id = _order_key(row.get("symbol"), row.get("orderId"))
+                if strategy_id and (symbol, strategy_id) not in recorded_strategy_ids:
                     unrecorded_strategy_ids.append(strategy_id)
             check(
                 "所有已触发空头止损均进入 journal",

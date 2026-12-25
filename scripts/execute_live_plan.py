@@ -22,12 +22,14 @@ from decimal import Decimal, InvalidOperation
 import fcntl
 import hashlib
 import json
-from math import fsum, isclose, isfinite
+from math import fsum, isclose, isfinite, ulp
 import os
+import stat
 from pathlib import Path
+from types import SimpleNamespace
 import sys
 import time
-from typing import Any, Callable, Mapping, TextIO
+from typing import Any, Callable, Mapping, TextIO, TypedDict
 
 import pandas as pd
 import requests
@@ -40,6 +42,7 @@ for path in (PROJECT_ROOT, SRC_DIR):
 
 from atlas20.derivatives.account import (  # noqa: E402
     native_order_fees,
+    UTA_CATEGORY,
     BitgetCredentials,
     BitgetPrivateClient,
     account_fingerprint,
@@ -67,10 +70,18 @@ from atlas20.derivatives.live_chain import (  # noqa: E402
 )
 from atlas20.derivatives.live_executor import (  # noqa: E402
     ExecutionReport,
+    LiveTradingClient,
     MakerExecutionConfig,
     OrderFill,
-    _fee_from_detail,
+    _execution_fee,
+    _StrategyOwnership,
+    _short_stop_values,
+    _venue_readback_short_stops,
+    short_stop_symbol_issue,
+    hydrate_execution_fee,
+    _symbol_scope,
     _positions_funding_signature,
+    _signed_position_qty,
     execute_plan,
     fetch_single_execution_quote,
     format_execution_report,
@@ -79,6 +90,10 @@ from atlas20.derivatives.live_executor import (  # noqa: E402
     recover_long_order_action,
 )
 from atlas20.derivatives.live_journal import (  # noqa: E402
+    OrderKey,
+    order_key,
+    trade_key,
+    correct_execution_fees,
     DEFAULT_CAPITAL_FLOWS_FILE,
     JournalEntry,
     check_child_notional,
@@ -95,6 +110,7 @@ from atlas20.derivatives.live_journal import (  # noqa: E402
     upsert_entry,
     validate_journal_entry,
 )
+from atlas20.derivatives.mapping import LiveSymbolMap
 from atlas20.derivatives.quotes import (  # noqa: E402
     ExecutionQuote,
     QuoteError,
@@ -105,15 +121,32 @@ from atlas20.derivatives.quotes import (  # noqa: E402
     quote_warnings as quote_warnings,
     require_fresh_quotes,
 )
+from atlas20.derivatives.venues_private import (
+    _fmt,
+    _stop_client,
+    DryRunVenueTradingClient,
+    create_live_trading_client,
+    venue_account_fingerprint,
+)
+from atlas20.derivatives.venues_public import (
+    SUPPORTED_VENUES,
+    create_venue_public_client,
+)
 from atlas20.logging_utils import atomic_write_text, ensure_dir  # noqa: E402
 
 from scripts.live_execution_preparation import (  # noqa: E402
     publish_capital_handoff,
     require_preparation,
+    target_identity_sha256,
 )
 from scripts.plan_live_execution import (  # noqa: E402
     DEFAULT_SYMBOL_MAP,
     DEFAULT_TARGETS_FILE as DEFAULT_TARGETS_FILE,
+    VenueMarket,
+    check_venue_paths,
+    restore_paper_account,
+    paper_starting_equity,
+    venue_paths,
     _apply_equity_floor,
     _signed_event_target_quantities,
     _validate_v3_instrument_rows,
@@ -155,7 +188,9 @@ def _read_state(path: Path) -> dict[str, Any]:
     try:
         state = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise ValueError(f"execution state is invalid JSON: {state_path}: {exc}") from exc
+        raise ValueError(
+            f"execution state is invalid JSON: {state_path}: {exc}"
+        ) from exc
     if not isinstance(state, dict):
         raise ValueError(f"execution state is not a JSON object: {state_path}")
     return state
@@ -193,7 +228,9 @@ def _offline_market_override_issue(args: argparse.Namespace) -> str | None:
     if not args.live:
         return None
     if args.prices_file is not None:
-        return "--prices-file is forbidden with --live; use the exchange ticker snapshot"
+        return (
+            "--prices-file is forbidden with --live; use the exchange ticker snapshot"
+        )
     if args.instruments_file is not None:
         return (
             "--instruments-file is forbidden with --live; use the live Bitget "
@@ -215,10 +252,14 @@ def _live_quote_snapshot(
     """Fetch fresh ticker quotes and return prices, snapshots, and warnings."""
 
     return live_quote_snapshot(
-        session, symbols, required_symbols=required_symbols, max_age_seconds=max_age_seconds,
+        session,
+        symbols,
+        required_symbols=required_symbols,
+        max_age_seconds=max_age_seconds,
         spread_warning_bps=spread_warning_bps,
         mark_deviation_warning_bps=mark_deviation_warning_bps,
-        now=now, fetcher=fetch_execution_quotes,
+        now=now,
+        fetcher=fetch_execution_quotes,
     )
 
 
@@ -232,7 +273,9 @@ def _quote_is_fresh_for_execution(
         return False
     try:
         require_fresh_quotes(
-            {quote.symbol: quote}, {quote.symbol}, max_age_seconds=max_age_seconds,
+            {quote.symbol: quote},
+            {quote.symbol},
+            max_age_seconds=max_age_seconds,
             now=now if now is not None else datetime.now(timezone.utc),
         )
     except (QuoteError, TypeError, ValueError):
@@ -306,16 +349,289 @@ def _maker_config_from_args(args: argparse.Namespace) -> MakerExecutionConfig:
     )
 
 
+def _venue_market(
+    args: argparse.Namespace,
+    book: pd.DataFrame | None = None,
+    *,
+    paper_account: Mapping[str, Any] | None = None,
+) -> tuple[LiveSymbolMap, VenueMarket | None]:
+    if getattr(args, "venue", "bitget") == "bitget":
+        return load_symbol_map(args.symbol_map), None
+    public = None if args.paper_sim else create_venue_public_client(args.venue)
+    market = VenueMarket.load(args, public, book, paper_account=paper_account)
+    return market.symbols, market
+
+
+def _known_logical_oids(state: Mapping[str, Any], journal: pd.DataFrame) -> set[str]:
+    """Seed the wire-ID map before even the first pending order or history read."""
+    _, known = known_order_identities(journal)
+    # Standard live journals store parent and child IDs inside trades JSON.
+    # Also accept exported CSVs with those fields in their own columns.
+    for logical in journal.get("client_oid", []):
+        if isinstance(logical, str) and logical.strip():
+            known.add(logical.strip())
+    for children in journal.get("child_client_oids", []):
+        if isinstance(children, str) and children.strip():
+            children = json.loads(children)
+        if isinstance(children, (list, tuple)):
+            known.update(known_order_identities({"child_client_oids": children})[1])
+
+    def collect(value: Any) -> None:
+        if isinstance(value, dict):
+            if "submitted_client_oids" in value:
+                known.update(
+                    known_order_identities(
+                        {"child_client_oids": value["submitted_client_oids"]}
+                    )[1]
+                )
+            if value.get("logical_oid"):
+                known.add(str(value["logical_oid"]))
+            if "client_oid" in value or "child_client_oids" in value:
+                known.update(known_order_identities(value)[1])
+            for child in value.values():
+                collect(child)
+        elif isinstance(value, list):
+            for child in value:
+                collect(child)
+
+    collect(state)
+    return known
+
+
+def _paper_checkpoint(
+    client: DryRunVenueTradingClient, market: VenueMarket, *, initial_equity: float = 1000.0
+) -> dict[str, Any]:
+    """Keep Decimal values exact and receipts in submission order across restarts."""
+    held = set(client._legs) | {
+        order.contract.symbol for order in client._resting.values()
+    }
+    held.update(stop["symbol"] for stop in client._stops.values())
+    return {
+        "version": 1,
+        "venue": client.venue,
+        "serial": client._serial,
+        "assets": sorted(
+            asset for asset, symbol in market.symbols.items() if symbol in held
+        ),
+        "balance": str(client._balance),
+        "initial_equity": initial_equity,
+        "levels": {s: str(v) for s, v in client._levels.items()},
+        "legs": {
+            s: [str(leg.qty), str(leg.entry), str(leg.margin)]
+            for s, leg in client._legs.items()
+        },
+        "orders": list(client._receipts.values()),
+        "stops": list(client._stops.values()),
+        "stop_history": list(client._stop_history),
+        "resting": {
+            oid: {
+                "symbol": order.contract.symbol,
+                "side": order.side,
+                "size": str(order.size),
+                "price": str(order.price) if order.price is not None else None,
+                "tif": order.tif,
+                "reduce": order.reduce,
+                "client": order.client,
+                "stop": str(order.stop) if order.stop is not None else None,
+                "take_profit": order.take_profit,
+                "margin_mode": order.margin_mode,
+            }
+            for oid, order in client._resting.items()
+        },
+    }
+
+
+def _stop_submission(parent: Mapping[str, Any], wire: str, *, parent_order_id: str = "") -> dict[str, str]:
+    # Gate's native text field includes the transport-only t- prefix.
+    return {
+        "venue": parent["venue"], "symbol": parent["symbol"], "order_kind": "strategy",
+        "logical_stop_oid": wire.removeprefix("t-") if parent["venue"] == "gate" else wire,
+        "wire_stop_oid": wire, "parent_oid": parent["logical_oid"], "parent_order_id": parent_order_id,
+    }
+
+
+def _bind_standalone_stop_recorder(client: Any, path: Path) -> None:
+    """Record a standalone stop at the adapter boundary where its native size and parent ID exist."""
+    if client.venue not in {"binance", "gate"} or not isinstance(getattr(client, "_protection", None), dict):
+        return
+    submit = client._trigger
+
+    def submit_recorded(order: Any) -> Any:
+        symbol = order.contract.symbol
+        for (sym, oid), protection in client._protection.items():
+            if sym != symbol or _stop_client(client.venue, sym, oid, _fmt(order.size)) != order.client:
+                continue
+            state = _read_state(path)
+            parent = _submission_index(state, client.venue).get((sym, protection.entry.client))
+            if not parent or not parent.get("expected_stop"):
+                raise ValueError("missing persisted parent for protective order")
+            child = _stop_submission(parent, order.client, parent_order_id=oid)
+            pending = state.setdefault("pending_stop_submissions", [])
+            if child in pending:
+                raise ValueError("stop submission awaiting reconciliation")
+            pending.append(child)
+            atomic_write_text(path, json.dumps(state, sort_keys=True, allow_nan=False))
+            break
+        return submit(order)
+
+    client._trigger = submit_recorded
+
+
+def _restore_stop_intents(client: Any, state: dict[str, Any], venue: str) -> None:
+    pending = state.get("pending_submissions", [])
+    if not pending:
+        return
+    _submission_index(state, venue)  # Validate account, venue and attempt scope before binding aliases.
+    register = getattr(client, "register_protection_intent", None)
+    for intent in pending:
+        if not intent.get("expected_stop") or intent["reduce_only"]:
+            continue
+        if callable(register):
+            register(symbol=intent["symbol"], client_oid=intent["logical_oid"], wire_oid=intent["wire_oid"],
+                     side=intent["side"], qty=intent["qty"], stop_loss=intent["expected_stop"])
+
+
+def _recover_stop_links(client: Any, state: dict[str, Any], submissions: Mapping[Any, Any],
+                        orders: list[dict[str, Any]], venue: str) -> None:
+    """Recover the exact deterministic child for pre-upgrade write-ahead entries."""
+    if venue not in {"binance", "gate"} or not state.get("pending_submissions"):
+        return
+    for row in orders:
+        symbol = str(row.get("symbol") or "").upper()
+        parent = submissions.get((symbol, row.get("clientOid")))
+        if not parent or parent not in state["pending_submissions"] or not parent.get("expected_stop"):
+            continue
+        if not row.get("orderId") or row.get("side") != parent["side"]:
+            continue
+        qty = Decimal(str(row.get("cumExecQty") or 0))
+        if not 0 < qty <= Decimal(str(parent["qty"])):
+            continue
+        contract = getattr(client, "_contract", None)
+        if not callable(contract):
+            continue
+        oid = str(row["orderId"])
+        wire = _stop_client(venue, symbol, oid, _fmt(contract(symbol).stop_size(qty)))
+        link = _stop_submission(parent, wire, parent_order_id=oid)
+        links = state.setdefault("pending_stop_submissions", [])
+        if link not in links:
+            links.append(link)
+
+
+def _trading_account(
+    args: argparse.Namespace,
+    market: VenueMarket | None,
+    *,
+    state: dict[str, Any] | None = None,
+) -> tuple[LiveTradingClient, str]:
+    if getattr(args, "venue", "bitget") == "bitget":
+        bitget = BitgetPrivateClient(BitgetCredentials.from_env())
+        return bitget, account_fingerprint(bitget.account_info())
+    if market is None:
+        raise ValueError("missing venue contracts")
+    if state is None:
+        state = _read_state(args.state_file)
+    if args.paper_sim:
+        args.equity = paper_starting_equity(args, state, args.json_out.with_name("plan.json"))
+    client = create_live_trading_client(
+        args.venue,
+        contracts=market.contracts,
+        allow_live_orders=args.mode == "live_execute",
+        dry_run=args.paper_sim,
+        orderbook=None if args.paper_sim else (market.paper_books or None),
+        **({"initial_equity": args.equity} if args.paper_sim else {}),
+    )
+    if hasattr(client, "register_client_oid_map"):
+        known_logical_oids = _known_logical_oids(state, load_journal(args.journal_file))
+        client.register_client_oid_map(known_logical_oids)
+        if not args.paper_sim:
+            for child in state.get("pending_stop_submissions", []):
+                if child["venue"] != args.venue:
+                    raise ValueError("pending stop venue mismatch")
+                if args.venue != "bybit":
+                    client.register_client_oid_map(
+                        {child["logical_stop_oid"]: child["wire_stop_oid"]}, symbol=child["symbol"],
+                    )
+            if args.mode == "live_execute" and not args.reconcile_only:
+                _bind_standalone_stop_recorder(client, args.state_file)
+    if (
+        args.bootstrap_track
+        and not (args.reconcile_only or args.protect_only)
+        and not live_track_profile(args.spec).long_only
+    ):
+        history = getattr(client, "strategy_order_history", None)
+        if not callable(history):
+            raise ValueError(
+                "venue cannot verify historical protective stops for bootstrap"
+            )
+        # A method stub is not evidence that historical recovery is supported.
+        now_ms = int(time.time() * 1000)
+        try:
+            sample = history(
+                start_time_ms=now_ms - 60_000, end_time_ms=now_ms, limit=100
+            )
+        except Exception as exc:
+            raise ValueError(
+                f"venue cannot verify historical protective stops: {exc}"
+            ) from exc
+        try:
+            _complete_history(sample, aggregated=hasattr(client, "order_history_all"), kind="strategy")
+        except ValueError as exc:
+            raise ValueError("incomplete historical protective stops for bootstrap") from exc
+    if args.paper_sim:
+        if not isinstance(client, DryRunVenueTradingClient):
+            raise ValueError(
+                "paper simulation requires a transport-free trading client"
+            )
+        restore_paper_account(client, state, market.paper_books)
+    return client, venue_account_fingerprint(args.venue, client.account_info())
+
+
+def _venue_fields(args: argparse.Namespace) -> dict[str, Any]:
+    if getattr(args, "venue", "bitget") == "bitget":
+        return {}
+    return {"venue": args.venue, "paper_sim": args.paper_sim}
+
+
+def _venue_message(args: argparse.Namespace, message: str) -> str:
+    if getattr(args, "venue", "bitget") == "bitget":
+        return message
+    return f"[{args.venue}{' PAPER' if args.paper_sim else ''}] {message}"
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
+    parser.add_argument("--venue", choices=SUPPORTED_VENUES, default="bitget")
+    parser.add_argument("--output-dir", type=Path, help="directory for venue reports")
+    parser.add_argument(
+        "--paper-sim",
+        action="store_true",
+        help="offline non-Bitget replay with synthetic grids, 1,000 USDT and 100 USDT prices unless supplied",
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", help="read-only account preview (default)"
+    )
+    parser.add_argument(
+        "--execute",
+        action="store_true",
+        help="non-Bitget execution, requires --confirm-live",
+    )
+    parser.add_argument(
+        "--confirm-live", action="store_true", help="confirm real non-Bitget orders"
+    )
     parser.add_argument("--spec", default=None)
     parser.add_argument("--targets-file", type=Path, default=None)
     parser.add_argument("--symbol-map", type=Path, default=DEFAULT_SYMBOL_MAP)
-    parser.add_argument("--live", action="store_true", help="actually place the orders")
-    parser.add_argument("--notify", action="store_true", help="send the report to Telegram")
-    parser.add_argument("--force", action="store_true", help="ignore same-day idempotency")
+    parser.add_argument(
+        "--live", action="store_true", help="actually place Bitget orders"
+    )
+    parser.add_argument(
+        "--notify", action="store_true", help="send the report to Telegram"
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="ignore same-day idempotency"
+    )
     parser.add_argument(
         "--reconcile-only",
         action="store_true",
@@ -383,6 +699,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=7.0,
         help="warn (do not block) when the newest book change is older than this",
     )
+    parser.add_argument("--equity", "--paper-equity", type=float, help="Starting equity for --paper-sim")
     parser.add_argument("--equity-floor", type=float, default=LIVE_EQUITY_FLOOR_USDT)
     parser.add_argument("--leverage", type=float, default=None)
     parser.add_argument("--long-buffer", type=float, default=0.50)
@@ -395,7 +712,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--max-gross-multiple", type=float, default=None)
     parser.add_argument("--max-margin-utilization", type=float, default=None)
     parser.add_argument("--cost-bps", type=float, default=20.0)
-    parser.add_argument("--min-rebalance-usdt", type=float, default=LIVE_MIN_REBALANCE_USDT)
+    parser.add_argument(
+        "--min-rebalance-usdt", type=float, default=LIVE_MIN_REBALANCE_USDT
+    )
     parser.add_argument(
         "--ioc-collar-bps",
         type=float,
@@ -440,7 +759,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--max-quote-age-seconds",
         type=float,
         default=LIVE_MAX_QUOTE_AGE_SECONDS,
-        help="refuse to trade when Bitget's ticker timestamp is older than this",
+        help="refuse to trade when the venue’s ticker timestamp is older than this",
     )
     parser.add_argument(
         "--spread-warning-bps",
@@ -463,7 +782,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--require-isolated", action="store_true")
     parser.add_argument("--state-file", type=Path, default=None)
     parser.add_argument("--journal-file", type=Path, default=None)
-    parser.add_argument("--capital-flows-file", type=Path, default=DEFAULT_CAPITAL_FLOWS_FILE)
+    parser.add_argument("--capital-flows-file", type=Path, default=None)
     parser.add_argument("--kill-switch", type=Path, default=None)
     parser.add_argument("--json-out", type=Path, default=None)
     parser.add_argument("--lock-file", type=Path, default=None)
@@ -475,7 +794,47 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     parser.add_argument("--instruments-file", type=Path, default=None)
     parser.add_argument("--prices-file", type=Path, default=None)
-    parsed = parser.parse_args(argv)
+    tokens = sys.argv[1:] if argv is None else argv
+    parsed = parser.parse_args(tokens)
+    if parsed.equity is not None and not parsed.paper_sim:
+        parser.error("--equity requires --paper-sim")
+    if parsed.dry_run and (parsed.live or parsed.execute or parsed.confirm_live):
+        parser.error("--dry-run cannot be combined with live execution flags")
+    if parsed.venue == "bitget":
+        if parsed.execute or parsed.confirm_live or parsed.paper_sim:
+            parser.error("Bitget uses the existing --live option only")
+    else:
+        if parsed.live:
+            parser.error(
+                "--live is Bitget-only. Other venues require --execute --confirm-live"
+            )
+        if parsed.paper_sim and (
+            parsed.notify
+            or parsed.execute
+            or parsed.confirm_live
+            or parsed.reconcile_only
+            or parsed.protect_only
+        ):
+            parser.error(
+                "--paper-sim is offline and incompatible with live, maintenance or notify flags"
+            )
+        if parsed.execute or parsed.confirm_live:
+            # argparse accepts unique prefixes. Require both switches in full for live orders.
+            if not {"--execute", "--confirm-live"}.issubset(tokens):
+                parser.error("live orders require both --execute and --confirm-live")
+            parsed.live = True
+        if parsed.instruments_file:
+            parser.error("--instruments-file is a Bitget snapshot")
+        if parsed.margin_mode == "crossed":
+            parser.error("venue execution requires isolated margin")
+        parsed.require_isolated = True
+        if parsed.paper_sim:
+            parsed.allow_stale_signal = (
+                True  # Local replay can use a historical signal.
+            )
+    parsed.mode = "paper_sim" if parsed.paper_sim else "dry_run"
+    if parsed.live:
+        parsed.mode = "reconcile_only" if parsed.reconcile_only else "live_execute"
     try:
         if parsed.spec is None:
             parsed.spec = configured_live_profile().spec
@@ -490,13 +849,29 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         parsed.max_margin_utilization = profile.max_margin_utilization
     parsed.targets_file = parsed.targets_file or profile.signal_dir / "oos_targets.csv"
     parsed.manifest_file = parsed.manifest_file or profile.signal_dir / "manifest.json"
-    parsed.state_file = parsed.state_file or profile.state_path("execution_state.json")
-    parsed.kill_switch = parsed.kill_switch or profile.state_path("execution.KILL")
-    parsed.journal_file = parsed.journal_file or profile.live_dir / "journal.csv"
-    parsed.prepared_receipt = parsed.prepared_receipt or profile.live_dir / "prepared.json"
+    scoped, report_dir = venue_paths(profile, parsed)
+    parsed.state_file = parsed.state_file or scoped.state_path("execution_state.json")
+    parsed.kill_switch = parsed.kill_switch or scoped.state_path("execution.KILL")
+    parsed.journal_file = parsed.journal_file or report_dir / "journal.csv"
+    parsed.prepared_receipt = parsed.prepared_receipt or report_dir / "prepared.json"
     report_name = "reconcile.json" if parsed.reconcile_only else "latest.json"
-    parsed.json_out = parsed.json_out or profile.live_dir / report_name
-    parsed.lock_file = parsed.lock_file or DEFAULT_LOCK_FILE
+    if parsed.venue != "bitget" and parsed.mode == "dry_run":
+        report_name = "preview.json"
+    parsed.json_out = parsed.json_out or report_dir / report_name
+    parsed.lock_file = parsed.lock_file or (
+        DEFAULT_LOCK_FILE
+        if parsed.venue == "bitget"
+        else scoped.state_path("execution.lock")
+    )
+    parsed.capital_flows_file = parsed.capital_flows_file or (
+        DEFAULT_CAPITAL_FLOWS_FILE
+        if parsed.venue == "bitget"
+        else report_dir / "capital_flows.csv"
+    )
+    try:
+        check_venue_paths(parsed, report_role=Path(report_name).stem)
+    except ValueError as exc:
+        parser.error(str(exc))
     if parsed.live and not (parsed.protect_only or parsed.reconcile_only):
         if profile.spec == L106_PURELONG_G125_M090_SPEC:
             parsed.require_prepared = True
@@ -537,23 +912,84 @@ def _prior_attempt_count(state: dict[str, Any], key: str) -> int:
     return sum(
         1
         for row in runs
-        if isinstance(row, dict) and str(row.get("key") or "") == key
+        if isinstance(row, dict)
+        and str(row.get("key") or "") == key
         and row.get("mode") != "reconcile_only"
     )
+
+
+def _next_attempt(state: dict[str, Any], key: str) -> int:
+    number = _prior_attempt_count(state, key)
+    for intent in state.get("pending_submissions", []):
+        if intent["attempt_key"] == key:
+            number = max(number, int(intent["attempt"]) + 1)
+    return number
+
+
+def _submission_recorder(
+    path: Path, *, key: str, account_fp: str, venue: str, run_at: datetime,
+    bootstrap: bool = False, paper: dict[str, Any] | None = None,
+) -> Callable[[dict[str, Any]], None]:
+    """Write ahead of every POST under the execution lock, including emergency legs."""
+    attempt = _next_attempt(_read_state(path), key)
+    prefix = _client_prefix_for_attempt(key, attempt, account_fp)
+
+    def record(intent: dict[str, Any]) -> None:
+        state = _read_state(path)
+        if not account_fp or state.get("account_fingerprint", account_fp) != account_fp:
+            raise ValueError("pending submission account binding mismatch")
+        if not intent["logical_oid"].startswith(prefix):
+            raise ValueError("submission does not match reserved attempt")
+        if not state:
+            state.update(runs=[], last_key=key, last_status="pending", account_fingerprint=account_fp)
+            if paper is not None:
+                state["paper_account"] = paper
+        state.setdefault("account_fingerprint", account_fp)
+        pending = state.setdefault("pending_submissions", [])
+        if any(r["symbol"] == intent["symbol"] and r["wire_oid"] == intent["wire_oid"] for r in pending):
+            raise ValueError("duplicate pending submission")
+        pending.append({
+            **intent, "venue": venue, "attempt_key": key, "attempt": attempt,
+            "execution_day": run_at.date().isoformat(), "run_at": run_at.isoformat(),
+            "account_fingerprint": account_fp, "bootstrap": bootstrap,
+        })
+        if intent.get("expected_stop") and venue in {"bybit", "okx"}:
+            wire = intent["wire_oid"]
+            link = _stop_client(venue, intent["symbol"], wire) if venue == "okx" else wire
+            state.setdefault("pending_stop_submissions", []).append(_stop_submission(pending[-1], link))
+        ensure_dir(path.parent)
+        atomic_write_text(path, json.dumps(state, sort_keys=True, allow_nan=False))
+
+    return record
+
+
+def _submission_index(
+    state: Mapping[str, Any], venue: str
+) -> dict[tuple[str, str], dict[str, Any]]:
+    index: dict[tuple[str, str], dict[str, Any]] = {}
+    account = state.get("account_fingerprint")
+    for record in [*state.get("runs", []), {"submissions": state.get("pending_submissions", [])}]:
+        for intent in record.get("submissions", []):
+            key = intent["attempt_key"]
+            if not account or intent["account_fingerprint"] != account or intent["venue"] != venue:
+                raise ValueError("submission venue or account mismatch")
+            if state.get("last_key") and key.split("|", 1)[0] != state["last_key"].split("|", 1)[0]:
+                raise ValueError("submission track mismatch")
+            prefix = _client_prefix_for_attempt(key, int(intent["attempt"]), account)
+            if not intent["logical_oid"].startswith(prefix) or not intent.get("symbol"):
+                raise ValueError("unscoped submission identity")
+            for field in ("logical_oid", "wire_oid"):
+                alias = (intent["symbol"], intent[field])
+                if index.setdefault(alias, intent) != intent:
+                    raise ValueError("ambiguous stored wire order identity")
+    return index
 
 
 def _attempt_client_oid_prefix(
     key: str, state: dict[str, Any], *, account_fp: str = ""
 ) -> str:
-    """Fresh clientOid namespace only after a completed attempt was persisted.
-
-    A crash before the state write must reuse the deterministic prefix so the
-    next process can recover fills from order history.  Once a partial attempt
-    has been recorded, however, reusing the same venue idempotency keys can
-    prevent the scheduled retry from placing the missing order.
-    """
-
-    return _client_prefix_for_attempt(key, _prior_attempt_count(state, key), account_fp)
+    """A pending or committed attempt consumes its namespace, including cancelled makers."""
+    return _client_prefix_for_attempt(key, _next_attempt(state, key), account_fp)
 
 
 def _client_prefix_for_attempt(key: str, prior_attempts: int, account_fp: str) -> str:
@@ -588,7 +1024,9 @@ def _previous_long_attempts(state: dict[str, Any]) -> dict[str, int]:
         remaining[key] -= 1
         retries = run.get("maker_max_reprices", MakerExecutionConfig.max_reprices)
         if remaining[key] < 0 or type(retries) is not int or retries < 0:
-            raise ValueError("invalid prior execution attempt count or maker retry limit")
+            raise ValueError(
+                "invalid prior execution attempt count or maker retry limit"
+            )
         result[_client_prefix_for_attempt(key, remaining[key], account_fp)] = retries
     return result
 
@@ -623,7 +1061,9 @@ def _require_prepared_inputs(
         expected_day = (signal_end.date() + timedelta(days=1)).isoformat()
         current = pd.Timestamp(now).tz_convert("UTC")
         if pd.isna(current) or current.date().isoformat() != expected_day:
-            raise ValueError(f"expected execution day {expected_day}, UTC clock is {current}")
+            raise ValueError(
+                f"expected execution day {expected_day}, UTC clock is {current}"
+            )
         if execution_hint.date().isoformat() != expected_day:
             raise ValueError(
                 f"execution hint {execution_hint.isoformat()} is not the fill for {signal_end.date()}"
@@ -636,10 +1076,14 @@ def _require_prepared_inputs(
             spec=args.spec,
             execution_day=expected_day,
             allow_manual_catchup=bool(args.allow_late_execution),
+            venue=getattr(args, "venue", "bitget"),
         )
         if pd.Timestamp(receipt["prepared_at"]) > current:
             raise ValueError("prepared receipt is dated in the future")
-        if manifest_sha256 is not None and receipt["manifest_sha256"] != manifest_sha256:
+        if (
+            manifest_sha256 is not None
+            and receipt["manifest_sha256"] != manifest_sha256
+        ):
             raise ValueError("manifest changed after execution inputs were loaded")
     except (KeyError, OSError, TypeError, ValueError) as exc:
         raise SystemExit(f"scheduled preparation check failed: {exc}") from exc
@@ -686,7 +1130,9 @@ def _effective_execution_hint(
     try:
         normalized = pd.Timestamp(signal_end_date)
     except (TypeError, ValueError) as exc:
-        raise ValueError(f"manifest signal_end_date is invalid: {signal_end_date!r}") from exc
+        raise ValueError(
+            f"manifest signal_end_date is invalid: {signal_end_date!r}"
+        ) from exc
     if pd.isna(normalized):
         raise ValueError(f"manifest signal_end_date is invalid: {signal_end_date!r}")
     if normalized.tzinfo is None:
@@ -696,9 +1142,7 @@ def _effective_execution_hint(
     return pd.Timestamp(live_execution_hint_for_signal(normalized.normalize()))
 
 
-def _target_event_is_fresh(
-    signal_date: pd.Timestamp, manifest: dict[str, Any]
-) -> bool:
+def _target_event_is_fresh(signal_date: pd.Timestamp, manifest: dict[str, Any]) -> bool:
     """Whether the latest target row was produced for today's execution cycle.
 
     The frozen ledger is an event series.  A missing daily row means "keep the
@@ -762,9 +1206,7 @@ def _event_plan_mode(
         else ""
     )
     target_identity_text = (
-        str(target_identity or "")
-        if target_identity is not None
-        else ""
+        str(target_identity or "") if target_identity is not None else ""
     )
     identity_matches = (
         not target_identity_text or active_identity == target_identity_text
@@ -775,12 +1217,20 @@ def _event_plan_mode(
         and identity_matches
     )
 
-    if target_date is not None and manifest_date is not None and target_date > manifest_date:
+    if (
+        target_date is not None
+        and manifest_date is not None
+        and target_date > manifest_date
+    ):
         return "pending"
     if not isinstance(active_event, dict):
         if bootstrap_track:
             return "fresh"
-        if target_date is not None and manifest_date is not None and target_date < manifest_date:
+        if (
+            target_date is not None
+            and manifest_date is not None
+            and target_date < manifest_date
+        ):
             return "stale"
         return "fresh" if fresh_target_event else "maintain"
 
@@ -805,7 +1255,8 @@ def _event_plan_mode(
     if not active_owns_target:
         return "stale"
     return {"ok": "maintain", "partial": "complete"}.get(
-        str(active_event.get("position_status") or ""), "stale",
+        str(active_event.get("position_status") or ""),
+        "stale",
     )
 
 
@@ -821,9 +1272,7 @@ def _bootstrap_track_issues(
     if not requested:
         return []
     issues: list[str] = []
-    if any(
-        key in state for key in ("active_event", "last_key", "last_status", "runs")
-    ):
+    if any(key in state for key in ("active_event", "last_key", "last_status", "runs")):
         issues.append("execution state already contains track history")
     if not journal.empty:
         issues.append("track journal is not empty")
@@ -841,7 +1290,10 @@ def _executable_universe_commitment_issue(
 ) -> str | None:
     """Fail closed if a live manifest no longer matches the current READY pointer."""
 
-    required = manifest.get("tracked_spec") in (L106_PURELONG_G125_M090_SPEC, LS104_G175_M090_SPEC)
+    required = manifest.get("tracked_spec") in (
+        L106_PURELONG_G125_M090_SPEC,
+        LS104_G175_M090_SPEC,
+    )
     executable = manifest.get("executable_universe")
     if executable is None:
         return "manifest is missing executable_universe" if required else None
@@ -899,7 +1351,9 @@ def _executable_universe_commitment_issue(
         try:
             ready = load_ready_top20(
                 ready_path,
-                expected_as_of=datetime.fromisoformat(str(manifest.get("signal_end_date"))).date(),
+                expected_as_of=datetime.fromisoformat(
+                    str(manifest.get("signal_end_date"))
+                ).date(),
                 expected_fingerprint=expected_fingerprint,
                 panel_path=panel_path,
                 metadata_path=panel_path.with_name("metadata.csv"),
@@ -1036,7 +1490,9 @@ def _active_event_record(
         signal_date=signal_date,
         target_identity=target_identity,
         target_weights=targets,
-        target_quantities=_event_target_quantities(plan, targets, specs_by_asset, prices_by_asset),
+        target_quantities=_event_target_quantities(
+            plan, targets, specs_by_asset, prices_by_asset
+        ),
         prices=prices_by_asset,
         execution_hint=execution_hint,
         applied_at=applied_at,
@@ -1088,15 +1544,15 @@ def _updated_active_event(
         "track_spec": str(track_spec),
         "signal_date": str(pd.Timestamp(signal_date).date()),
         "targets_sha256": str(target_identity),
-        "execution_hint": pd.Timestamp(execution_hint if execution_hint is not None else applied_at).isoformat(),
+        "execution_hint": pd.Timestamp(
+            execution_hint if execution_hint is not None else applied_at
+        ).isoformat(),
         "applied_at": event_applied_at,
         "equity_at_execution": float(report.equity_before),
         "target_weights": {
             str(asset): float(weight) for asset, weight in target_weights.items()
         },
-        "prices": {
-            str(asset): float(price) for asset, price in prices.items()
-        },
+        "prices": {str(asset): float(price) for asset, price in prices.items()},
         "target_quantities": dict(target_quantities),
         "position_status": "ok" if not position_failures else "partial",
         "position_failures": position_failures,
@@ -1182,18 +1638,14 @@ def _profile_argument_issues(
                 )
             else:
                 if not isfinite(short_buf_val) or short_buf_val < 0.0:
-                    issues.append(
-                        f"live short_buffer={short_buf_val!r}, expected >= 0"
-                    )
+                    issues.append(f"live short_buffer={short_buf_val!r}, expected >= 0")
     expected_stop_pct = expected_config.get("short_stop_loss_pct")
     if expected_stop_pct is not None:
         expected_args["short_stop_loss_pct"] = float(expected_stop_pct)
     else:
         raw_stop_pct = getattr(args, "short_stop_loss_pct", None)
         if raw_stop_pct is not None:
-            issues.append(
-                f"live short_stop_loss_pct={raw_stop_pct!r}, expected None"
-            )
+            issues.append(f"live short_stop_loss_pct={raw_stop_pct!r}, expected None")
     for name, expected_value in expected_args.items():
         raw_actual = getattr(args, name, None)
         if raw_actual is None:
@@ -1208,9 +1660,10 @@ def _profile_argument_issues(
                 f"live {name}={raw_actual!r}, expected {float(expected_value):g}"
             )
             continue
-        if not isfinite(actual_value) or abs(
-            actual_value - float(expected_value)
-        ) > 1e-9:
+        if (
+            not isfinite(actual_value)
+            or abs(actual_value - float(expected_value)) > 1e-9
+        ):
             issues.append(
                 f"live {name}={actual_value:g}, expected {float(expected_value):g}"
             )
@@ -1224,9 +1677,7 @@ def _profile_argument_issues(
             )
         else:
             if not isfinite(collar_val) or collar_val < 0.0:
-                issues.append(
-                    f"live ioc_collar_bps={collar_val!r}, expected >= 0"
-                )
+                issues.append(f"live ioc_collar_bps={collar_val!r}, expected >= 0")
     raw_exec_mode = getattr(args, "execution_mode", "auto")
     if str(raw_exec_mode or "auto") not in {"auto", "ioc_collar", "maker_first"}:
         issues.append(
@@ -1259,9 +1710,7 @@ def _profile_argument_issues(
             )
         else:
             if rep_val < 0:
-                issues.append(
-                    f"live maker_max_reprices={rep_val!r}, expected >= 0"
-                )
+                issues.append(f"live maker_max_reprices={rep_val!r}, expected >= 0")
     return issues
 
 
@@ -1313,14 +1762,25 @@ def _completed_close_symbol(fill: Any) -> str:
         return ""
     raw_qty = record.get("filled_size", record.get("qty"))
     raw_requested = record.get("requested_size", raw_qty)
-    if raw_qty is None or raw_requested is None or isinstance(raw_qty, bool) or isinstance(raw_requested, bool):
+    if (
+        raw_qty is None
+        or raw_requested is None
+        or isinstance(raw_qty, bool)
+        or isinstance(raw_requested, bool)
+    ):
         return ""
     try:
         qty = float(raw_qty)
         requested = float(raw_requested)
     except (TypeError, ValueError, OverflowError):
         return ""
-    if not (isfinite(qty) and isfinite(requested) and qty > 0 and requested > 0 and qty + 1e-12 >= requested):
+    if not (
+        isfinite(qty)
+        and isfinite(requested)
+        and qty > 0
+        and requested > 0
+        and qty + 1e-12 >= requested
+    ):
         return ""
     return str(record.get("symbol") or "").upper()
 
@@ -1329,10 +1789,15 @@ def _resets_funding_baseline(fill: Any) -> bool:
     # A recovered maker child or a manual order can fill completely while the
     # original leg remains open. Only position history can prove that reset.
     row = fill if isinstance(fill, dict) else vars(fill)
-    return row.get("action") != "EXTERNAL_CLOSE" and row.get("reason") != "prior_execution_receipt"
+    return (
+        row.get("action") != "EXTERNAL_CLOSE"
+        and row.get("reason") != "prior_execution_receipt"
+    )
 
 
-def _close_history_starts(fills: list[Any], start: pd.Timestamp) -> dict[str, pd.Timestamp]:
+def _close_history_starts(
+    fills: list[Any], start: pd.Timestamp
+) -> dict[str, pd.Timestamp]:
     """A late-reported close extends the lookback for its own symbol only."""
 
     starts: dict[str, pd.Timestamp] = {}
@@ -1340,12 +1805,18 @@ def _close_history_starts(fills: list[Any], start: pd.Timestamp) -> dict[str, pd
         symbol = _completed_close_symbol(fill)
         if not symbol:
             continue
-        raw = fill.get("triggered_at") if isinstance(fill, dict) else getattr(fill, "triggered_at", "")
+        raw = (
+            fill.get("triggered_at")
+            if isinstance(fill, dict)
+            else getattr(fill, "triggered_at", "")
+        )
         if not raw:
             continue
         triggered = pd.to_datetime(raw, utc=True, errors="coerce")
         if pd.notna(triggered) and triggered <= start:
-            starts[symbol] = min(starts.get(symbol, start), triggered - pd.Timedelta(seconds=1))
+            starts[symbol] = min(
+                starts.get(symbol, start), triggered - pd.Timedelta(seconds=1)
+            )
     return starts
 
 
@@ -1389,7 +1860,9 @@ def _closed_funding_from_history(
         if abs(total) <= 1e-12:
             continue
         current_by_symbol[symbol] = (
-            "short" if pos_side == "short" or (pos_side in {"", "net"} and total < 0) else "long"
+            "short"
+            if pos_side == "short" or (pos_side in {"", "net"} and total < 0)
+            else "long"
         )
 
     previous_by_symbol: dict[str, dict[str, Any]] = {}
@@ -1405,7 +1878,9 @@ def _closed_funding_from_history(
         prior_side = str(row.get("side") or "").lower()
         if symbol not in current_by_symbol or current_by_symbol[symbol] != prior_side:
             candidates.add(symbol)
-    candidates.update(symbol for fill in fills if (symbol := _completed_close_symbol(fill)))
+    candidates.update(
+        symbol for fill in fills if (symbol := _completed_close_symbol(fill))
+    )
     if not candidates:
         return {}, []
 
@@ -1434,7 +1909,13 @@ def _closed_funding_from_history(
         position_id = str(row.get("positionId") or "")
         identity = position_id or "|".join(
             str(row.get(key) or "")
-            for key in ("symbol", "posSide", "createdTime", "updatedTime", "totalFunding")
+            for key in (
+                "symbol",
+                "posSide",
+                "createdTime",
+                "updatedTime",
+                "totalFunding",
+            )
         )
         try:
             raw_updated = row.get("updatedTime")
@@ -1502,6 +1983,35 @@ def _closed_funding_from_history(
     return funding, notes
 
 
+def _restore_journal_stops(
+    event: dict[str, Any], journal: pd.DataFrame, venue: str,
+) -> dict[str, Any]:
+    """Replay stop markers without booking already committed executions again."""
+    signal = event.get("signal_date")
+    if not signal or journal.empty:
+        return event
+    fills = []
+    for row in journal.loc[journal["signal_date"] == signal].itertuples():
+        for trade in _decoded_trade_rows(row.trades, field="trades"):
+            if trade.get("venue", venue) != venue or trade.get("side") != "buy":
+                continue
+            action = trade.get("action")
+            triggered_close = (
+                is_close_action(action) and trade.get("strategy_order_id")
+                and trade.get("triggered_at") and trade.get("stop_loss")
+            )
+            if not triggered_close and not (
+                trade.get("reason") == "venue_strategy_stop" and action in {"CLOSE", "REDUCE"}
+            ):
+                continue
+            qty = float(trade.get("qty", trade.get("filled_size", 0)))
+            if qty > 0:
+                fills.append(SimpleNamespace(**dict(trade, reason="venue_strategy_stop", filled_size=qty)))
+    # A daily row can contain trades from an earlier event. Apply the same
+    # trigger-time boundary as a newly applied event when replaying history.
+    return _record_stopped_fills(event, fills) if fills else event
+
+
 def _record_stopped_fills(
     active_event: dict[str, Any],
     fills: list[Any],
@@ -1546,9 +2056,7 @@ def _record_stopped_fills(
                 continue
         stopped_map[symbol] = {
             "order_id": str(getattr(fill, "order_id", "") or ""),
-            "strategy_order_id": str(
-                getattr(fill, "strategy_order_id", "") or ""
-            ),
+            "strategy_order_id": str(getattr(fill, "strategy_order_id", "") or ""),
             "triggered_at": str(getattr(fill, "triggered_at", "") or ""),
             "quantity": float(getattr(fill, "filled_size", 0.0)),
             "requested_quantity": float(getattr(fill, "requested_size", 0.0) or 0.0),
@@ -1563,9 +2071,11 @@ def _record_stopped_fills(
 def _external_order_fills(
     order_rows: list[dict[str, Any]],
     *,
-    known_order_ids: set[str],
-    matched_order_ids: set[str],
-    known_client_oids: set[str] | None = None,
+    known_order_ids: set[Any],
+    matched_order_ids: set[Any],
+    known_client_oids: set[Any] | None = None,
+    venue: str = "bitget",
+    submissions: Mapping[tuple[str, str], dict[str, Any]] | None = None,
     prior_long_attempts: Mapping[str, int] | None = None,
     symbol_assets: Mapping[str, str],
     errors: list[dict[str, Any]] | None = None,
@@ -1586,16 +2096,21 @@ def _external_order_fills(
     for row in order_rows:
         order_id = str(row.get("orderId") or "").strip()
         client_oid = str(row.get("clientOid") or "").strip()
-        prefix = client_oid[:23]
-        retries = (prior_long_attempts or {}).get(prefix)
-        if client_oid.startswith(("a20", "atlas20")) and retries is None:
-            continue
         symbol = str(row.get("symbol") or "").upper()
-        asset = assets_by_symbol.get(symbol)
+        intent = (submissions or {}).get((symbol, client_oid))
+        if intent:
+            client_oid = intent["logical_oid"]
+        key = order_key(venue, symbol, order_id)
+        client_key = order_key(venue, symbol, client_oid)
+        prefix = client_oid[:23]
+        retries = (prior_long_attempts or {}).get(prefix) if not intent else None
+        if not intent and client_oid.startswith(("a20", "atlas20")) and retries is None:
+            continue
+        asset = assets_by_symbol.get(symbol) or (intent or {}).get("asset")
         if asset is None and retries is None:
             continue
         status = str(row.get("orderStatus") or row.get("status") or "").strip().lower()
-        canceled = status in {"canceled", "cancelled"}
+        canceled = status.replace("_", "") in {"canceled", "cancelled", "partiallyfilledcanceled", "partiallyfilledcancelled"}
         if status != "filled" and not canceled:
             continue
         if canceled and not isinstance(row.get("cumExecQty"), bool):
@@ -1604,7 +2119,7 @@ def _external_order_fills(
                 executed = Decimal(str(row.get("cumExecQty")))
                 if executed.is_finite() and executed.is_zero():
                     continue
-        if not order_id or order_id in seen_orders:
+        if not order_id or key in seen_orders or order_id in seen_orders:
             if not order_id:
                 if errors is not None:
                     errors.append(
@@ -1617,51 +2132,86 @@ def _external_order_fills(
                         }
                     )
             continue
-        if client_oid and client_oid in seen_clients:
+        if client_oid and (client_key in seen_clients or client_oid in seen_clients):
             if errors is not None:
-                errors.append({
-                    "symbol": symbol, "action": "VERIFY", "side": str(row.get("side") or "-"),
-                    "size": str(row.get("qty") or "-"),
-                    "error": "external fill clientOid conflicts with another recorded orderId",
-                })
+                errors.append(
+                    {
+                        "symbol": symbol,
+                        "action": "VERIFY",
+                        "side": str(row.get("side") or "-"),
+                        "size": str(row.get("qty") or "-"),
+                        "error": "external fill clientOid conflicts with another recorded orderId",
+                    }
+                )
             continue
         side = str(row.get("side") or "").lower()
         prior_action = ""
+        if intent:
+            reported = str(row.get("posSide") or "").lower()
+            if side != intent["side"] or reported not in {"", "net", intent["position_side"]}:
+                raise ValueError("pending execution direction conflicts with venue receipt")
+            if _recorded_amount(row.get("cumExecQty"), order_id, "cumExecQty") > float(intent["qty"]) + 1e-12:
+                raise ValueError("pending execution exceeds submitted quantity")
+            prior_action = intent["action"]
         if retries is not None:
             try:
                 reported_side = str(row.get("posSide") or "").lower()
                 if asset is None or reported_side not in {"", "net", "long", "short"}:
                     raise ValueError("unmapped instrument or unexpected position side")
-                if any(row.get(k) in (None, "") or isinstance(row.get(k), bool)
-                       for k in ("qty", "cumExecQty", "avgPrice")):
+                if any(
+                    row.get(k) in (None, "") or isinstance(row.get(k), bool)
+                    for k in ("qty", "cumExecQty", "avgPrice")
+                ):
                     raise ValueError("missing or invalid execution quantity or price")
-                if reported_side != "short" and side == "buy" and str(row.get("reduceOnly") or "").lower() in {"yes", "true", "1"}:
+                if (
+                    reported_side != "short"
+                    and side == "buy"
+                    and str(row.get("reduceOnly") or "").lower() in {"yes", "true", "1"}
+                ):
                     raise ValueError("long buy marked reduce-only")
                 prior_action = recover_long_order_action(
-                    client_oid, prefix=prefix, symbol=symbol, side=side, max_reprices=retries,
+                    client_oid,
+                    prefix=prefix,
+                    symbol=symbol,
+                    side=side,
+                    max_reprices=retries,
                     pos_side="short" if reported_side == "short" else "long",
                 )
             except ValueError as exc:
                 if errors is not None:
-                    errors.append({
-                        "symbol": symbol or "*", "action": "VERIFY", "side": side or "-",
-                        "size": str(row.get("qty") or "-"), "error": f"invalid prior order: {exc}",
-                    })
+                    errors.append(
+                        {
+                            "symbol": symbol or "*",
+                            "action": "VERIFY",
+                            "side": side or "-",
+                            "size": str(row.get("qty") or "-"),
+                            "error": f"invalid prior order: {exc}",
+                        }
+                    )
                 continue
         assert asset is not None
         try:
             raw_qty = row.get("cumExecQty")
-            if any(isinstance(row.get(field), bool) for field in ("qty", "cumExecQty", "avgPrice")):
+            if any(
+                isinstance(row.get(field), bool)
+                for field in ("qty", "cumExecQty", "avgPrice")
+            ):
                 raise ValueError("invalid execution quantity or price")
             if canceled and raw_qty in (None, ""):
                 raise ValueError("missing cumulative fill quantity for canceled order")
-            filled_size = float(row.get("qty", 0.0) if raw_qty in (None, "") else raw_qty)
+            filled_size = float(
+                row.get("qty", 0.0) if raw_qty in (None, "") else raw_qty
+            )
             if canceled and filled_size == 0.0:
                 continue
-            requested_size = float(filled_size if row.get("qty") in (None, "") else row["qty"])
+            requested_size = float(
+                filled_size if row.get("qty") in (None, "") else row["qty"]
+            )
             if not isfinite(requested_size) or requested_size < filled_size - 1e-12:
                 raise ValueError("requested quantity does not cover the fill")
-            avg_price = float(row["avgPrice"] if row.get("avgPrice") not in (None, "") else 0.0)
+            avg_price = float(
+                row["avgPrice"] if row.get("avgPrice") not in (None, "") else 0.0
+            )
         except (TypeError, ValueError, OverflowError) as exc:
             if errors is not None:
                 errors.append(
@@ -1712,15 +2262,27 @@ def _external_order_fills(
             continue
         reduce_only = str(row.get("reduceOnly") or "").lower() in {"yes", "true", "1"}
         pos_side = str(row.get("posSide") or "").lower()
-        cutover_close = prior_action == "CLOSE" and pos_side == "short" and side == "buy"
-        if prior_long_attempts is not None and not cutover_close and (
-            pos_side not in {"", "net", "long"} or (side == "buy" and reduce_only)
+        if intent:
+            pos_side = intent["position_side"]
+            reduce_only = intent["reduce_only"]
+        cutover_close = (
+            prior_action == "CLOSE" and pos_side == "short" and side == "buy"
+        )
+        if (
+            prior_long_attempts is not None
+            and not cutover_close
+            and (pos_side not in {"", "net", "long"} or (side == "buy" and reduce_only))
         ):
             if errors is not None:
-                errors.append({
-                    "symbol": symbol, "action": "VERIFY", "side": side, "size": f"{filled_size:.12g}",
-                    "error": "external order direction conflicts with long-only account",
-                })
+                errors.append(
+                    {
+                        "symbol": symbol,
+                        "action": "VERIFY",
+                        "side": side,
+                        "size": f"{filled_size:.12g}",
+                        "error": "external order direction conflicts with long-only account",
+                    }
+                )
             continue
         if prior_long_attempts is not None:
             position_side = "short" if cutover_close else "long"
@@ -1736,7 +2298,10 @@ def _external_order_fills(
             or (side == "sell" and position_side == "long")
         )
         try:
-            fee, fee_coin = _fee_from_detail({**row, "cumExecQty": filled_size})
+            fee, fee_coin = _execution_fee({**row, "cumExecQty": filled_size})
+            if native_order_fees(row) and errors is not None:
+                errors.append({"symbol": symbol, "action": "VERIFY", "side": side, "size": str(filled_size),
+                               "error": "execution contains unvalued native fees"})
         except ValueError as exc:
             fee, fee_coin = 0.0, ""
             if errors is not None:
@@ -1769,16 +2334,20 @@ def _external_order_fills(
             if updated_ms > 0
             else ""
         )
-        seen_orders.add(order_id)
+        seen_orders.add(key)
         if client_oid:
-            seen_clients.add(client_oid)
+            seen_clients.add(client_key)
         fills.append(
             OrderFill(
                 asset=asset,
                 symbol=symbol,
-                action=prior_action or ("EXTERNAL_CLOSE" if closes_position else "EXTERNAL_OPEN"),
+                action=prior_action
+                or ("EXTERNAL_CLOSE" if closes_position else "EXTERNAL_OPEN"),
                 side=side,
-                stop_loss=None,
+                stop_loss=float(row["stopLoss"]) if intent and row.get("stopLoss") else None,
+                requested_stop_loss=(intent or {}).get("expected_stop"),
+                stop_trigger_by=str(row.get("slTriggerBy") or ""),
+                stop_order_type=str(row.get("slOrderType") or ""),
                 requested_size=requested_size,
                 filled_size=filled_size,
                 avg_price=avg_price,
@@ -1787,10 +2356,14 @@ def _external_order_fills(
                 fee_coin=fee_coin,
                 unvalued_fees=native_order_fees(row),
                 order_id=order_id,
-                status="partially_filled" if filled_size < requested_size - 1e-12 else "filled",
+                status="partially_filled"
+                if filled_size < requested_size - 1e-12
+                else "filled",
                 position_side=position_side,
                 client_oid=client_oid,
-                reason="prior_execution_receipt" if prior_action else "external_venue_order",
+                reason="prior_execution_receipt"
+                if prior_action
+                else "external_venue_order",
                 triggered_at=triggered_at,
             )
         )
@@ -1808,14 +2381,21 @@ def _recorded_amount(value: Any, order_id: str, field: str) -> float:
 
 
 def _observed_quantity(
-    trade: dict[str, Any], receipt: dict[str, Any], matches: list[dict[str, Any]],
+    trade: dict[str, Any],
+    receipt: dict[str, Any],
+    matches: list[dict[str, Any]],
 ) -> float:
     """Both aliases must identify one unambiguous cumulative venue receipt."""
     oid = str(receipt.get("order_id") or "")
     client = str(receipt.get("client_oid") or "")
     row = matches[0]
-    for key, old in (("orderId", oid), ("clientOid", client), ("symbol", trade.get("symbol")),
-                     ("side", trade.get("side")), ("posSide", trade.get("position_side"))):
+    for key, old in (
+        ("orderId", oid),
+        ("clientOid", client),
+        ("symbol", trade.get("symbol")),
+        ("side", trade.get("side")),
+        ("posSide", trade.get("position_side")),
+    ):
         new = str(row.get(key) or "")
         if key in {"symbol", "side", "posSide"}:
             old, new = str(old or "").upper(), new.upper()
@@ -1824,38 +2404,68 @@ def _observed_quantity(
         if old and new and old != new:
             raise ValueError(f"conflicting {key} for recorded order {oid or client}")
     observed = _recorded_amount(row.get("cumExecQty"), oid or client, "cumExecQty")
-    fields = ("orderId", "clientOid", "symbol", "side", "posSide", "qty", "avgPrice",
-              "cumExecValue", "orderStatus", "feeDetail", "reduceOnly")
+    fields = (
+        "orderId",
+        "clientOid",
+        "symbol",
+        "side",
+        "posSide",
+        "qty",
+        "avgPrice",
+        "cumExecValue",
+        "orderStatus",
+        "feeDetail",
+        "reduceOnly",
+    )
     for other in matches[1:]:
         if other is not row and (
             any(row.get(k) != other.get(k) for k in fields)
-            or _recorded_amount(other.get("cumExecQty"), oid or client, "cumExecQty") != observed
+            or _recorded_amount(other.get("cumExecQty"), oid or client, "cumExecQty")
+            != observed
         ):
             raise ValueError(f"conflicting history for recorded order {oid or client}")
     return observed
 
 
 def _recorded_long_orders(
-    journal: pd.DataFrame, history: list[dict[str, Any]], day: str,
-) -> tuple[set[str], set[str]]:
-    """Release only receipts requiring a same-day cumulative replacement."""
+    journal: pd.DataFrame,
+    history: list[dict[str, Any]],
+    day: str,
+    *, venue: str | None = None,
+    prior_days: dict[OrderKey, list[dict[str, Any]]] | None = None,
+) -> tuple[set[Any], set[Any]]:
+    """Release changed receipts, preserving earlier UTC days as the fill baseline."""
     # Overlapping pages can repeat a fill. Reject conflicting evidence for
     # a recorded identity, independent of which page was received first.
-    by_id: dict[str, list[dict[str, Any]]] = {}
-    by_client: dict[str, list[dict[str, Any]]] = {}
+    by_id: dict[OrderKey, list[dict[str, Any]]] = {}
+    by_client: dict[OrderKey, list[dict[str, Any]]] = {}
     for row in history:
-        if row.get("orderId"):
-            by_id.setdefault(str(row["orderId"]).strip(), []).append(row)
-        if row.get("clientOid"):
-            by_client.setdefault(str(row["clientOid"]).strip(), []).append(row)
+        for field, index in (("orderId", by_id), ("clientOid", by_client)):
+            if row.get(field):
+                identity = order_key(venue or "", str(row.get("symbol") or ""), row[field])
+                index.setdefault(identity, []).append(row)
 
     recorded: list[dict[str, Any]] = []
+    settled: set[OrderKey] = set()
     changed: list[dict[str, Any]] = []
     for record in journal.to_dict("records"):
         same_day = str(record.get("date")) == day
         for trade in _decoded_trade_rows(record.get("trades"), field="trades"):
             children = trade.get("child_fills", [])
-            if not isinstance(children, list) or any(not isinstance(c, dict) for c in children):
+            if not trade.get("symbol"):
+                # Migrate an old bare ID only when every matching alias is
+                # attributable to one symbol. Never mask a Binance collision.
+                ids, aliases = known_order_identities(trade)
+                candidates = {k[1] for index, keys in ((by_id, ids), (by_client, aliases))
+                              for k in index if k[-1] in keys}
+                if not candidates:
+                    continue  # This legacy alias is absent from the queried window.
+                if len(candidates) != 1:
+                    raise ValueError("ambiguous legacy order identity requires migration")
+                trade["symbol"] = candidates.pop()
+            if not isinstance(children, list) or any(
+                not isinstance(c, dict) for c in children
+            ):
                 raise ValueError("invalid journal child_fills")
             if not children and trade.get("child_order_ids"):
                 # Legacy identity-only records have no comparable child quantities.
@@ -1866,16 +2476,28 @@ def _recorded_long_orders(
             for receipt in children or [trade]:
                 oid = str(receipt.get("order_id") or "")
                 client = str(receipt.get("client_oid") or "")
-                matches = by_id.get(oid, []) + by_client.get(client, [])
+                matches = (by_id.get(trade_key(trade, oid, venue or ""), [])
+                           + by_client.get(trade_key(trade, client, venue or ""), []))
+                if not matches and client and any(k[-1] == client for k in by_client):
+                    raise ValueError("conflicting symbol for recorded client identity")
                 qty = receipt.get("qty", receipt.get("filled_size"))
                 if not matches or (qty is None and not children):
                     continue
                 observed = _observed_quantity(trade, receipt, matches)
-                previous = _recorded_amount(qty, oid or client, "journal quantity")
-                if isclose(observed, previous, rel_tol=0.0, abs_tol=1e-9 if children else 1e-12):
+                identity = trade_key(trade, oid, venue or "")
+                previous = _recorded_amount(receipt.get("cumulative_qty", qty), oid or client, "journal quantity")
+                if isclose(
+                    observed, previous, rel_tol=0.0, abs_tol=1e-9 if children else 1e-12
+                ):
+                    settled.add(identity)
+                    continue
+                if (prior_days is not None and oid and str(record.get("date")) < day
+                        and observed > previous > 0):
+                    prior_days.setdefault(identity, []).append(receipt)
+                    changed.append({**receipt, "symbol": trade["symbol"]})
                     continue
                 if children and same_day:
-                    changed.append(receipt)
+                    changed.append({**receipt, "symbol": trade["symbol"]})
                     continue
                 if not children and observed > previous and (same_day or previous == 0):
                     # A later journal date may already contain this first fill.
@@ -1887,14 +2509,39 @@ def _recorded_long_orders(
             else:
                 recorded.append(trade)
     # The parent aliases its last child. Remove changes after collecting both.
-    ids, clients = known_order_identities(recorded)
-    late_ids, late_clients = known_order_identities(changed)
+    ids, clients = known_order_identities(recorded, venue=venue)
+    changed = [r for r in changed if trade_key(r, r.get("order_id"), venue or "") not in settled]
+    late_ids, late_clients = known_order_identities(changed, venue=venue)
     return ids - late_ids, clients - late_clients
 
 
+def _daily_fill_delta(fill: OrderFill, receipts: list[dict[str, Any]]) -> OrderFill:
+    """Subtract already booked lots and quote amounts, never cumulative average prices."""
+    if not receipts:
+        return fill
+    prior_qty = fsum(float(r.get("qty", r.get("filled_size"))) for r in receipts)
+    prior_value = fsum(float(r["notional"]) if r.get("notional") is not None else
+                       float(r["avg_price"]) * float(r.get("qty", r.get("filled_size"))) for r in receipts)
+    qty = fill.filled_size - prior_qty
+    value = fill.notional - prior_value
+    if qty <= 0 or value <= 0 or fill.requested_size < fill.filled_size:
+        raise ValueError(f"inconsistent cumulative execution for order {fill.order_id}")
+    native = {coin: amount - fsum(r.get("unvalued_fees", {}).get(coin, 0) for r in receipts)
+              for coin, amount in fill.unvalued_fees.items()}
+    return replace(
+        fill, cumulative_qty=fill.filled_size, requested_size=fill.requested_size - prior_qty,
+        filled_size=qty, avg_price=value / qty, notional=value,
+        fee=fill.fee - fsum(float(r.get("fee") or 0) for r in receipts), unvalued_fees=native,
+    )
+
+
 def _refresh_maker_parents(
-    trades: list[dict[str, Any]], known_ids: set[str], fills: list[OrderFill],
-    errors: list[dict[str, Any]], history: list[dict[str, Any]],
+    trades: list[dict[str, Any]],
+    known_ids: set[Any],
+    fills: list[OrderFill],
+    errors: list[dict[str, Any]],
+    history: list[dict[str, Any]],
+    *, venue: str = "bitget",
 ) -> list[OrderFill]:
     """Replace cumulative children once, before journal and position reconciliation.
 
@@ -1903,30 +2550,43 @@ def _refresh_maker_parents(
     """
     if not any(t.get("child_fills") for t in trades):
         return fills
-    by_id = {fill.order_id: fill for fill in fills}
+    by_id = {order_key(venue, fill.symbol, fill.order_id): fill for fill in fills}
     # Conflicting copies of recorded orders were rejected during the identity scan.
-    rows = {str(r["orderId"]): r for r in history if r.get("orderId")}
+    rows = {order_key(venue, str(r.get("symbol") or ""), r["orderId"]): r for r in history if r.get("orderId")}
     for trade in trades:
         children = [dict(c) for c in trade.get("child_fills", [])]
         updated = None
         for child in children:
             oid = child["order_id"]
-            if oid in known_ids:
+            identity = trade_key(trade, oid, venue)
+            if identity in known_ids or oid in known_ids:
                 continue
-            fill = by_id.pop(oid, None)
+            fill = by_id.pop(identity, None)
             if fill is None or fill.filled_size < float(child["qty"]):
-                raise ValueError(f"cannot reconcile changed cumulative quantity for maker child {oid}")
+                raise ValueError(
+                    f"cannot reconcile changed cumulative quantity for maker child {oid}"
+                )
             # A replacement must not fall back to an invented notional or
             # treat a partial execution as a completely filled child.
-            row = rows[oid]
+            row = rows[identity]
             status = str(row.get("orderStatus") or row.get("status") or "").lower()
-            if (row.get("cumExecValue") not in (None, "")
-                    and _recorded_amount(row["cumExecValue"], oid, "cumExecValue") <= 0):
-                raise ValueError(f"non-positive cumulative notional for maker child {oid}")
+            if (
+                row.get("cumExecValue") not in (None, "")
+                and _recorded_amount(row["cumExecValue"], oid, "cumExecValue") <= 0
+            ):
+                raise ValueError(
+                    f"non-positive cumulative notional for maker child {oid}"
+                )
             if status == "filled" and fill.is_partial:
                 raise ValueError(f"filled maker child {oid} has inconsistent size")
-            child.update(qty=fill.filled_size, avg_price=fill.avg_price, notional=fill.notional,
-                         fee=fill.fee, fee_coin=fill.fee_coin, status=status)
+            child.update(
+                qty=fill.filled_size,
+                avg_price=fill.avg_price,
+                notional=fill.notional,
+                fee=fill.fee,
+                fee_coin=fill.fee_coin,
+                status=status,
+            )
             check_child_notional(child)
             child.pop("unvalued_fees", None)
             if fill.unvalued_fees:
@@ -1935,33 +2595,139 @@ def _refresh_maker_parents(
         if updated is None:
             continue
         qty = fsum(float(c["qty"]) for c in children)
-        if not all(trade.get(key) for key in ("order_id", "client_oid", "action", "execution_mode")):
+        if not all(
+            trade.get(key)
+            for key in ("order_id", "client_oid", "action", "execution_mode")
+        ):
             raise ValueError("incomplete parent receipt for late maker fill")
-        requested = _recorded_amount(trade.get("requested_size"), trade["order_id"], "requested_size")
+        requested = _recorded_amount(
+            trade.get("requested_size"), trade["order_id"], "requested_size"
+        )
         if requested <= 0:
             raise ValueError("invalid requested size for late maker fill")
         if qty > requested + 1e-9 or trade.get("dust_adjustment"):
-            errors.append({
-                "symbol": updated.symbol, "action": "VERIFY", "side": updated.side,
-                "size": str(qty), "error": "late maker fill exceeds request or invalidates dust settlement",
-            })
+            errors.append(
+                {
+                    "symbol": updated.symbol,
+                    "action": "VERIFY",
+                    "side": updated.side,
+                    "size": str(qty),
+                    "error": "late maker fill exceeds request or invalidates dust settlement",
+                }
+            )
         native = {coin for c in children for coin in c.get("unvalued_fees", {})}
-        by_id[trade["order_id"]] = replace(
-            updated, order_id=trade["order_id"], client_oid=trade["client_oid"],
-            action=trade["action"], execution_mode=trade["execution_mode"],
-            requested_size=requested, filled_size=qty,
-            status="filled" if isclose(qty, requested, abs_tol=1e-12, rel_tol=0) else "partially_filled",
-            avg_price=fsum(float(c["qty"]) * float(c["avg_price"]) for c in children) / qty,
+        by_id[trade_key(trade, trade["order_id"], venue)] = replace(
+            updated,
+            order_id=trade["order_id"],
+            client_oid=trade["client_oid"],
+            action=trade["action"],
+            execution_mode=trade["execution_mode"],
+            requested_size=requested,
+            filled_size=qty,
+            status="filled"
+            if isclose(qty, requested, abs_tol=1e-12, rel_tol=0)
+            else "partially_filled",
+            avg_price=fsum(float(c["qty"]) * float(c["avg_price"]) for c in children)
+            / qty,
             notional=fsum(float(c["notional"]) for c in children),
-            fee=fsum(float(c["fee"]) for c in children), fee_coin="USDT",
-            unvalued_fees={coin: fsum(c.get("unvalued_fees", {}).get(coin, 0.0) for c in children)
-                           for coin in native},
-            maker_filled_qty=fsum(float(c["qty"]) for c in children if c["leg_type"] == "post_only"),
-            taker_filled_qty=fsum(float(c["qty"]) for c in children if c["leg_type"] != "post_only"),
-            child_order_ids=tuple(trade["child_order_ids"]), child_client_oids=tuple(trade["child_client_oids"]),
+            fee=fsum(float(c["fee"]) for c in children),
+            fee_coin="USDT",
+            unvalued_fees={
+                coin: fsum(c.get("unvalued_fees", {}).get(coin, 0.0) for c in children)
+                for coin in native
+            },
+            maker_filled_qty=fsum(
+                float(c["qty"]) for c in children if c["leg_type"] == "post_only"
+            ),
+            taker_filled_qty=fsum(
+                float(c["qty"]) for c in children if c["leg_type"] != "post_only"
+            ),
+            child_order_ids=tuple(trade["child_order_ids"]),
+            child_client_oids=tuple(trade["child_client_oids"]),
             child_fills=tuple(children),
         )
     return list(by_id.values())
+
+
+def _complete_history(rows: Any, *, aggregated: bool, kind: str) -> list[dict[str, Any]]:
+    """A bounded raw page lacks the completeness guarantee of a paged adapter."""
+    complete = getattr(rows, "complete", getattr(rows, "is_complete", None))
+    truncated = getattr(rows, "truncated", getattr(rows, "is_truncated", None))
+    if not isinstance(rows, list) or complete is False or truncated is True or (
+        len(rows) >= 100 and not (aggregated or complete is True or truncated is False)
+    ):
+        raise ValueError(f"venue {kind} history may be truncated")
+    return rows
+
+
+def _history_range(
+    client: Any, start: int, end: int, *, strategy: bool = False
+) -> list[dict[str, Any]]:
+    aggregated = hasattr(client, "order_history_all")
+    if strategy:
+        read = client.strategy_order_history
+        aggregated = aggregated or getattr(client, "venue", "bitget") == "bitget"
+    else:
+        read = client.order_history_all if aggregated else client.order_history
+    result: list[dict[str, Any]] = []
+    while start < end:
+        # Several derivatives APIs cap inclusive ranges at seven days.
+        through = min(end, start + 7 * 86400_000 - 1)
+        # Leave two timestamps for the inclusive tail. Bitget rejects [end, end].
+        if through == end - 1:
+            through -= 1
+        rows = read(start_time_ms=start, end_time_ms=through, limit=100)
+        result.extend(_complete_history(rows, aggregated=aggregated, kind="strategy" if strategy else "order"))
+        start = through + 1
+    return result
+
+
+def _pending_receipts(
+    client: Any, orders: list[dict[str, Any]], state: dict[str, Any],
+    submissions: dict[tuple[str, str], dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Bind shortened wire IDs and query still-missing submissions by exact alias."""
+    seen: set[tuple[str, str]] = set()
+    normalized = []
+    for row in orders:
+        symbol = str(row.get("symbol") or "").upper()
+        intent = submissions.get((symbol, str(row.get("clientOid") or "")))
+        if intent:
+            row = {**row, "clientOid": intent["logical_oid"]}
+            seen.add((symbol, intent["logical_oid"]))
+        normalized.append(row)
+    lookup = getattr(client, "order_info", None)
+    for intent in state.get("pending_submissions", []):
+        symbol, logical = intent["symbol"], intent["logical_oid"]
+        if (symbol, logical) in seen or not callable(lookup):
+            continue
+        try:
+            detail = lookup(client_oid=logical, **_symbol_scope(lookup, symbol))
+        except (BitgetAPIError, requests.RequestException, ValueError, TimeoutError):
+            continue
+        if not isinstance(detail, dict) or not detail.get("orderId"):
+            continue
+        if (str(detail.get("symbol") or symbol).upper() != symbol
+                or detail.get("clientOid") not in (logical, intent["wire_oid"])):
+            raise ValueError("pending detail identity mismatch")
+        normalized.append({**hydrate_execution_fee(client, detail, symbol=symbol), "symbol": symbol, "clientOid": logical})
+    return normalized
+
+
+def _unresolved_submission_errors(
+    state: Mapping[str, Any], resolved: set[tuple[str, str]] | None = None,
+) -> list[dict[str, Any]]:
+    """Keep the write-ahead record until its outcome can be committed."""
+    return [
+        {
+            "symbol": intent["symbol"], "side": intent["side"], "size": str(intent["qty"]),
+            "action": "VERIFY", "pending_oid": intent["logical_oid"],
+            "logical_oid": intent["logical_oid"], "wire_oid": intent["wire_oid"],
+            "error": "pending submission lacks terminal execution evidence",
+        }
+        for intent in state.get("pending_submissions", [])
+        if (intent["symbol"], intent["logical_oid"]) not in (resolved or set())
+    ]
 
 
 def _recover_venue_stop_fills(
@@ -1972,6 +2738,7 @@ def _recover_venue_stop_fills(
     symbol_assets: dict[str, str],
     run_at: datetime,
     long_only: bool = False,
+    journal_path: Path | None = None,
 ) -> tuple[list[Any], list[dict[str, Any]]]:
     """Reconcile venue fills, including manual trades on a pure-long account."""
 
@@ -2014,48 +2781,112 @@ def _recover_venue_stop_fills(
             bootstrapped_at = bootstrapped_at.tz_convert("UTC")
         if scan_start < bootstrapped_at:
             scan_start = bootstrapped_at
+    venue = getattr(client, "venue", "bitget")
+    venue = venue if isinstance(venue, str) else "bitget"
+    submissions = _submission_index(state, venue)
+    for intent in state.get("pending_submissions", []):
+        when = pd.Timestamp(intent["run_at"])
+        scan_start = min(scan_start, when - pd.Timedelta(minutes=5))
     start_ms = int(scan_start.timestamp() * 1000)
     end_ms = int((current + pd.Timedelta(minutes=5)).timestamp() * 1000)
 
     # Only books with a short exposure need the separate TPSL history endpoint.
     # The active-order preflight is independent and still applies to all books.
     need_strategy_history = not long_only or bool(latest_short_quantities(journal))
-    order_rows = client.order_history_all(
-        start_time_ms=start_ms,
-        end_time_ms=end_ms,
-        limit=100,
+    if venue in {"bybit", "okx"}:
+        _restore_stop_intents(client, state, venue)
+    order_rows = _history_range(client, start_ms, end_ms)
+    order_rows = [hydrate_execution_fee(client, row) for row in order_rows]
+    order_rows = _pending_receipts(client, order_rows, state, submissions)
+    # Standalone adapters can place a missing trigger during a detail lookup.
+    # Rebind only after history/detail recovery to keep this pass read-only.
+    if venue in {"binance", "gate"}:
+        _restore_stop_intents(client, state, venue)
+    _recover_stop_links(client, state, submissions, order_rows, venue)
+    prior_days: dict[OrderKey, list[dict[str, Any]]] = {}
+    known_order_ids, known_client_oids = _recorded_long_orders(
+        journal, order_rows, current.strftime("%Y-%m-%d"), venue=venue, prior_days=prior_days,
     )
-    known_order_ids, known_client_oids = (
-        _recorded_long_orders(journal, order_rows, run_at.strftime("%Y-%m-%d"))
-        if long_only else known_order_identities(journal)
-    )
+    fee_evidence: dict[OrderKey, dict[str, Any]] = {}
+    for row in order_rows:
+        identity = order_key(venue, str(row.get("symbol") or ""), row.get("orderId"))
+        if identity not in known_order_ids:
+            continue
+        try:
+            fee, coin = _execution_fee(row)
+        except ValueError:
+            continue
+        if (coin == "USDT" and fee) or native_order_fees(row):
+            evidence = dict(qty=float(row.get("cumExecQty") or 0), fee=fee,
+                            client_oid=row.get("clientOid"), side=row.get("side"),
+                            unvalued_fees=native_order_fees(row))
+            if fee_evidence.setdefault(identity, evidence) != evidence:
+                raise ValueError("conflicting delayed fee evidence")
+    correct_execution_fees(journal, venue, fee_evidence, path=journal_path)
     fills: list[Any] = []
     errors: list[dict[str, Any]] = []
     if need_strategy_history:
-        strategy_rows = client.strategy_order_history(
-            start_time_ms=start_ms, end_time_ms=end_ms, limit=100,
-        )
+        if not hasattr(client, "strategy_order_history"):
+            raise ValueError("venue cannot verify historical protective stops")
+        strategy_rows = _history_range(client, start_ms, end_ms, strategy=True)
         fills, errors = match_venue_stop_fills(
             strategy_rows,
             order_rows,
+            short_quantities=latest_short_quantities(journal),
             known_order_ids=known_order_ids,
+            venue=venue,
             symbol_assets=symbol_assets,
         )
     fills.extend(
         _external_order_fills(
             order_rows,
             known_order_ids=known_order_ids,
+            venue=venue, submissions=submissions,
             known_client_oids=known_client_oids,
             prior_long_attempts=_previous_long_attempts(state) if long_only else None,
-            matched_order_ids={str(fill.order_id) for fill in fills},
+            matched_order_ids={order_key(venue, fill.symbol, fill.order_id) for fill in fills},
             symbol_assets=symbol_assets,
             errors=errors,
         )
     )
-    if long_only:
+    if prior_days:
+        fills = [_daily_fill_delta(f, prior_days.get(order_key(venue, f.symbol, f.order_id), [])) for f in fills]
+    if long_only or fills:
         fills = _refresh_maker_parents(
-            _same_day_prior_trades(journal, run_at), known_order_ids, fills, errors, order_rows,
+            _same_day_prior_trades(journal, run_at),
+            known_order_ids,
+            fills,
+            errors,
+            order_rows,
+            venue=venue,
         )
+    if state.get("pending_submissions") and not isinstance(client, DryRunVenueTradingClient):
+        # A terminal status by itself cannot settle a missing or malformed fill.
+        recorded_ids = known_order_ids | known_order_identities(fills, venue=venue)[0]
+        resolved: set[tuple[str, str]] = set()
+        for row in order_rows:
+            symbol = str(row.get("symbol") or "").upper()
+            alias = symbol, str(row.get("clientOid") or "")
+            if alias not in submissions or not row.get("orderId"):
+                continue
+            status = str(row.get("orderStatus") or row.get("status") or "").lower().replace("_", "")
+            canceled = status in {
+                "canceled", "cancelled", "partiallyfilledcanceled", "partiallyfilledcancelled", "rejected"
+            }
+            if status != "filled" and not canceled:
+                continue
+            try:
+                qty = _recorded_amount(row.get("cumExecQty"), str(row["orderId"]), "cumExecQty")
+                if qty > 0:
+                    _execution_fee(row)
+                    if order_key(venue, symbol, row["orderId"]) not in recorded_ids:
+                        continue
+                elif qty != 0 or not canceled:
+                    continue
+            except ValueError:
+                continue
+            resolved.add(alias)
+        errors.extend(_unresolved_submission_errors(state, resolved))
     if need_strategy_history:
         errors.extend(
             _venue_stop_reconciliation_errors(
@@ -2065,6 +2896,24 @@ def _recover_venue_stop_fills(
                 legacy_preset_stops=protected_short_preset_stops(journal),
             )
         )
+    # A recovered reduction ends the position cycle only on a flat readback.
+    reductions = [i for i, f in enumerate(fills) if f.action == "REDUCE" and f.reason == "prior_execution_receipt"]
+    if reductions and callable(getattr(client, "current_positions", None)):
+        positions = client.current_positions()
+        if isinstance(positions, list):
+            seen_legs: set[tuple[str, str]] = set()
+            for i in sorted(reductions, key=lambda j: (fills[j].triggered_at, j), reverse=True):
+                fill = fills[i]
+                leg = fill.symbol, fill.position_side
+                if leg in seen_legs:
+                    continue
+                seen_legs.add(leg)
+                direction = -1 if fill.position_side == "short" else 1
+                if not any(str(p.get("symbol") or "").upper() == fill.symbol and
+                           direction * _signed_position_qty(p) > 0 for p in positions):
+                    fills[i] = replace(fill, action="CLOSE")
+    if venue != "bitget":
+        fills = [replace(fill, venue=venue) for fill in fills]
     return fills, errors
 
 
@@ -2109,8 +2958,7 @@ def _closed_funding_for_report(
             else "long"
         )
         for row in report.positions_after
-        if str(row.get("symbol") or "")
-        and abs(float(row.get("total") or 0.0)) > 1e-12
+        if str(row.get("symbol") or "") and abs(float(row.get("total") or 0.0)) > 1e-12
     }
     combined_fills: list[Any] = [*(prior_trades or []), *report.fills]
     needs_closed_funding = any(
@@ -2122,6 +2970,8 @@ def _closed_funding_for_report(
     ) or any(_completed_close_symbol(fill) for fill in combined_fills)
     if not needs_closed_funding:
         return {}, []
+    if not hasattr(client, "position_history"):
+        return {}, ["closed position funding history unavailable on this venue"]
     try:
         previous_at = pd.to_datetime(previous["run_at_utc"], utc=True)
         starts = _close_history_starts(combined_fills, previous_at)
@@ -2187,6 +3037,7 @@ def _reconcile_live_stops_from_context(
     symbol_assets: Mapping[str, str],
     account_fp: str,
     run_at: datetime,
+    paper_account: dict[str, Any] | None = None,
 ) -> int:
     """Repair journal/state for venue stops without planning any new risk."""
 
@@ -2196,15 +3047,20 @@ def _reconcile_live_stops_from_context(
         raise SystemExit(binding_issue)
     active_event = state.get("active_event")
     if not isinstance(active_event, dict):
-        raise SystemExit("reconcile-only requires an active target event in execution state")
+        raise SystemExit(
+            "reconcile-only requires an active target event in execution state"
+        )
     key = str(state.get("last_key") or "")
     if not key:
         raise SystemExit("reconcile-only requires the last persisted execution key")
 
     journal = load_journal(args.journal_file)
+    venue = getattr(args, "venue", "bitget")
+    active_event = _restore_journal_stops(active_event, journal, venue)
     stop_fills, stop_errors = _recover_venue_stop_fills(
         client,
         journal=journal,
+        journal_path=args.journal_file,
         state=state,
         symbol_assets=dict(symbol_assets),
         long_only=live_track_profile(args.spec).long_only,
@@ -2243,7 +3099,9 @@ def _reconcile_live_stops_from_context(
         available = float(raw_avail)
         balance = float(raw_bal)
     except (TypeError, ValueError) as exc:
-        raise ValueError("reconcile-only account snapshot has invalid equity/margin") from exc
+        raise ValueError(
+            "reconcile-only account snapshot has invalid equity/margin"
+        ) from exc
     if not all(isfinite(value) for value in (equity, available, balance)):
         raise ValueError("reconcile-only account snapshot is not finite")
 
@@ -2259,26 +3117,66 @@ def _reconcile_live_stops_from_context(
         traded=bool(stop_fills),
     )
     report.margin_mode = next(
-        (str(row.get("marginMode") or "") for row in positions if row.get("marginMode")),
+        (
+            str(row.get("marginMode") or "")
+            for row in positions
+            if row.get("marginMode")
+        ),
         "",
     )
-    open_short_symbols = {
-        str(row.get("symbol") or "").upper()
-        for row in positions
-        if str(row.get("symbol") or "")
-        and (
-            str(row.get("posSide") or "").lower() == "short"
-            or (
-                str(row.get("posSide") or "").lower() in {"", "net"}
-                and float(row.get("total") or 0.0) < 0.0
-            )
+    shorts = [p for p in positions if _signed_position_qty(p) < 0]
+    retained_stops: dict[str, float] = {}
+    if shorts:
+        identities = _strategy_identities(journal, state, venue)
+        confirmed = protected_short_stops(journal)
+        expected = {**confirmed, **identities["pending_short_stops"]}
+        ownership = _StrategyOwnership(
+            identities["known_strategy_ids"], identities["known_strategy_client_ids"],
+            legacy_attached=set(expected) if venue == "bitget" else set(),
+            parent_links=identities["known_stop_parent_links"],
+            require_liquidation=not isinstance(client, DryRunVenueTradingClient),
         )
-    }
-    report.normalized_short_stops = {
-        symbol: stop
-        for symbol, stop in protected_short_stops(journal).items()
-        if symbol in open_short_symbols
-    }
+        try:
+            active = client.unfilled_strategy_orders(category=UTA_CATEGORY)
+            if not isinstance(active, list):
+                raise ValueError("invalid active stop response")
+            if venue == "bybit" and callable(getattr(client, "hold_mode", None)):
+                ownership.hedging = client.hold_mode() == "hedge_mode"
+            ownership.capture(client, set(expected))
+            query_error = ""
+        except (BitgetAPIError, ValueError, OSError, RuntimeError, AttributeError) as exc:
+            active, query_error = [], f"could not verify active stops: {exc}"
+            # A failed read supplies no cancellation evidence. Retain only
+            # previously confirmed intent for the same, untouched short leg.
+            previous_qty = latest_short_quantities(journal)
+            touched = {fill.symbol.upper() for fill in stop_fills}
+            for short in shorts:
+                sym = str(short["symbol"]).upper()
+                if (sym in confirmed and sym not in touched
+                        and isclose(abs(_signed_position_qty(short)), abs(previous_qty.get(sym, 0)),
+                                    rel_tol=0.0, abs_tol=1e-12)):
+                    retained_stops[sym] = confirmed[sym]
+        for position in shorts:
+            symbol = str(position["symbol"]).upper()
+            issue = query_error or short_stop_symbol_issue(
+                position, active, expected_stop=expected.get(symbol), ownership=ownership, legacy=venue == "bitget",
+            )
+            if issue or symbol not in expected:
+                problem = {"symbol": symbol, "action": "VERIFY", "side": "short", "size": str(position["total"]),
+                           "error": issue or "missing confirmed stop intent"}
+                stop_errors.append(problem)
+                report.failures.append(problem)
+                continue
+            report.normalized_short_stops.update(_venue_readback_short_stops(
+                active, [position], ownership=ownership, expected_stops=expected, legacy=venue == "bitget",
+            ))
+            if venue != "bitget":
+                report.strategy_receipts.extend(
+                    {"venue": venue, "symbol": symbol, "order_kind": "strategy", "order_id": str(r["orderId"]),
+                     "client_oid": str(r.get("clientOid") or "")}
+                    for r in active if str(r.get("symbol") or "").upper() == symbol and r.get("orderId")
+                    and _short_stop_values(r, legacy=False) is not None and ownership.owns(r)
+                )
     reconciled_event = _record_stopped_fills(
         dict(active_event),
         stop_fills,
@@ -2321,6 +3219,10 @@ def _reconcile_live_stops_from_context(
         closed_position_funding=closed_funding,
         prior_trades=same_day_prior,
     )
+    for position in entry.positions:
+        symbol = position["symbol"]
+        if position["side"] == "short" and symbol in retained_stops:
+            position.update(stop_verified=None, last_confirmed_stop_loss=retained_stops[symbol])
     status = _reconcile_only_status(
         previous_status=state.get("last_status"),
         active_event=active_event,
@@ -2339,6 +3241,7 @@ def _reconcile_live_stops_from_context(
         run_at=run_at,
         target_rebalance_enabled=False,
     )
+    message = _venue_message(args, message)
 
     def notify_reconcile() -> None:
         token = os.environ.get("ATLAS20_TELEGRAM_BOT_TOKEN")
@@ -2347,13 +3250,18 @@ def _reconcile_live_stops_from_context(
         chat_ids = _chat_ids(os.environ.get("ATLAS20_TELEGRAM_CHAT_ID"))
         if not chat_ids:
             raise SystemExit("ATLAS20_TELEGRAM_CHAT_ID is not set")
-        api_base = os.environ.get("ATLAS20_TELEGRAM_API_BASE", "https://api.telegram.org")
+        api_base = os.environ.get(
+            "ATLAS20_TELEGRAM_API_BASE", "https://api.telegram.org"
+        )
         for chat_id in chat_ids:
-            send_telegram_message(message, token=token, chat_id=chat_id, api_base=api_base)
+            send_telegram_message(
+                message, token=token, chat_id=chat_id, api_base=api_base
+            )
 
     _persist_execution_artifacts(
         json_out=args.json_out,
         payload={
+            **_venue_fields(args),
             "spec": args.spec,
             "mode": "reconcile_only",
             "signal_date": str(active_event.get("signal_date") or ""),
@@ -2370,10 +3278,9 @@ def _reconcile_live_stops_from_context(
         active_event=reconciled_event,
         stop_reconciliation_through=stop_high_water,
         mode="reconcile_only",
+        paper_account=paper_account,
         notify=(
-            notify_reconcile
-            if args.notify and (stop_fills or stop_errors)
-            else None
+            notify_reconcile if args.notify and (stop_fills or stop_errors) else None
         ),
         targets_file=args.targets_file,
         manifest_file=args.manifest_file,
@@ -2418,7 +3325,7 @@ def _venue_stop_reconciliation_errors(
                 }
             )
             continue
-        if abs(size - expected_qty) > max(1e-9, expected_qty * 1e-8):
+        if abs(size - expected_qty) > 4 * ulp(expected_qty):
             errors.append(
                 {
                     "symbol": symbol,
@@ -2432,9 +3339,7 @@ def _venue_stop_reconciliation_errors(
                 }
             )
         fill_stop = float(getattr(fill, "stop_loss", 0.0) or 0.0)
-        requested_stop = float(
-            getattr(fill, "requested_stop_loss", 0.0) or 0.0
-        )
+        requested_stop = float(getattr(fill, "requested_stop_loss", 0.0) or 0.0)
         tolerance = max(1e-9, abs(expected_stop) * 1e-8)
         stop_matches_expected = (
             fill_stop > 0.0
@@ -2444,10 +3349,8 @@ def _venue_stop_reconciliation_errors(
         )
         legacy_preset = float((legacy_preset_stops or {}).get(symbol, 0.0) or 0.0)
         stop_matches_legacy_preset = False
-        if (
-            legacy_preset > 0.0
-            and abs(legacy_preset - expected_stop)
-            <= max(1e-9, abs(expected_stop) * 0.005)
+        if legacy_preset > 0.0 and abs(legacy_preset - expected_stop) <= max(
+            1e-9, abs(expected_stop) * 0.005
         ):
             preset_tol = max(1e-9, abs(legacy_preset) * 1e-8)
             stop_matches_legacy_preset = (
@@ -2490,9 +3393,7 @@ def _journal_entry(
     prior_trades: list[dict[str, Any]] | None = None,
 ) -> JournalEntry:
     equity = (
-        report.equity_after
-        if report.equity_after is not None
-        else report.equity_before
+        report.equity_after if report.equity_after is not None else report.equity_before
     )
     positions: list[dict[str, Any]] = []
     position_value = 0.0
@@ -2514,10 +3415,11 @@ def _journal_entry(
     reset_symbols = {
         symbol
         for fill in [*(prior_trades or []), *report.fills]
-        if (symbol := _completed_close_symbol(fill))
-        and _resets_funding_baseline(fill)
+        if (symbol := _completed_close_symbol(fill)) and _resets_funding_baseline(fill)
     }
-    reset_symbols.update(str(symbol).upper() for symbol in (closed_position_funding or {}))
+    reset_symbols.update(
+        str(symbol).upper() for symbol in (closed_position_funding or {})
+    )
     for row in report.positions_after:
         raw_pos_total = row.get("total")
         if raw_pos_total is None:
@@ -2612,6 +3514,7 @@ def _journal_entry(
                 ),
                 "unrealised_pnl": round(float(row.get("unrealisedPnl") or 0.0), 6),
                 "normalized_stop_loss": report.normalized_short_stops.get(symbol),
+                **({"stop_verified": symbol in report.normalized_short_stops} if side == "short" else {}),
                 "funding_cumulative": (
                     round(funding_cumulative, 8)
                     if funding_cumulative is not None
@@ -2660,15 +3563,21 @@ def _journal_entry(
         trades=[
             {
                 "order_id": fill.order_id,
+                **({"venue": fill.venue, "order_kind": fill.order_kind} if getattr(fill, "venue", "") else {}),
                 "symbol": fill.symbol,
                 "side": fill.side,
                 "action": fill.action,
                 "qty": fill.filled_size,
+                **({"cumulative_qty": fill.cumulative_qty} if getattr(fill, "cumulative_qty", None) is not None else {}),
                 "requested_size": fill.requested_size,
                 "avg_price": fill.avg_price,
                 "notional": round(fill.notional, 6),
                 "fee": round(fill.fee, 8),
-                **({"unvalued_fees": dict(fill.unvalued_fees)} if fill.unvalued_fees else {}),
+                **(
+                    {"unvalued_fees": dict(fill.unvalued_fees)}
+                    if fill.unvalued_fees
+                    else {}
+                ),
                 "status": fill.status,
                 "stop_loss": fill.stop_loss,
                 "requested_stop_loss": fill.requested_stop_loss,
@@ -2678,7 +3587,11 @@ def _journal_entry(
                 "stop_order_type": fill.stop_order_type,
                 "normalized_stop_loss": fill.normalized_stop_loss,
                 "reason": fill.reason,
-                **({"dust_adjustment": fill.dust_adjustment} if fill.dust_adjustment else {}),
+                **(
+                    {"dust_adjustment": fill.dust_adjustment}
+                    if fill.dust_adjustment
+                    else {}
+                ),
                 "strategy_order_id": fill.strategy_order_id,
                 "triggered_at": fill.triggered_at,
                 "execution_mode": fill.execution_mode,
@@ -2692,8 +3605,10 @@ def _journal_entry(
         ],
         notes=[*report.margin_notes, *warnings, *funding_notes],
         reset_symbols=tuple(sorted(reset_symbols)),
-        funding_observed=bool(closed_position_funding or positions) and not (
-            funding_notes or any(note.startswith("资金费归因不完整") for note in warnings)
+        funding_observed=bool(bootstrap_track or closed_position_funding or positions)
+        and not (
+            funding_notes
+            or any(note.startswith(("资金费归因不完整", "closed position funding history unavailable")) for note in warnings)
         ),
     )
 
@@ -2713,6 +3628,7 @@ def _write_state(
     maker_max_reprices: int = MakerExecutionConfig.max_reprices,
     run_at_utc: str | None = None,
     committed_at_utc: str | None = None,
+    paper_account: dict[str, Any] | None = None,
 ) -> None:
     state = _read_state(path)
     expected_track = key.split("|", 1)[0]
@@ -2727,7 +3643,9 @@ def _write_state(
     state["last_run_mode"] = mode
     # A standalone snapshot can supply a single logical timestamp. Live
     # publication provides a separate commit time after the journal write.
-    state["last_run_at"] = committed_at_utc or run_at_utc or datetime.now(timezone.utc).isoformat()
+    state["last_run_at"] = (
+        committed_at_utc or run_at_utc or datetime.now(timezone.utc).isoformat()
+    )
     if telegram_sent_key is not None:
         state["telegram_sent_key"] = telegram_sent_key
         state["telegram_sent_at"] = state["last_run_at"]
@@ -2744,11 +3662,18 @@ def _write_state(
     # no order can have been placed by that mode.  Incrementing it there could
     # hide a fill from an earlier crashed execution whose deterministic prefix
     # must still be recoverable by the next real attempt.
+    pending = state.get("pending_submissions", [])
     if mode != "reconcile_only":
-        prior_attempts = _prior_attempt_count(state, key)
+        prior_attempts = max(
+            [_prior_attempt_count(state, key)]
+            + [int(item["attempt"]) for item in pending if item["attempt_key"] == key]
+        )
         attempt_counts = state.get("attempt_counts")
         if not isinstance(attempt_counts, dict):
             attempt_counts = {}
+        for intent in pending:
+            reserved = intent["attempt_key"]
+            attempt_counts[reserved] = max(int(attempt_counts.get(reserved, 0)), int(intent["attempt"]) + 1)
         attempt_counts[key] = prior_attempts + 1
         state["attempt_counts"] = attempt_counts
     # Persist the event's frozen quantity anchor with the run so audit_live_track
@@ -2769,11 +3694,45 @@ def _write_state(
             **({"run_at_utc": run_at_utc} if run_at_utc is not None else {}),
             "maker_max_reprices": maker_max_reprices,
             "fills": [fill.as_dict() for fill in report.fills],
+            **({"strategy_receipts": report.strategy_receipts}
+               if getattr(report, "strategy_receipts", None) else {}),
+            **({"submissions": state.pop("pending_submissions")} if pending and mode != "reconcile_only" else {}),
             "failures": list(report.failures),
+            **(
+                {"submitted_client_oids": report.submitted_client_oids}
+                if getattr(report, "submitted_client_oids", None)
+                else {}
+            ),
             "target_quantities": run_target_quantities,
         }
     )
+    # Migrate live receipts from pre-upgrade states before pruning their last run.
+    held = {str(row.get("symbol") or "").upper() for row in getattr(report, "positions_after", [])
+            if _signed_position_qty(row) < 0}
+    pinned = state.get("active_stop_ownership")
+    if pinned is None:
+        pinned = [r for run in runs for r in run.get("strategy_receipts", [])]
+    fresh = getattr(report, "strategy_receipts", [])
+    refreshed = {r["symbol"] for r in fresh}
+    active = {(r["symbol"], r["order_id"]): r for r in pinned if r["symbol"] in held - refreshed}
+    active.update({(r["symbol"], r["order_id"]): r for r in fresh if r["symbol"] in held})
+    if active or "active_stop_ownership" in state or pinned:
+        state["active_stop_ownership"] = list(active.values())
     state["runs"] = runs[-40:]
+    if pending and mode != "reconcile_only":
+        unresolved = {(e.get("symbol"), e.get("pending_oid")) for e in report.failures if e.get("pending_oid")}
+        retained = [r for r in pending if (r["symbol"], r["logical_oid"]) in unresolved]
+        if retained:
+            state["pending_submissions"] = retained
+        if "pending_stop_submissions" in state:
+            children = state.pop("pending_stop_submissions")
+            runs[-1]["stop_submissions"] = children
+            outstanding = [r for r in children if (r["symbol"], r["parent_oid"]) in unresolved]
+            if outstanding:
+                state["pending_stop_submissions"] = outstanding
+    if paper_account is not None:
+        state["paper_account"] = paper_account
+        state.pop("pending_paper_entry", None)
     atomic_write_text(path, json.dumps(state, indent=2, sort_keys=True))
 
 
@@ -2787,6 +3746,77 @@ def _decoded_trade_rows(raw: Any, *, field: str) -> list[dict[str, Any]]:
     if not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
         raise ValueError(f"journal {field} is not an array of objects")
     return [dict(row) for row in rows]
+
+
+class _StrategyIdentities(TypedDict):
+    known_strategy_ids: set[tuple[str, str]]
+    known_strategy_client_ids: set[tuple[str, str]]
+    known_order_ids: set[tuple[str, str]]
+    known_order_client_ids: set[tuple[str, str]]
+    pending_short_stops: dict[str, float]
+    known_stop_parent_links: set[tuple[str, str]]
+
+
+def _strategy_identities(
+    journal: pd.DataFrame, state: Mapping[str, Any] | None = None, venue: str = "bitget"
+) -> _StrategyIdentities:
+    state = state or {}
+    recorded = _submission_index(state, venue)
+    order_ids: set[tuple[str, str]] = set()
+    order_clients: set[tuple[str, str]] = set()
+    order_clients.update(recorded)
+    pending_stops = {
+        r["symbol"]: float(r["expected_stop"]) for r in state.get("pending_submissions", [])
+        if r.get("expected_stop") and r["position_side"] == "short" and not r["reduce_only"]
+    }
+    ids: set[tuple[str, str]] = set()
+    clients: set[tuple[str, str]] = set()
+    parents: set[tuple[str, str]] = set()
+    for parent in state.get("pending_submissions", []):
+        if not parent.get("expected_stop"):
+            continue
+        if venue == "bybit":
+            parents.add((parent["symbol"], parent["wire_oid"]))
+        elif venue == "okx":
+            clients.add((parent["symbol"], _stop_client(venue, parent["symbol"], parent["wire_oid"])))
+    for child in state.get("pending_stop_submissions", []):
+        symbol = child["symbol"]
+        parent = recorded.get((symbol, child["parent_oid"]))
+        if child["venue"] != venue or not parent or not parent.get("expected_stop"):
+            raise ValueError("unscoped pending stop submission")
+        clients.update((symbol, child[k]) for k in ("logical_stop_oid", "wire_stop_oid"))
+    for run in [*state.get("runs", []), {"strategy_receipts": state.get("active_stop_ownership", [])}]:
+        for receipt in run.get("strategy_receipts", []):
+            if receipt.get("venue") != venue or receipt.get("order_kind") != "strategy":
+                raise ValueError("strategy receipt scope mismatch")
+            ids.add((receipt["symbol"], receipt["order_id"]))
+            if receipt.get("client_oid"):
+                clients.add((receipt["symbol"], receipt["client_oid"]))
+    for raw in journal.get("trades", []):
+        for trade in _decoded_trade_rows(raw, field="trades"):
+            # Observing an external trade is not a delegation to cancel its orders.
+            if str(trade.get("action") or "").startswith("EXTERNAL_"):
+                continue
+            orders, logicals = known_order_identities(trade, venue=venue)
+            order_ids.update((sym, oid) for _, sym, kind, oid in orders if kind == "order")
+            order_clients.update((sym, cid) for _, sym, kind, cid in logicals if kind == "order")
+            symbol = str(trade.get("symbol") or "").upper()
+            if not symbol:
+                continue
+            if oid := trade.get("strategy_order_id"):
+                ids.add((symbol, str(oid)))
+            if trade.get("stop_loss") and trade.get("action") in {"OPEN", "INCREASE"}:
+                clients.update(
+                    (symbol, oid)
+                    for oid in known_order_identities(trade)[1]
+                    if oid.startswith(("a20", "atlas20"))
+                )
+    clients.update(alias for alias, intent in recorded.items() if intent.get("expected_stop"))
+    return {
+        "known_strategy_ids": ids, "known_strategy_client_ids": clients,
+        "known_order_ids": order_ids, "known_order_client_ids": order_clients,
+        "pending_short_stops": pending_stops, "known_stop_parent_links": parents,
+    }
 
 
 def _decoded_notes(raw: Any) -> list[str]:
@@ -2816,7 +3846,11 @@ def _capital_flow_for_run(
     """
 
     day = run_at.date().isoformat()
-    same_day = journal.loc[journal["date"].astype(str) == day] if not journal.empty else journal
+    same_day = (
+        journal.loc[journal["date"].astype(str) == day]
+        if not journal.empty
+        else journal
+    )
     carried = 0.0
     after: datetime | str | None = None
     if not same_day.empty:
@@ -2837,26 +3871,49 @@ def _capital_flow_for_run(
 def _merge_trade_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Keep a maker aggregate in place of any re-imported constituent fills."""
 
-    children: dict[tuple[str, str], dict[str, Any]] = {}
+    legacy: dict[tuple[str, str], str] = {}
+    for row in rows:
+        if not row.get("venue"):
+            for field in ("order_id", "client_oid"):
+                if row.get(field):
+                    original = legacy.setdefault((field, str(row[field])), row.get("symbol", ""))
+                    if original != row.get("symbol", ""):
+                        raise ValueError("conflicting unscoped legacy trade identities")
+    children: dict[tuple[str, OrderKey], dict[str, Any]] = {}
     for row in rows:
         for key in ("order_id", "client_oid"):
             for value in row.get(f"child_{key}s") or []:
-                children[(key, str(value))] = row
+                children[(key, trade_key(row, value))] = row
     merged: list[dict[str, Any]] = []
-    by_id: dict[tuple[str, str], int] = {}
+    by_id: dict[tuple[str, OrderKey], int] = {}
     for row in rows:
-        identities = [(key, str(row[key])) for key in ("order_id", "client_oid") if row.get(key)]
+        identities = [
+            (key, trade_key(row, row[key])) for key in ("order_id", "client_oid") if row.get(key)
+        ]
         if not (row.get("child_order_ids") or row.get("child_client_oids")):
             parents = [children[k] for k in identities if k in children]
             if parents:
                 parent = parents[0]
                 if any(children.get(k) is not parent for k in identities) or any(
-                    row.get(k) and parent.get(k) and row[k] != parent[k] for k in ("symbol", "side")
+                    row.get(k) and parent.get(k) and row[k] != parent[k]
+                    for k in ("symbol", "side")
                 ):
-                    raise ValueError("journal child identities conflict with maker aggregate")
-                pairs = list(zip(parent.get("child_order_ids") or [], parent.get("child_client_oids") or []))
-                if len(identities) == 2 and (row["order_id"], row["client_oid"]) not in pairs:
-                    raise ValueError("journal child identifiers conflict with one another")
+                    raise ValueError(
+                        "journal child identities conflict with maker aggregate"
+                    )
+                pairs = list(
+                    zip(
+                        parent.get("child_order_ids") or [],
+                        parent.get("child_client_oids") or [],
+                    )
+                )
+                if (
+                    len(identities) == 2
+                    and (row["order_id"], row["client_oid"]) not in pairs
+                ):
+                    raise ValueError(
+                        "journal child identifiers conflict with one another"
+                    )
                 continue
         earlier = {by_id[k] for k in identities if k in by_id}
         if len(earlier) > 1:
@@ -2866,14 +3923,24 @@ def _merge_trade_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
             prior = merged[index]
             if any(
                 prior.get(k) and row.get(k) and prior[k] != row[k]
-                for k in ("order_id", "client_oid", "symbol", "side", "child_order_ids", "child_client_oids")
+                for k in (
+                    "order_id",
+                    "client_oid",
+                    "symbol",
+                    "side",
+                    "child_order_ids",
+                    "child_client_oids",
+                )
             ):
                 raise ValueError("journal trade identities conflict")
             if float(prior.get("qty") or 0) > float(row.get("qty") or 0):
                 continue
             merged[index] = {**prior, **row}
-            if (row.get("child_fills") and row["child_fills"] != prior.get("child_fills")
-                    and not row.get("dust_adjustment")):
+            if (
+                row.get("child_fills")
+                and row["child_fills"] != prior.get("child_fills")
+                and not row.get("dust_adjustment")
+            ):
                 # Only the original children witnessed the earlier settlement.
                 merged[index].pop("dust_adjustment", None)
         else:
@@ -2884,7 +3951,9 @@ def _merge_trade_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return merged
 
 
-def _merge_same_day_entry(previous: dict[str, Any], current: JournalEntry) -> JournalEntry:
+def _merge_same_day_entry(
+    previous: dict[str, Any], current: JournalEntry
+) -> JournalEntry:
     """Keep every same-day execution while refreshing the end-of-day snapshot."""
 
     prior_trades = _decoded_trade_rows(previous.get("trades"), field="trades")
@@ -2900,7 +3969,8 @@ def _merge_same_day_entry(previous: dict[str, Any], current: JournalEntry) -> Jo
         fees += fee
     funding_total = float(current.funding_total)
     try:
-        prior_funding = float(previous.get("funding_total") or 0.0)
+        prior_raw = previous.get("funding_total")
+        prior_funding = 0.0 if pd.isna(prior_raw) else float(prior_raw or 0.0)
     except (TypeError, ValueError) as exc:
         raise ValueError("journal funding_total is not numeric") from exc
     if not isfinite(funding_total) or not isfinite(prior_funding):
@@ -2911,9 +3981,14 @@ def _merge_same_day_entry(previous: dict[str, Any], current: JournalEntry) -> Jo
     prior_close_symbols = {
         str(trade.get("symbol") or "").upper()
         for trade in prior_trades
-        if _resets_funding_baseline(trade) and (
+        if _resets_funding_baseline(trade)
+        and (
             _completed_close_symbol(trade)
-            or (is_close_action(trade.get("action")) and "status" not in trade and "qty" not in trade)
+            or (
+                is_close_action(trade.get("action"))
+                and "status" not in trade
+                and "qty" not in trade
+            )
         )
     }
     current_open_symbols = {
@@ -2924,7 +3999,11 @@ def _merge_same_day_entry(previous: dict[str, Any], current: JournalEntry) -> Jo
     unhandled_resets = (prior_close_symbols & current_open_symbols) - set(
         current.reset_symbols
     )
-    if not current.funding_observed and abs(funding_total) <= 1e-12 and abs(prior_funding) > 1e-12:
+    prior_observed = str(previous.get("funding_observed", "")).lower() in {"true", "1"}
+    carry_funding = not current.funding_observed and abs(funding_total) <= 1e-12 and (
+        prior_observed or abs(prior_funding) > 1e-12
+    )
+    if carry_funding:
         funding_total = prior_funding
     elif unhandled_resets:
         try:
@@ -2955,9 +4034,7 @@ def _merge_same_day_entry(previous: dict[str, Any], current: JournalEntry) -> Jo
             ):
                 can_adjust_from_prior = False
                 break
-            incremental_delta += float(cur_fc) - float(
-                prev_item["funding_cumulative"]
-            )
+            incremental_delta += float(cur_fc) - float(prev_item["funding_cumulative"])
         funding_total = (
             prior_funding + incremental_delta
             if can_adjust_from_prior
@@ -2970,13 +4047,18 @@ def _merge_same_day_entry(previous: dict[str, Any], current: JournalEntry) -> Jo
     # row look as if cash was deposited twice or the data moved backwards.
     volatile_prefixes = ("外部资金流 ", "数据管线:", "最新信号事件在 ")
     stable_prior = [
-        note for note in prior_notes if not any(note.startswith(prefix) for prefix in volatile_prefixes)
+        note
+        for note in prior_notes
+        if not any(note.startswith(prefix) for prefix in volatile_prefixes)
     ]
     notes = list(dict.fromkeys([*stable_prior, *current.notes]))
     return replace(
         current,
         fees_today=round(fees, 8),
         funding_total=round(funding_total, 8),
+        funding_observed=bool(carry_funding or current.funding_observed or (
+            current.funding_observed is None and funding_total != 0
+        )),
         trades=trades,
         notes=notes,
     )
@@ -3011,6 +4093,7 @@ def _persist_execution_artifacts(
     track_bootstrapped_at: str | None = None,
     mode: str = "execution",
     notify: Callable[[], None] | None = None,
+    paper_account: dict[str, Any] | None = None,
     targets_file: Path | None = None,
     manifest_file: Path | None = None,
     panel_file: Path | None = None,
@@ -3028,9 +4111,15 @@ def _persist_execution_artifacts(
     if track_issue is not None:
         raise ValueError(track_issue)
     journal = load_journal(journal_file)
-    if not journal.empty and pd.Timestamp(entry.run_at_utc) < pd.to_datetime(
-        journal["run_at_utc"], utc=True, format="mixed",
-    ).max():
+    if (
+        not journal.empty
+        and pd.Timestamp(entry.run_at_utc)
+        < pd.to_datetime(
+            journal["run_at_utc"],
+            utc=True,
+            format="mixed",
+        ).max()
+    ):
         raise ValueError("journal update would replace a newer snapshot")
     same_day = journal.loc[journal["date"].astype(str) == entry.date]
     if not same_day.empty:
@@ -3042,6 +4131,17 @@ def _persist_execution_artifacts(
         json_out,
         json.dumps(payload, indent=2, sort_keys=True, default=str),
     )
+    if paper_account is not None:
+        # Durably pair simulated fills with the snapshot before publishing the CSV.
+        # If interrupted on either side of upsert, the same dated row is replayable.
+        state.setdefault("runs", [])
+        state.setdefault("last_key", key)
+        state.setdefault("last_status", "pending")
+        state.update(paper_account=paper_account, pending_paper_entry=asdict(entry), account_fingerprint=account_fp)
+        if active_event is not None and not state.get("active_event") and not state.get("pending_submissions"):
+            state["active_event"] = active_event
+        ensure_dir(state_file.parent)
+        atomic_write_text(state_file, json.dumps(state, sort_keys=True, allow_nan=False))
     upsert_entry(journal_file, entry)
     _write_state(
         state_file,
@@ -3057,32 +4157,41 @@ def _persist_execution_artifacts(
         maker_max_reprices=maker_max_reprices,
         run_at_utc=entry.run_at_utc,
         committed_at_utc=datetime.now(timezone.utc).isoformat(),
+        paper_account=paper_account,
     )
-    try:
-        publish_capital_handoff(
-            handoff_path=json_out.with_name("capital_handoff.json"),
-            track=os.environ.get("ATLAS20_TRACK_PROFILE", "").strip() or None,
-            spec=str(payload.get("spec") or key.split("|", 1)[0]),
-            as_of_utc=datetime.now(timezone.utc).isoformat(),
-            state_file=state_file,
-            targets_file=targets_file,
-            manifest_file=manifest_file,
-            panel_path=panel_file,
-            prepared_receipt_path=prepared_receipt,
-            active_latest_doc=payload,
-        )
-    except (Exception, SystemExit) as exc:
-        # The exchange result is committed. Publication must not trigger a retry.
-        warning = f"capital handoff publication failed: {str(exc) or type(exc).__name__}"
-        report.margin_notes.append(warning)
-        print(f"warning: {warning}", file=sys.stderr)
+    if "venue" not in payload:
         try:
-            state_after = _read_state(state_file)
-            if state_after.get("last_key") == key:
-                state_after["handoff_publication_warning"] = warning
-                atomic_write_text(state_file, json.dumps(state_after, indent=2, sort_keys=True))
-        except (OSError, ValueError) as write_exc:
-            print(f"warning: failed to save publication warning: {write_exc}", file=sys.stderr)
+            publish_capital_handoff(
+                handoff_path=json_out.with_name("capital_handoff.json"),
+                track=os.environ.get("ATLAS20_TRACK_PROFILE", "").strip() or None,
+                spec=str(payload.get("spec") or key.split("|", 1)[0]),
+                as_of_utc=datetime.now(timezone.utc).isoformat(),
+                state_file=state_file,
+                targets_file=targets_file,
+                manifest_file=manifest_file,
+                panel_path=panel_file,
+                prepared_receipt_path=prepared_receipt,
+                active_latest_doc=payload,
+            )
+        except (Exception, SystemExit) as exc:
+            # The exchange result is committed. Publication must not trigger a retry.
+            warning = (
+                f"capital handoff publication failed: {str(exc) or type(exc).__name__}"
+            )
+            report.margin_notes.append(warning)
+            print(f"warning: {warning}", file=sys.stderr)
+            try:
+                state_after = _read_state(state_file)
+                if state_after.get("last_key") == key:
+                    state_after["handoff_publication_warning"] = warning
+                    atomic_write_text(
+                        state_file, json.dumps(state_after, indent=2, sort_keys=True)
+                    )
+            except (OSError, ValueError) as write_exc:
+                print(
+                    f"warning: failed to save publication warning: {write_exc}",
+                    file=sys.stderr,
+                )
     if notify is not None:
         try:
             notify()
@@ -3102,9 +4211,7 @@ def _persist_execution_artifacts(
             payload_with_error["telegram_error"] = detail
             atomic_write_text(
                 json_out,
-                json.dumps(
-                    payload_with_error, indent=2, sort_keys=True, default=str
-                ),
+                json.dumps(payload_with_error, indent=2, sort_keys=True, default=str),
             )
         else:
             _mark_telegram_sent(state_file, key)
@@ -3118,17 +4225,27 @@ def _acquire_execution_lock(path: Path) -> TextIO | None:
     """Take a non-blocking process lock; the OS releases it on process death."""
 
     ensure_dir(path.parent)
-    handle = path.open("a+", encoding="utf-8")
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+    handle = os.fdopen(fd, "r+", encoding="utf-8")
     try:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        info = os.fstat(fd)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_nlink != 1
+            or not os.path.samestat(info, path.lstat())
+        ):
+            raise ValueError(f"unsafe execution lock: {path}")
+        handle.truncate(0)
+        handle.write(str(os.getpid()))
+        handle.flush()
+        os.fsync(fd)
     except BlockingIOError:
         handle.close()
         return None
-    handle.seek(0)
-    handle.truncate()
-    handle.write(str(os.getpid()))
-    handle.flush()
-    os.fsync(handle.fileno())
+    except BaseException:
+        handle.close()
+        raise
     return handle
 
 
@@ -3208,13 +4325,15 @@ def _protect_only_main(args: argparse.Namespace) -> int:
             f"manifest={manifest_target_identity!r}"
         )
 
-    symbols_by_asset = load_symbol_map(args.symbol_map)
+    symbols_by_asset, market = _venue_market(args)
     relevant_symbols = spec_symbol_universe(symbols_by_asset)
     session = requests.Session()
-    rows = fetch_public_instruments(session)
-    specs = specs_from_instruments(rows, relevant_symbols)
-    client = BitgetPrivateClient(BitgetCredentials.from_env())
-    account_fp = account_fingerprint(client.account_info())
+    specs = (
+        market.specs()
+        if market is not None
+        else specs_from_instruments(fetch_public_instruments(session), relevant_symbols)
+    )
+    client, account_fp = _trading_account(args, market, state=state)
     binding_issue = account_state_binding_issue(state, account_fp)
     if binding_issue is not None:
         raise SystemExit(binding_issue)
@@ -3227,10 +4346,12 @@ def _protect_only_main(args: argparse.Namespace) -> int:
 
     run_at = datetime.now(timezone.utc)
     journal = load_journal(args.journal_file)
+    active_event = _restore_journal_stops(active_event, journal, getattr(args, "venue", "bitget"))
     try:
         stop_fills, stop_errors = _recover_venue_stop_fills(
             client,
             journal=journal,
+            journal_path=args.journal_file,
             state=state,
             symbol_assets=symbol_to_asset_index(relevant_symbols),
             long_only=live_track_profile(args.spec).long_only
@@ -3248,6 +4369,7 @@ def _protect_only_main(args: argparse.Namespace) -> int:
                 "error": f"protect-only could not reconcile order history ({exc})",
             }
         ]
+        stop_errors.extend(_unresolved_submission_errors(state))
     if stop_fills:
         account = account_state_from_bitget(client, relevant_symbols)
 
@@ -3255,9 +4377,12 @@ def _protect_only_main(args: argparse.Namespace) -> int:
     weights = dict(weights) if isinstance(weights, dict) else {}
     required_assets = set(account.positions)
     try:
-        _prices, quotes, warnings = _live_quote_snapshot(
+        snapshot = _live_quote_snapshot if market is None else market.snapshot
+        _prices, quotes, warnings = snapshot(
             session,
-            set(relevant_symbols.values()),
+            set(relevant_symbols.values())
+            if market is None
+            else {p.symbol for p in account.positions.values()},
             # Protect-only never opens risk.  A held leg must still be closable
             # when the public ticker is missing or stale, so use the venue's
             # authoritative mark as the fallback below instead of failing before
@@ -3320,9 +4445,7 @@ def _protect_only_main(args: argparse.Namespace) -> int:
             if account.equity > 0.0
             else None
         ),
-        max_gross_multiple=(
-            float(args.max_gross_multiple)
-        ),
+        max_gross_multiple=(float(args.max_gross_multiple)),
         max_margin_utilization=float(args.max_margin_utilization),
         taker_fee_rate=max(float(args.cost_bps), 0.0) / 10_000.0,
         min_rebalance_usdt=float(args.min_rebalance_usdt),
@@ -3371,26 +4494,29 @@ def _protect_only_main(args: argparse.Namespace) -> int:
             leg.symbol.upper(): leg.size if leg.side == "long" else -leg.size
             for leg in account.positions.values()
         },
-        max_gross_multiple=(
-            float(args.max_gross_multiple)
-        ),
+        max_gross_multiple=(float(args.max_gross_multiple)),
         max_margin_utilization=float(args.max_margin_utilization),
         equity_floor=float(args.equity_floor),
-        kill_switch=args.kill_switch.exists,
+        kill_switch=lambda: _active_kill_switch(args) is not None,
         known_protected_short_stops=journal_stops,
+        **_strategy_identities(journal, state, args.venue),
+        before_submit=_submission_recorder(
+            args.state_file, key=key, account_fp=account_fp, venue=args.venue, run_at=run_at
+        ),
         symbol_assets=symbol_to_asset_index(relevant_symbols),
         short_stop_loss_pct=(
             float(args.short_stop_loss_pct)
             if args.short_stop_loss_pct is not None
             else None
         ),
-        contract_specs_by_symbol={
-            spec.symbol.upper(): spec for spec in specs.values()
-        },
+        contract_specs_by_symbol={spec.symbol.upper(): spec for spec in specs.values()},
         quotes_by_symbol=protect_fresh_quotes,
         marketable_limit_collar_bps=collar_bps if collar_bps > 0.0 else None,
+        max_quote_age_seconds=float(args.max_quote_age_seconds),
         maker_config=protect_maker_cfg,
-        quote_fetcher=lambda sym: fetch_single_execution_quote(session, sym),
+        quote_fetcher=market.refresh
+        if market
+        else lambda sym: fetch_single_execution_quote(session, sym),
         hold_mode=hold_mode,
         client_oid_prefix=_attempt_client_oid_prefix(
             key,
@@ -3418,10 +4544,7 @@ def _protect_only_main(args: argparse.Namespace) -> int:
         include_before_application=True,
     )
     _record_dust_adjustments(protected_event, report.fills)
-    if (
-        plan.risk_cap_quantities
-        and not _position_application_failures(report.failures)
-    ):
+    if plan.risk_cap_quantities and not _position_application_failures(report.failures):
         protected_event["risk_overlay"] = {
             "reason": "risk_cap_scaled",
             "applied_at": run_at.isoformat(),
@@ -3523,6 +4646,7 @@ def _protect_only_main(args: argparse.Namespace) -> int:
         target_rebalance_enabled=False,
         target_status_note="保护性维护只降低风险，不开仓",
     )
+    message = _venue_message(args, message)
 
     def notify_protection() -> None:
         token = os.environ.get("ATLAS20_TELEGRAM_BOT_TOKEN")
@@ -3531,13 +4655,18 @@ def _protect_only_main(args: argparse.Namespace) -> int:
         chat_ids = _chat_ids(os.environ.get("ATLAS20_TELEGRAM_CHAT_ID"))
         if not chat_ids:
             raise SystemExit("ATLAS20_TELEGRAM_CHAT_ID is not set")
-        api_base = os.environ.get("ATLAS20_TELEGRAM_API_BASE", "https://api.telegram.org")
+        api_base = os.environ.get(
+            "ATLAS20_TELEGRAM_API_BASE", "https://api.telegram.org"
+        )
         for chat_id in chat_ids:
-            send_telegram_message(message, token=token, chat_id=chat_id, api_base=api_base)
+            send_telegram_message(
+                message, token=token, chat_id=chat_id, api_base=api_base
+            )
 
     _persist_run_result(
         json_out=args.json_out,
         payload={
+            **_venue_fields(args),
             "spec": args.spec,
             "mode": "protect_only",
             "signal_date": str(active_event.get("signal_date") or ""),
@@ -3582,10 +4711,9 @@ def _reconcile_only_main(args: argparse.Namespace) -> int:
     if not state:
         raise SystemExit("reconcile-only requires an existing execution state")
     _require_state_track(state, args.spec)
-    symbols_by_asset = load_symbol_map(args.symbol_map)
+    symbols_by_asset, market = _venue_market(args)
     relevant_symbols = spec_symbol_universe(symbols_by_asset)
-    client = BitgetPrivateClient(BitgetCredentials.from_env())
-    account_fp = account_fingerprint(client.account_info())
+    client, account_fp = _trading_account(args, market, state=state)
     binding_issue = account_state_binding_issue(state, account_fp)
     if binding_issue is not None:
         raise SystemExit(binding_issue)
@@ -3603,14 +4731,25 @@ def _reconcile_only_main(args: argparse.Namespace) -> int:
     )
 
 
+def _active_kill_switch(args: argparse.Namespace) -> Path | None:
+    scoped, _ = venue_paths(live_track_profile(args.spec), args)
+    canonical = scoped.state_path("execution.KILL")
+    if canonical.exists():
+        return canonical
+    return args.kill_switch if args.kill_switch.exists() else None
+
+
 def _main(args: argparse.Namespace) -> int:
+    apply_orders = args.live or args.paper_sim
     if args.live:
         try:
             selected_spec = configured_live_profile().spec
         except ValueError as exc:
             raise SystemExit(str(exc)) from exc
         if selected_spec != args.spec:
-            raise SystemExit("ATLAS20_TRACK_PROFILE conflicts with the selected live execution spec")
+            raise SystemExit(
+                "ATLAS20_TRACK_PROFILE conflicts with the selected live execution spec"
+            )
     if args.reconcile_only and args.protect_only:
         raise SystemExit("--reconcile-only and --protect-only are mutually exclusive")
     offline_market_issue = _offline_market_override_issue(args)
@@ -3618,9 +4757,9 @@ def _main(args: argparse.Namespace) -> int:
         raise SystemExit(offline_market_issue)
     if args.reconcile_only:
         return _reconcile_only_main(args)
-    if args.kill_switch.exists():
+    if (stop_path := _active_kill_switch(args)) is not None:
         raise SystemExit(
-            f"kill switch present at {args.kill_switch}; refusing to trade "
+            f"kill switch present at {stop_path}; refusing to trade "
             "(delete the file to resume)"
         )
     if args.protect_only:
@@ -3628,8 +4767,11 @@ def _main(args: argparse.Namespace) -> int:
     state = _read_state(args.state_file)
     _require_existing_state_payload(state, args.state_file)
     _require_state_track(state, args.spec)
-    if state and not args.bootstrap_track and not isinstance(
-        state.get("active_event"), dict
+    if (
+        state
+        and not args.bootstrap_track
+        and not state.get("pending_submissions")
+        and not isinstance(state.get("active_event"), dict)
     ):
         raise SystemExit(
             "execution state has no active_event; a historical state cannot be "
@@ -3656,8 +4798,7 @@ def _main(args: argparse.Namespace) -> int:
         )
         if readiness_issue is not None:
             raise SystemExit(
-                "executable universe changed before live execution: "
-                + readiness_issue
+                "executable universe changed before live execution: " + readiness_issue
             )
     targets_content: bytes | None = None
     if manifest is not None:
@@ -3685,11 +4826,17 @@ def _main(args: argparse.Namespace) -> int:
         )
         if targets_hash_issue is not None:
             raise SystemExit(targets_hash_issue)
+    if args.paper_sim and targets_content is None:
+        targets_content = args.targets_file.read_bytes()
     header_only_snapshot = (
         targets_content is not None
         and len([line for line in targets_content.splitlines() if line.strip()]) <= 1
     )
-    if header_only_snapshot and manifest is not None and manifest.get("signal_end_date"):
+    if (
+        header_only_snapshot
+        and manifest is not None
+        and manifest.get("signal_end_date")
+    ):
         signal_date, event_execution_hint, book = load_latest_targets(
             args.targets_file,
             content=targets_content,
@@ -3700,21 +4847,21 @@ def _main(args: argparse.Namespace) -> int:
             args.targets_file,
             content=targets_content,
         )
-    target_identity = (
-        str(manifest.get("targets_sha256") or "")
-        if manifest is not None
-        else ""
-    )
+    target_identity = target_identity_sha256(manifest, targets_content, paper=args.paper_sim)
     active_event = state.get("active_event")
     fresh_target_event = (
-        _target_event_is_fresh(signal_date, manifest)
-        if manifest is not None
-        else False
+        _target_event_is_fresh(signal_date, manifest) if manifest is not None else False
+    )
+    # A new in-memory book replays the latest event, including an older cash target.
+    interrupted_start = bool(state.get("pending_submissions") and not active_event and not state.get("runs"))
+    paper_start = args.paper_sim and (not state or interrupted_start)
+    resuming_bootstrap = interrupted_start and any(
+        row.get("bootstrap") for row in state.get("pending_submissions", [])
     )
     early_plan_mode = _event_plan_mode(
         fresh_target_event=fresh_target_event,
         active_event=active_event if isinstance(active_event, dict) else None,
-        bootstrap_track=bool(args.bootstrap_track),
+        bootstrap_track=bool(args.bootstrap_track) or paper_start or resuming_bootstrap,
         target_signal_date=signal_date,
         target_identity=target_identity,
         manifest_signal_end_date=manifest.get("signal_end_date") if manifest else None,
@@ -3777,7 +4924,9 @@ def _main(args: argparse.Namespace) -> int:
                 f"manifest={expected_fingerprint}, current={actual_fingerprint}"
             )
         if manifest.get("data_audit_passed") is not True:
-            raise SystemExit("manifest records a failed data audit; refusing to execute")
+            raise SystemExit(
+                "manifest records a failed data audit; refusing to execute"
+            )
     try:
         execution_hint = _effective_execution_hint(
             signal_end_date=manifest.get("signal_end_date") if manifest else None,
@@ -3791,13 +4940,16 @@ def _main(args: argparse.Namespace) -> int:
         catchup_hours=float(args.catchup_hours),
         allow_late=bool(args.allow_late_execution),
     )
-    if timing_error is not None:
+    if timing_error is not None and not args.paper_sim:
         raise SystemExit(timing_error)
     if args.live and args.allow_stale_signal:
         raise SystemExit("--allow-stale-signal is only available for offline replay")
     _require_prepared_inputs(
-        args, manifest=manifest or {}, execution_hint=execution_hint,
-        now=datetime.now(timezone.utc), manifest_sha256=manifest_sha256,
+        args,
+        manifest=manifest or {},
+        execution_hint=execution_hint,
+        now=datetime.now(timezone.utc),
+        manifest_sha256=manifest_sha256,
     )
     event_age_days = (
         pd.Timestamp.now(tz="UTC").normalize() - pd.Timestamp(signal_date).normalize()
@@ -3846,14 +4998,18 @@ def _main(args: argparse.Namespace) -> int:
             "若与回测不一致请跑 make audit-live）"
         )
 
-    symbols_by_asset = load_symbol_map(args.symbol_map)
+    symbols_by_asset, market = _venue_market(
+        args, book, paper_account=state.get("paper_account")
+    )
     targets = target_weights_from_book(book, symbols_by_asset, spec=args.spec)
     missing_mappings = missing_asset_mappings(symbols_by_asset, targets)
     if missing_mappings:
         raise SystemExit(
-            "frozen target has no normal Bitget contract mapping: "
+            f"frozen target has no normal {args.venue.capitalize()} contract mapping: "
             + ", ".join(missing_mappings)
         )
+    if market is not None:
+        market.require_active_targets(targets)
     gross_weight = target_gross_weight(targets)
     if gross_weight > float(args.max_gross_multiple) + 1e-9:
         raise SystemExit(
@@ -3870,21 +5026,30 @@ def _main(args: argparse.Namespace) -> int:
             raise SystemExit("execution state active_event stopped_symbols is invalid")
         try:
             _signed_event_target_quantities(
-                active_event, relevant_symbols, stopped, expected_weights=targets,
+                active_event,
+                relevant_symbols,
+                stopped,
+                expected_weights=targets,
             )
         except ValueError as exc:
             raise SystemExit(f"execution state {exc}") from exc
     session = requests.Session()
-    if args.instruments_file is not None:
-        payload = json.loads(Path(args.instruments_file).read_text(encoding="utf-8"))
-        rows = payload.get("data", payload) if isinstance(payload, dict) else payload
+    if market is not None:
+        specs = market.specs()
     else:
-        rows = fetch_public_instruments(session)
-    _validate_v3_instrument_rows(rows, relevant_symbols, targets=targets)
-    specs = specs_from_instruments(rows, relevant_symbols)
+        if args.instruments_file is not None:
+            payload = json.loads(
+                Path(args.instruments_file).read_text(encoding="utf-8")
+            )
+            rows = (
+                payload.get("data", payload) if isinstance(payload, dict) else payload
+            )
+        else:
+            rows = fetch_public_instruments(session)
+        _validate_v3_instrument_rows(rows, relevant_symbols, targets=targets)
+        specs = specs_from_instruments(rows, relevant_symbols)
 
-    client = BitgetPrivateClient(BitgetCredentials.from_env())
-    account_fp = account_fingerprint(client.account_info())
+    client, account_fp = _trading_account(args, market, state=state)
     account = account_state_from_bitget(client, relevant_symbols)
     missing_specs = missing_contract_specs(
         specs,
@@ -3892,7 +5057,8 @@ def _main(args: argparse.Namespace) -> int:
     )
     if missing_specs:
         raise SystemExit(
-            "no Bitget contract spec for required asset(s): " + ", ".join(missing_specs)
+            f"no {args.venue.capitalize()} contract spec for required asset(s): "
+            + ", ".join(missing_specs)
         )
     # A held leg that is absent from the target book only needs to be closed.
     # Its venue mark is a safe size/price fallback if the public ticker is
@@ -3904,14 +5070,22 @@ def _main(args: argparse.Namespace) -> int:
         if asset in relevant_symbols
     }
     quotes: dict[str, ExecutionQuote] = {}
-    if args.prices_file is not None:
+    if args.prices_file is not None and not args.paper_sim:
         price_payload = json.loads(Path(args.prices_file).read_text(encoding="utf-8"))
-        prices = {str(key).upper(): float(value) for key, value in price_payload.items()}
+        prices = {
+            str(key).upper(): float(value) for key, value in price_payload.items()
+        }
     else:
         try:
-            prices, quotes, live_quote_warnings = _live_quote_snapshot(
+            snapshot = _live_quote_snapshot if market is None else market.snapshot
+            prices, quotes, live_quote_warnings = snapshot(
                 session,
-                set(relevant_symbols.values()),
+                (
+                    set(relevant_symbols.values())
+                    if market is None
+                    else required_symbols
+                    | {leg.symbol for leg in account.positions.values()}
+                ),
                 required_symbols=required_symbols,
                 max_age_seconds=float(args.max_quote_age_seconds),
                 spread_warning_bps=float(args.spread_warning_bps),
@@ -3943,7 +5117,24 @@ def _main(args: argparse.Namespace) -> int:
         raise SystemExit(
             f"{binding_issue}; archive and reset the old execution state before trading"
         )
-    already = state.get("last_key") == key and state.get("last_status") == "ok"
+    if args.paper_sim and state.get("pending_paper_entry"):
+        upsert_entry(args.journal_file, JournalEntry(**state["pending_paper_entry"]))
+    already = (state.get("last_key") == key and state.get("last_status") == "ok"
+               and not state.get("pending_submissions") and not state.get("pending_paper_entry"))
+    if already and args.paper_sim and not args.force:
+        if not isinstance(client, DryRunVenueTradingClient) or market is None:
+            raise ValueError("paper replay requires a local simulator")
+        checkpoint = _paper_checkpoint(client, market, initial_equity=args.equity)
+        if checkpoint != state.get("paper_account") or (
+            isinstance(active_event, dict)
+            and _restore_journal_stops(active_event, load_journal(args.journal_file), args.venue) != active_event
+        ):
+            return _reconcile_live_stops_from_context(
+                args, client=client, state=state, symbol_assets=symbol_to_asset_index(relevant_symbols),
+                account_fp=account_fp, run_at=datetime.now(timezone.utc), paper_account=checkpoint,
+            )
+        print(f"[{args.venue} PAPER] already executed {key}")
+        return 0
     if already and not args.force and args.live:
         # Late fills can arrive after the first successful run. Reconcile
         # the ledger without planning or submitting another order.
@@ -3960,21 +5151,25 @@ def _main(args: argparse.Namespace) -> int:
     run_at = datetime.now(timezone.utc)
     journal = load_journal(args.journal_file)
     bootstrap_issues = _bootstrap_track_issues(
-        requested=bool(args.bootstrap_track),
+        requested=bool(args.bootstrap_track) and not resuming_bootstrap,
         state=state,
         journal=journal,
         manifest=manifest,
     )
     if bootstrap_issues:
         raise SystemExit("track bootstrap refused: " + "; ".join(bootstrap_issues))
-    bootstrap_track = bool(args.bootstrap_track)
+    bootstrap_track = bool(args.bootstrap_track) or resuming_bootstrap
     if bootstrap_track:
         warnings.append(
             "一次性新 track 启动：按当前冻结账本建立首个事件基线，"
             "不会重放历史盈亏或历史成交"
         )
     previous = previous_row(journal, run_at.strftime("%Y-%m-%d"))
-    prev_equity = float(previous["equity"]) if previous and previous.get("equity") is not None else None
+    prev_equity = (
+        float(previous["equity"])
+        if previous and previous.get("equity") is not None
+        else None
+    )
     capital_flow = _capital_flow_for_run(
         journal,
         args.capital_flows_file,
@@ -3997,8 +5192,8 @@ def _main(args: argparse.Namespace) -> int:
         "isolated": "isolated",
         "crossed": "crossed",
     }[args.margin_mode]
-    if args.live:
-        if bootstrap_track:
+    if apply_orders:
+        if bootstrap_track and not state.get("pending_submissions"):
             # A one-time track bootstrap establishes the new track's baseline
             # from live venue positions without importing prior-track historical
             # stop/external fills into the empty journal.
@@ -4010,6 +5205,7 @@ def _main(args: argparse.Namespace) -> int:
                 stop_fills, stop_errors = _recover_venue_stop_fills(
                     client,
                     journal=journal,
+                    journal_path=args.journal_file,
                     state=state,
                     symbol_assets=symbol_to_asset_index(relevant_symbols),
                     long_only=live_track_profile(args.spec).long_only
@@ -4029,20 +5225,30 @@ def _main(args: argparse.Namespace) -> int:
                         ),
                     }
                 ]
+                stop_errors.extend(_unresolved_submission_errors(state))
             if stop_fills:
                 # A fill can race the first account read. Plan from the latest book.
                 account = account_state_from_bitget(client, relevant_symbols)
             if live_track_profile(args.spec).long_only:
                 shortfalls = long_position_shortfalls(
                     journal,
-                    {p.symbol.upper(): p.size for p in account.positions.values() if p.side == "long"},
+                    {
+                        p.symbol.upper(): p.size
+                        for p in account.positions.values()
+                        if p.side == "long"
+                    },
                     (fill.as_dict() for fill in stop_fills),
                 )
                 for symbol, (minimum, observed) in shortfalls.items():
-                    stop_errors.append({
-                        "symbol": symbol, "action": "VERIFY", "side": "long", "size": f"{observed:.12g}",
-                        "error": f"long quantity below confirmed minimum {minimum:.12g}; new buys blocked",
-                    })
+                    stop_errors.append(
+                        {
+                            "symbol": symbol,
+                            "action": "VERIFY",
+                            "side": "long",
+                            "size": f"{observed:.12g}",
+                            "error": f"long quantity below confirmed minimum {minimum:.12g}; new buys blocked",
+                        }
+                    )
             if not stop_errors:
                 stop_reconciliation_through = run_at.isoformat()
         hold_mode = client.hold_mode()
@@ -4052,7 +5258,8 @@ def _main(args: argparse.Namespace) -> int:
     missing_specs = missing_contract_specs(specs, set(account.positions))
     if missing_specs:
         raise SystemExit(
-            "no Bitget contract spec for required asset(s): " + ", ".join(missing_specs)
+            f"no {args.venue.capitalize()} contract spec for required asset(s): "
+            + ", ".join(missing_specs)
         )
     for asset, position in account.positions.items():
         if asset in prices_by_asset:
@@ -4071,12 +5278,15 @@ def _main(args: argparse.Namespace) -> int:
             warnings.append(held_warning)
 
     lot_notional = {
-        asset: float(spec.min_order_qty or spec.quantity_multiplier) * prices_by_asset[asset]
+        asset: float(spec.min_order_qty or spec.quantity_multiplier)
+        * prices_by_asset[asset]
         for asset, spec in specs.items()
         if asset in prices_by_asset
     }
     existing_active_event = state.get("active_event")
-    plan_active_event = existing_active_event if isinstance(existing_active_event, dict) else None
+    plan_active_event = (
+        existing_active_event if isinstance(existing_active_event, dict) else None
+    )
     active_event_owns_target = (
         isinstance(plan_active_event, dict)
         and str(plan_active_event.get("signal_date") or "") == str(signal_date.date())
@@ -4087,7 +5297,7 @@ def _main(args: argparse.Namespace) -> int:
     )
     if isinstance(plan_active_event, dict) and active_event_owns_target:
         plan_active_event = _record_stopped_fills(
-            plan_active_event,
+            _restore_journal_stops(plan_active_event, journal, args.venue),
             stop_fills,
             include_before_application=True,
         )
@@ -4105,7 +5315,7 @@ def _main(args: argparse.Namespace) -> int:
     plan_mode = _event_plan_mode(
         fresh_target_event=fresh_target_event,
         active_event=plan_active_event if isinstance(plan_active_event, dict) else None,
-        bootstrap_track=bootstrap_track,
+        bootstrap_track=bootstrap_track or paper_start,
         target_signal_date=signal_date,
         target_identity=target_identity,
         manifest_signal_end_date=manifest.get("signal_end_date") if manifest else None,
@@ -4173,14 +5383,12 @@ def _main(args: argparse.Namespace) -> int:
             if account.equity > 0.0
             else None
         ),
-        max_gross_multiple=(
-            float(args.max_gross_multiple)
-        ),
+        max_gross_multiple=(float(args.max_gross_multiple)),
         max_margin_utilization=float(args.max_margin_utilization),
         taker_fee_rate=max(float(args.cost_bps), 0.0) / 10_000.0,
         min_rebalance_usdt=float(args.min_rebalance_usdt),
         rebalance_to_target=rebalance_to_target,
-        block_new_risk=block_new_risk,
+        block_new_risk=block_new_risk or any(p.margin == 0 for p in account.positions.values()),
         target_quantities=plan_quantities,
         long_ask_prices={
             asset: quotes[symbol.upper()].ask_price
@@ -4201,10 +5409,7 @@ def _main(args: argparse.Namespace) -> int:
         warnings.extend(
             orderbook_warnings(
                 quotes,
-                [
-                    (order.symbol, order.side, order.notional)
-                    for order in plan.orders
-                ],
+                [(order.symbol, order.side, order.notional) for order in plan.orders],
             )
         )
     warnings = [*plan.warnings, *warnings]
@@ -4226,8 +5431,12 @@ def _main(args: argparse.Namespace) -> int:
         notes.append(freshness_note)
 
     planned_orders: list[Any]
-    if not args.live:
-        warnings.append("DRY RUN：本次没有真的下单（加 --live 才会执行）")
+    if not apply_orders:
+        warnings.append(
+            "DRY RUN：本次没有真的下单（加 --live 才会执行）"
+            if market is None
+            else "DRY RUN: read-only preview, no orders placed"
+        )
         report = ExecutionReport(
             signal_date=str(signal_date.date()),
             equity_before=account.equity,
@@ -4243,9 +5452,7 @@ def _main(args: argparse.Namespace) -> int:
             ),
             "",
         )
-        report.positions_after = _stamp_assets(
-            report.positions_after, relevant_symbols
-        )
+        report.positions_after = _stamp_assets(report.positions_after, relevant_symbols)
         planned_orders = list(plan.orders)
     else:
         journal_stops = protected_short_stops(journal)
@@ -4258,9 +5465,16 @@ def _main(args: argparse.Namespace) -> int:
                 quotes,
                 max_age_seconds=float(args.max_quote_age_seconds),
             )
-            if args.prices_file is None
+            if args.prices_file is None or args.paper_sim
             else None
         )
+        paper_options: dict[str, Any] = {}
+        if (
+            isinstance(client, DryRunVenueTradingClient)
+            and market is not None
+            and args.paper_sim
+        ):
+            paper_options["sleep"] = lambda _: client.simulate_maker_fills()
         report = execute_plan(
             client,
             plan,
@@ -4273,13 +5487,19 @@ def _main(args: argparse.Namespace) -> int:
                 leg.symbol.upper(): leg.size if leg.side == "long" else -leg.size
                 for leg in account.positions.values()
             },
-            max_gross_multiple=(
-                float(args.max_gross_multiple)
-            ),
+            max_gross_multiple=(float(args.max_gross_multiple)),
             max_margin_utilization=float(args.max_margin_utilization),
             equity_floor=float(args.equity_floor),
-            kill_switch=args.kill_switch.exists,
+            kill_switch=lambda: _active_kill_switch(args) is not None,
             known_protected_short_stops=journal_stops,
+            **_strategy_identities(journal, state, args.venue),
+            before_submit=_submission_recorder(
+                args.state_file, key=key, account_fp=account_fp, venue=args.venue,
+                run_at=run_at, bootstrap=bootstrap_track,
+                paper=_paper_checkpoint(client, market, initial_equity=args.equity)
+                if args.paper_sim and market is not None and isinstance(client, DryRunVenueTradingClient) else None,
+            ),
+            bitget_cutover=args.venue == "bitget" and bootstrap_track,
             symbol_assets=symbol_to_asset_index(relevant_symbols),
             short_stop_loss_pct=(
                 float(args.short_stop_loss_pct)
@@ -4291,21 +5511,24 @@ def _main(args: argparse.Namespace) -> int:
             },
             quotes_by_symbol=fresh_exec_quotes,
             marketable_limit_collar_bps=collar_bps if collar_bps > 0.0 else None,
+            max_quote_age_seconds=float(args.max_quote_age_seconds),
             maker_config=exec_maker_cfg,
             quote_fetcher=(
-                (lambda sym: fetch_single_execution_quote(session, sym))
-                if args.prices_file is None else None
+                market.refresh
+                if market is not None
+                else (lambda sym: fetch_single_execution_quote(session, sym))
+                if args.prices_file is None
+                else None
             ),
             hold_mode=hold_mode,
             client_oid_prefix=client_oid_prefix,
+            **paper_options,
         )
         report.fills = [*stop_fills, *report.fills]
         if stop_fills:
             report.traded = True
         report.failures.extend(stop_errors)
-        report.positions_after = _stamp_assets(
-            report.positions_after, relevant_symbols
-        )
+        report.positions_after = _stamp_assets(report.positions_after, relevant_symbols)
         for order in floor_blocked_orders:
             report.failures.append(
                 {
@@ -4348,7 +5571,9 @@ def _main(args: argparse.Namespace) -> int:
             signal_date=signal_date,
             target_identity=target_identity,
             execution_hint=execution_hint,
-            applied_at=run_at.isoformat() if fresh else str(state.get("last_run_at") or run_at.isoformat()),
+            applied_at=run_at.isoformat()
+            if fresh
+            else str(state.get("last_run_at") or run_at.isoformat()),
             failures=report.failures,
             fills=report.fills,
         )
@@ -4368,10 +5593,7 @@ def _main(args: argparse.Namespace) -> int:
         stop_fills,
         include_before_application=active_event_owns_target,
     )
-    if (
-        plan.risk_cap_quantities
-        and not _position_application_failures(report.failures)
-    ):
+    if plan.risk_cap_quantities and not _position_application_failures(report.failures):
         active_event["risk_overlay"] = {
             "reason": "risk_cap_scaled",
             "applied_at": run_at.isoformat(),
@@ -4387,11 +5609,9 @@ def _main(args: argparse.Namespace) -> int:
             active_event,
             positions=report.positions_after,
             symbol_assets=symbol_to_asset_index(relevant_symbols),
-            specs_by_symbol={
-                spec.symbol.upper(): spec for spec in specs.values()
-            },
+            specs_by_symbol={spec.symbol.upper(): spec for spec in specs.values()},
         )
-        if args.live
+        if apply_orders
         else []
     )
     for issue in completion_issues:
@@ -4423,10 +5643,10 @@ def _main(args: argparse.Namespace) -> int:
         capital_flow=capital_flow,
         run_at=run_at,
         event_age_days=event_age_days,
-        target_rebalance_enabled=args.live and plan_mode in {"fresh", "execute"},
+        target_rebalance_enabled=apply_orders and plan_mode in {"fresh", "execute"},
         target_status_note=(
             "DRY RUN：以下为按当前计划应达到的目标，未回读为已成交仓位"
-            if not args.live
+            if not apply_orders
             else (
                 "按冻结事件数量补齐未完成仓位，不按今日权益重算"
                 if plan_mode == "complete"
@@ -4442,6 +5662,7 @@ def _main(args: argparse.Namespace) -> int:
             )
         ),
     )
+    message = _venue_message(args, message)
     print(message)
 
     def notify_report() -> None:
@@ -4451,12 +5672,16 @@ def _main(args: argparse.Namespace) -> int:
         chat_ids = _chat_ids(os.environ.get("ATLAS20_TELEGRAM_CHAT_ID"))
         if not chat_ids:
             raise SystemExit("ATLAS20_TELEGRAM_CHAT_ID is not set")
-        api_base = os.environ.get("ATLAS20_TELEGRAM_API_BASE", "https://api.telegram.org")
+        api_base = os.environ.get(
+            "ATLAS20_TELEGRAM_API_BASE", "https://api.telegram.org"
+        )
         for chat_id in chat_ids:
-            send_telegram_message(message, token=token, chat_id=chat_id, api_base=api_base)
+            send_telegram_message(
+                message, token=token, chat_id=chat_id, api_base=api_base
+            )
             print(f"Notified execution report {key} to {chat_id}")
 
-    if args.live:
+    if apply_orders:
         same_day_prior = _same_day_prior_trades(journal, run_at)
         post_exec_at = max(run_at, datetime.now(timezone.utc))
         closed_funding, funding_notes = _closed_funding_for_report(
@@ -4482,8 +5707,9 @@ def _main(args: argparse.Namespace) -> int:
         _persist_run_result(
             json_out=args.json_out,
             payload={
+                **_venue_fields(args),
                 "spec": args.spec,
-                "mode": "execution",
+                "mode": "paper_sim" if args.paper_sim else "execution",
                 "execution_mode": _resolve_execution_mode(
                     str(getattr(args, "execution_mode", "auto") or "auto"),
                     args.spec,
@@ -4511,10 +5737,16 @@ def _main(args: argparse.Namespace) -> int:
             account_fp=account_fp,
             active_event=active_event,
             stop_reconciliation_through=stop_reconciliation_through,
-            track_bootstrapped_at=(
-                run_at.isoformat() if bootstrap_track else None
-            ),
+            track_bootstrapped_at=(run_at.isoformat() if bootstrap_track else None),
+            mode="paper_sim" if args.paper_sim else "execution",
             notify=notify_report if args.notify else None,
+            paper_account=(
+                _paper_checkpoint(client, market, initial_equity=args.equity)
+                if args.paper_sim
+                and isinstance(client, DryRunVenueTradingClient)
+                and market is not None
+                else None
+            ),
             maker_max_reprices=exec_maker_cfg.max_reprices,
             targets_file=args.targets_file,
             manifest_file=args.manifest_file,
@@ -4522,8 +5754,28 @@ def _main(args: argparse.Namespace) -> int:
             prepared_receipt=args.prepared_receipt,
         )
         print(f"journal updated: {args.journal_file} ({entry.date})")
-    elif args.notify:
-        notify_report()
+    else:
+        if market is not None:
+            ensure_dir(args.json_out.parent)
+            atomic_write_text(
+                args.json_out,
+                json.dumps(
+                    {
+                        **_venue_fields(args),
+                        "mode": "dry_run",
+                        "spec": args.spec,
+                        "signal_date": str(signal_date.date()),
+                        "plan": plan.as_dict(),
+                        "report": report.as_dict(),
+                        "status": status,
+                    },
+                    indent=2,
+                    sort_keys=True,
+                    default=str,
+                ),
+            )
+        if args.notify:
+            notify_report()
 
     if report.failures:
         print(f"{len(report.failures)} order(s) failed; state written as {status}")
@@ -4539,9 +5791,7 @@ def _compact_fatal_reason(detail: str) -> str:
         return "08:18 盘前准备回执缺失或未通过校验"
     if "another Atlas20 process still holds" in text or "execution lock" in text:
         return "执行锁被占用，未能启动实盘执行"
-    if "target execution time" in text and (
-        "not due yet" in text or "old" in text
-    ):
+    if "target execution time" in text and ("not due yet" in text or "old" in text):
         return "当前不在允许的执行窗口"
     if "data_fingerprint" in text or "targets_sha256" in text:
         return "数据版本校验未通过"
@@ -4599,8 +5849,10 @@ def _handle_fatal_execution(
         error=exc,
         now=now,
     )
+    message = _venue_message(args, message)
     if args.live and persist_report:
         payload = {
+            **_venue_fields(args),
             "spec": args.spec,
             "status": "error",
             "occurred_at": now.isoformat(),
@@ -4619,21 +5871,26 @@ def _handle_fatal_execution(
                 file=sys.stderr,
             )
         else:
-            try:
-                publish_capital_handoff(
-                    handoff_path=args.json_out.with_name("capital_handoff.json"),
-                    track=os.environ.get("ATLAS20_TRACK_PROFILE", "").strip() or None,
-                    spec=args.spec,
-                    as_of_utc=now.isoformat(),
-                    state_file=args.state_file,
-                    targets_file=args.targets_file,
-                    manifest_file=args.manifest_file,
-                    panel_path=args.panel,
-                    prepared_receipt_path=args.prepared_receipt,
-                    active_latest_doc=payload,
-                )
-            except (Exception, SystemExit) as publish_exc:
-                print(f"warning: capital handoff publication failed: {publish_exc}", file=sys.stderr)
+            if args.venue == "bitget":
+                try:
+                    publish_capital_handoff(
+                        handoff_path=args.json_out.with_name("capital_handoff.json"),
+                        track=os.environ.get("ATLAS20_TRACK_PROFILE", "").strip()
+                        or None,
+                        spec=args.spec,
+                        as_of_utc=now.isoformat(),
+                        state_file=args.state_file,
+                        targets_file=args.targets_file,
+                        manifest_file=args.manifest_file,
+                        panel_path=args.panel,
+                        prepared_receipt_path=args.prepared_receipt,
+                        active_latest_doc=payload,
+                    )
+                except (Exception, SystemExit) as publish_exc:
+                    print(
+                        f"warning: capital handoff publication failed: {publish_exc}",
+                        file=sys.stderr,
+                    )
     print(message)
     if args.notify:
         token = os.environ.get("ATLAS20_TELEGRAM_BOT_TOKEN", "")
@@ -4673,7 +5930,7 @@ def main(argv: list[str] | None = None) -> int:
             ),
         )
     lock: TextIO | None = None
-    if args.live:
+    if args.live or args.paper_sim:
         try:
             lock = _acquire_execution_lock_with_wait(
                 args.lock_file,

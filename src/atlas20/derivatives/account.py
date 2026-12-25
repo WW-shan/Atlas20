@@ -165,6 +165,14 @@ def native_order_fees(payload: Mapping[str, Any]) -> dict[str, float]:
         except ValueError:
             continue
         totals[coin] = totals.get(coin, 0.0) + value
+    # A venue may already have separated the native components from its
+    # USDT subtotal. Do not add duplicates when feeDetail is also present.
+    native = payload.get("unvalued_fees")
+    if isinstance(native, Mapping):
+        for name, amount in native.items():
+            name = str(name).strip().upper()
+            if name and name != "USDT" and name not in totals:
+                totals[name] = _strict_uta_float(amount, "native fee")
     return totals
 
 
@@ -872,8 +880,10 @@ class BitgetPrivateClient:
         """Closed/triggered TPSL strategy orders, chunked across <=30d windows."""
 
         if start_time_ms is not None and end_time_ms is not None:
-            if end_time_ms <= start_time_ms:
-                raise ValueError("end_time_ms must be greater than start_time_ms")
+            if end_time_ms < start_time_ms:
+                raise ValueError("end_time_ms must not precede start_time_ms")
+            if end_time_ms == start_time_ms:
+                return []
             window_ms = 30 * 86_400_000
             if end_time_ms - start_time_ms > window_ms:
                 rows: list[dict[str, Any]] = []
@@ -947,8 +957,10 @@ class BitgetPrivateClient:
     ) -> list[dict[str, Any]]:
         """Query up to 90 days, respecting Bitget's 30-day per-query limit."""
 
-        if end_time_ms <= start_time_ms:
-            raise ValueError("end_time_ms must be greater than start_time_ms")
+        if end_time_ms < start_time_ms:
+            raise ValueError("end_time_ms must not precede start_time_ms")
+        if end_time_ms == start_time_ms:
+            return []
         window_ms = 30 * 86_400_000
         rows: list[dict[str, Any]] = []
         cursor_start = start_time_ms
