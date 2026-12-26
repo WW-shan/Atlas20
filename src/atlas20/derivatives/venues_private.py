@@ -28,7 +28,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR
 from typing import Any, Protocol
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import requests
 
@@ -101,6 +101,7 @@ _URLS = {
     "bybit": "https://api.bybit.com",
     "okx": "https://www.okx.com",
 }
+_BINANCE_RESTRICTIONS = "/sapi/v1/account/apiRestrictions"
 
 
 class LiveOrderSafetyError(RuntimeError):
@@ -186,6 +187,12 @@ def _rows(value: Any) -> list[Row]:
     if not isinstance(value, list) or not all(isinstance(r, dict) for r in value):
         raise ValueError("expected an array of objects")
     return value
+
+
+def _string_list(value: Any) -> bool:
+    return isinstance(value, list) and all(
+        isinstance(item, str) and item and item.strip() == item for item in value
+    )
 
 
 def _one(rows: Any) -> Row:
@@ -1716,7 +1723,21 @@ class _Private(_Trading):
         timeout_seconds: float = 10.0,
         now_seconds: float | None = None,
         environ: Mapping[str, str] | None = None,
+        sapi_base_url: str | None = None,
     ) -> None:
+        self._sapi_base_url = "https://api.binance.com"
+        if sapi_base_url is not None:
+            origin = urlsplit(sapi_base_url)
+            if (
+                origin.scheme != "https"
+                or not origin.hostname
+                or origin.username is not None
+                or origin.path not in {"", "/"}
+                or origin.query
+                or origin.fragment
+            ):
+                raise ValueError("Binance SAPI base URL must be an HTTPS origin")
+            self._sapi_base_url = "https://" + origin.netloc
         env = os.environ if environ is None else environ
         prefix = self.venue.upper() + "_API_"
         self._key = api_key or env.get(prefix + "KEY", "")
@@ -1758,7 +1779,10 @@ class _Private(_Trading):
         headers = {"Content-Type": "application/json"}
         fields = {k: v for k, v in (params or {}).items() if v is not None}
         query = urlencode(fields)
+        base_url = _URLS[self.venue]
         if self.venue == "binance":
+            if path == _BINANCE_RESTRICTIONS:
+                base_url = self._sapi_base_url
             query = urlencode({**fields, "timestamp": ms, "recvWindow": "5000"})
             query += (
                 "&signature="
@@ -1810,7 +1834,7 @@ class _Private(_Trading):
         try:
             response = self._session.request(
                 method,
-                _URLS[self.venue] + request_path,
+                base_url + request_path,
                 data=data or None,
                 headers=headers,
                 timeout=self._timeout,
@@ -2216,15 +2240,33 @@ class BinancePrivateClient(_Private):
 
     def account_info(self) -> Row:
         raw = self._request("GET", "/fapi/v2/account")
+        if not isinstance(raw, dict):
+            raw = {}
+        can_trade = raw.get("canTrade")
+        try:
+            restrictions = self._request("GET", _BINANCE_RESTRICTIONS)
+        except (VenueAPIError, ValueError):
+            # Keep account reads available without inferring a grant from canTrade.
+            restrictions = {}
+        if not isinstance(restrictions, dict):
+            restrictions = {}
+        futures = restrictions.get("enableFutures")
+        multi_asset = raw.get("multiAssetsMargin", False)
+        supported = can_trade is True and multi_asset is False
+        writable: bool | None = None
+        if futures is False:
+            writable = False
+        elif (
+            futures is True
+            and restrictions.get("enableReading", True) is True
+            and type(can_trade) is bool
+            and type(multi_asset) is bool
+        ):
+            writable = supported
         uid = _first(raw, "userId", "accountId", "accountAlias", "uid")
         if not uid:
             uid = self._balance().get("accountAlias")
-        supported = _flag(raw.get("canTrade", True)) and not _flag(
-            raw.get("multiAssetsMargin", False)
-        )
-        # canTrade describes the account. The futures balance endpoint does
-        # not attest that the calling API key has trading permission.
-        info = _account(uid)
+        info = _account(uid, writable=writable)
         info["isolatedMarginSupported"] = supported
         if raw.get("totalMarginBalance") is not None and "availableBalance" in raw:
             info.update(
@@ -2621,13 +2663,13 @@ class GatePrivateClient(_Private):
             "1": "multi_currency",
             "2": "portfolio",
             "3": "single_currency",
-        }.get(str(wallet.get("margin_mode", "0")), "unknown")
+        }.get(str(wallet.get("margin_mode")), "unknown")
         dual = _flag(wallet["in_dual_mode"]) if "in_dual_mode" in wallet else None
         mode = (
             wallet.get("position_mode")
             or {True: "dual", False: "single", None: "unknown"}[dual]
         )
-        if mode not in {"dual", "dual_plus", "single"} or (
+        if mode not in ("dual", "dual_plus", "single") or (
             dual is not None and mode != "dual_plus" and dual != (mode == "dual")
         ):
             mode = "unknown"
@@ -2637,9 +2679,102 @@ class GatePrivateClient(_Private):
         self._dual = mode == "dual"
         return wallet
 
+    def _futures_writable(self, uid: str, detail: Row, wallet: Row) -> bool | None:
+        """Verify the signing key against Gate's main API-key inventory."""
+        key = detail.get("key")
+        role = detail.get("copy_trading_role")
+        if type(role) is not int:
+            return None
+        if role != 0:
+            return False
+        # Only the exact signer's inventory perms can prove a grant. Reject
+        # alternative permission fields instead of giving one source precedence.
+        extra_permissions = {"permissions", "read_only", "write", "futures"}
+        wallet_role = wallet.get("copy_trading_role", 0)
+        if (
+            not self._key
+            or "perms" in detail
+            or extra_permissions.intersection(detail)
+            or "perms" in wallet
+            or extra_permissions.intersection(wallet)
+            or type(wallet_role) is not int
+            or wallet_role != 0
+            or not isinstance(key, dict)
+            or set(key) != {"mode"}
+            or type(key["mode"]) is not int
+            or key["mode"] != 1
+        ):
+            return None
+        try:
+            inventory = _rows(self._request("GET", "/account/main_keys"))
+        except (VenueAPIError, ValueError):
+            # Keep wallet/identity reads available for reconciliation and exits.
+            return None
+
+        # A matching mask creates ambiguity even if the restrictions agree.
+        matches = []
+        for row in inventory:
+            identifier = row.get("key")
+            if (
+                not isinstance(identifier, str)
+                or not identifier
+                or identifier.strip() != identifier
+            ):
+                return None
+            if "*" in identifier:
+                if not re.fullmatch(r"[A-Za-z0-9]{12}[*]{5}", identifier):
+                    return None
+                if identifier == self._key[:12] + "*****":
+                    return None
+            elif identifier == self._key:
+                matches.append(row)
+        if len(matches) != 1:
+            return None
+        record = matches[0]
+        record_role = record.get("copy_trading_role", 0)
+        if (
+            str(record.get("user_id")) != uid
+            or type(record.get("state")) is not int
+            or record["state"] != 1
+            or type(record.get("mode")) is not int
+            or record["mode"] != key["mode"]
+            or extra_permissions.intersection(record)
+            or type(record_role) is not int
+            or record_role != 0
+        ):
+            return None
+        for restriction in ("ip_whitelist", "currency_pairs"):
+            if restriction in record and restriction in detail:
+                if (
+                    not _string_list(detail.get(restriction))
+                    or not _string_list(record.get(restriction))
+                    or sorted(detail[restriction]) != sorted(record[restriction])
+                ):
+                    return None
+        try:
+            grants = _rows(record.get("perms"))
+        except ValueError:
+            return None
+        rights: dict[str, bool] = {}
+        for grant in grants:
+            name, read_only = grant.get("name"), grant.get("read_only")
+            if (
+                set(grant) != {"name", "read_only"}
+                or not isinstance(name, str)
+                or not name
+                or name.strip().lower() != name
+                or name in rights
+                or type(read_only) is not bool
+            ):
+                return None
+            rights[name] = not read_only
+        return "futures" in rights and "copy" not in rights and all(rights.values())
+
     def account_info(self) -> Row:
         wallet = self._wallet()
         detail = self._request("GET", "/account/detail")
+        if not isinstance(detail, dict):
+            raise ValueError("invalid Gate account detail")
         uid = str(detail.get("user_id") or "").strip()
         if not uid.isascii() or not uid.isdigit() or int(uid) <= 0:
             raise ValueError("Gate account has no stable identifier")
@@ -2649,12 +2784,22 @@ class GatePrivateClient(_Private):
         ):
             raise ValueError("conflicting Gate account identifiers")
         self._user_id = uid
+        supported = (
+            self._account_margin == "classic"
+            and self._position_mode == "single"
+            and wallet.get("currency") == "USDT"
+        )
         return {
-            **_account(uid, mode=self._account_margin or "unknown"),
+            **_account(
+                uid,
+                writable=self._futures_writable(uid, detail, wallet)
+                if supported
+                else None,
+                mode=self._account_margin or "unknown",
+            ),
             **self._assets(wallet),
             "positionMode": self._position_mode,
-            "isolatedMarginSupported": self._account_margin == "classic"
-            and self._position_mode == "single",
+            "isolatedMarginSupported": supported,
         }
 
     @staticmethod
@@ -3190,7 +3335,12 @@ class BybitPrivateClient(_Private):
     def _account_mode(self) -> str:
         raw = self._request("GET", "/v5/account/info")
         mode = raw.get("marginMode")
-        if str(raw.get("unifiedMarginStatus", 5)) not in {"3", "4", "5", "6"}:
+        if not isinstance(mode, str) or str(raw.get("unifiedMarginStatus", 5)) not in {
+            "3",
+            "4",
+            "5",
+            "6",
+        }:
             self._unified_isolated = None
             return "unknown"
         self._unified_isolated = {
@@ -3205,23 +3355,33 @@ class BybitPrivateClient(_Private):
     def account_info(self) -> Row:
         mode = self._account_mode()
         key = self._request("GET", "/v5/user/query-api")
+        if not isinstance(key, dict):
+            key = {}
         grants = key.get("permissions")
-        known = isinstance(grants, dict) and bool(grants)
-        permissions = grants if isinstance(grants, dict) else {}
-        contract = permissions.get("ContractTrade") or []
-        derivatives = permissions.get("Derivatives") or []
-        futures = (
-            isinstance(contract, list) and {"Order", "Position"}.issubset(contract)
-        ) or (isinstance(derivatives, list) and "DerivativesTrade" in derivatives)
-        writable = futures and not _flag(key.get("readOnly", 1))
-        return {
-            **_account(
-                _first(key, "userID", "userId", "uid"), writable=writable, mode=mode
-            ),
-            "permissions": ["futures"] if writable else [],
-            "permissionsKnown": known,
-            "isolatedMarginSupported": self._unified_isolated,
-        }
+        readonly = key.get("readOnly")
+        writable: bool | None = None
+        if (
+            isinstance(grants, dict)
+            and grants
+            and all(_string_list(group) for group in grants.values())
+            and type(readonly) is int
+            and readonly in {0, 1}
+            and key.get("apiKey", self._key) == self._key
+        ):
+            futures = {"Order", "Position"}.issubset(
+                grants.get("ContractTrade", [])
+            ) or ("DerivativesTrade" in grants.get("Derivatives", []))
+            writable = (
+                readonly == 0
+                and futures
+                and not grants.get("CopyTrading")
+                and self._unified_isolated is True
+            )
+        info = _account(
+            _first(key, "userID", "userId", "uid"), writable=writable, mode=mode
+        )
+        info["isolatedMarginSupported"] = self._unified_isolated
+        return info
 
     def account_assets(self) -> Row:
         wallet = self._request(
@@ -3810,15 +3970,25 @@ class OKXPrivateClient(_Private):
 
     def account_info(self) -> Row:
         cfg = self._config()
-        return _account(
-            cfg["uid"],
-            writable=(
-                "trade" in cfg["perm"].split(",")
-                and str(cfg.get("acctLv")) in {"2", "3"}
-            )
-            if cfg.get("perm")
-            else None,
+        account_level = str(cfg.get("acctLv"))
+        position_mode = cfg.get("posMode")
+        permission = cfg.get("perm")
+        account_known = account_level in {"1", "2", "3", "4"} and position_mode in (
+            "net_mode",
+            "long_short_mode",
         )
+        writable: bool | None = None
+        if account_known and isinstance(permission, str) and permission.strip():
+            grants = {value.strip() for value in permission.split(",")}
+            writable = (
+                "trade" in grants
+                and account_level in {"2", "3"}
+                and cfg.get("roleType", "0") == "0"
+            )
+        info = _account(cfg.get("uid"), writable=writable)
+        info["isolatedMarginSupported"] = account_known and account_level in {"2", "3"}
+        info["positionMode"] = position_mode if account_known else "unknown"
+        return info
 
     def account_assets(self) -> Row:
         wallet = _one(
@@ -5246,7 +5416,16 @@ class _BitgetAdapter(BitgetPrivateClient, _Catalog):
     def account_info(self) -> Row:
         info = super().account_info()
         grants = info.get("permissions")
-        rights = {str(r).lower() for r in grants} if isinstance(grants, list) else set()
+        if (
+            not grants
+            or not _string_list(grants)
+            or info.get("permType") not in ("read_and_write", "read_only")
+            or info.get("permissionsKnown", True) is not True
+        ):
+            info.update(permissionsKnown=False, permissions=None, permType="unknown")
+            return info
+        rights = set(grants)
+        info["permissionsKnown"] = True
         if not (
             info.get("permType") == "read_and_write"
             and (
@@ -5254,14 +5433,7 @@ class _BitgetAdapter(BitgetPrivateClient, _Catalog):
             )
             and not any(s.startswith("copy_futures_") for s in rights)
         ):
-            info.update(
-                permissionsKnown=bool(rights),
-                permType="read_only"
-                if rights or info.get("permType") == "read_only"
-                else "unknown",
-            )
-            if not rights:
-                info["permissions"] = None
+            info["permType"] = "read_only"
         return info
 
     def _contract(self, symbol: str) -> _Contract:
@@ -5545,6 +5717,7 @@ def create_live_trading_client(
     session: requests.Session | None = None,
     timeout_seconds: float = 10.0,
     now_seconds: float | None = None,
+    sapi_base_url: str | None = None,
     orderbook: Mapping[str, tuple[float, float]] | None = None,
     initial_equity: Decimal | float | None = None,
     checkpoint: Mapping[str, Any] | None = None,
@@ -5583,4 +5756,5 @@ def create_live_trading_client(
         timeout_seconds=timeout_seconds,
         now_seconds=now_seconds,
         environ=environ,
+        sapi_base_url=sapi_base_url,
     )

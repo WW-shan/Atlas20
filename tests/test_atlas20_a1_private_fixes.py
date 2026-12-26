@@ -1,5 +1,7 @@
 """Offline A1 regressions. Exercise adapters at the native request boundary."""
 
+import hashlib
+import hmac
 from decimal import Decimal as D
 from typing import Any
 from unittest.mock import Mock
@@ -1006,6 +1008,139 @@ def test_bybit_protected_entry_requires_parent_link() -> None:
     assert all(call.args[0] == "GET" for call in c._request.call_args_list)
 
 
+def assert_futures_grant(info: dict[str, Any], expected: bool | None) -> None:
+    known, grants, access = {
+        True: (True, ["futures"], "read_and_write"),
+        False: (True, [], "read_only"),
+        None: (False, None, "unknown"),
+    }[expected]
+    assert info["permissionsKnown"] is known
+    assert info["permissions"] == grants
+    assert info["permType"] == access
+    assert (isolated_margin_capability_error(info) is None) is (expected is True)
+
+
+@pytest.mark.parametrize(
+    "account,restrictions,expected",
+    [
+        (dict(canTrade=True), dict(enableFutures=True), True),
+        (
+            dict(canTrade=True, multiAssetsMargin=False),
+            dict(
+                enableFutures=True, enableReading=True, enableSpotAndMarginTrading=False
+            ),
+            True,
+        ),
+        (dict(canTrade=True), dict(enableFutures=True, enableReading=False), None),
+        (dict(canTrade=True), dict(enableFutures=True, enableReading="true"), None),
+        (dict(canTrade=True, multiAssetsMargin=True), dict(enableFutures=True), False),
+        (
+            dict(canTrade=True, multiAssetsMargin="false"),
+            dict(enableFutures=True),
+            None,
+        ),
+        (dict(canTrade=True), dict(enableFutures=False, enableReading=True), False),
+        (
+            dict(canTrade=True),
+            dict(enableFutures=False, enableSpotAndMarginTrading=True),
+            False,
+        ),
+        (dict(canTrade=False), dict(enableFutures=True), False),
+        (dict(canTrade=True), dict(enableSpotAndMarginTrading=True), None),
+        (dict(canTrade=True), dict(enableFutures="true"), None),
+        (dict(canTrade=True), dict(enableFutures=1), None),
+        (dict(canTrade=True), [], None),
+        (dict(canTrade="true"), dict(enableFutures=True), None),
+        (dict(canTrade=None), dict(enableFutures=True), None),
+        ({}, dict(enableFutures=True), None),
+    ],
+)
+def test_binance_account_permissions_need_both_affirmative_grants(
+    account: dict[str, Any], restrictions: Any, expected: bool | None
+) -> None:
+    info = live("binance", dict(account, uid="5"), restrictions).account_info()
+    assert_futures_grant(info, expected)
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        TimeoutError(),
+        Mock(status_code=403, json=lambda: {"enableFutures": True}),
+        Mock(status_code=200, json=lambda: {"code": -2015, "enableFutures": True}),
+        Mock(status_code=200, json=Mock(side_effect=ValueError())),
+    ],
+    ids=["timeout", "http-error", "api-error", "invalid-json"],
+)
+def test_binance_restriction_error_does_not_reuse_last_grant(failure: Any) -> None:
+    session = Mock()
+    account = Mock(
+        status_code=200,
+        json=lambda: dict(canTrade=True, totalMarginBalance="12", availableBalance="7"),
+    )
+    balance = Mock(
+        status_code=200, json=lambda: [dict(asset="USDT", accountAlias="abc")]
+    )
+    session.request.side_effect = [
+        account,
+        Mock(status_code=200, json=lambda: {"enableFutures": True}),
+        balance,
+        account,
+        failure,
+        balance,
+    ]
+    client = p.BinancePrivateClient(
+        "key", "secret", session=session, environ={}, now_seconds=NOW / 1000
+    )
+    assert_futures_grant(client.account_info(), True)
+    info = client.account_info()
+    assert_futures_grant(info, None)
+    assert (info["userId"], info["usdtEquity"], info["available"]) == ("abc", "12", "7")
+    assert [
+        (c.args[0], c.args[1].split("?")[0]) for c in session.request.call_args_list
+    ] == [
+        ("GET", "https://fapi.binance.com/fapi/v2/account"),
+        ("GET", "https://api.binance.com/sapi/v1/account/apiRestrictions"),
+        ("GET", "https://fapi.binance.com/fapi/v2/balance"),
+    ] * 2
+
+
+def test_binance_api_restrictions_use_signed_configurable_sapi_origin() -> None:
+    session = Mock()
+    account = Mock(status_code=200, json=lambda: {"uid": "5", "canTrade": True})
+    restrictions = Mock(status_code=200, json=lambda: {"enableFutures": True})
+    session.request.side_effect = [account, restrictions]
+    client = p.create_live_trading_client(
+        "binance",
+        api_key="key",
+        api_secret="secret",
+        session=session,
+        now_seconds=NOW / 1000,
+        sapi_base_url="https://sapi-test.binance.com/",
+    )
+    assert_futures_grant(client.account_info(), True)
+    fapi_call, sapi_call = session.request.call_args_list
+    assert fapi_call.args[1].startswith("https://fapi.binance.com/fapi/v2/account?")
+    assert sapi_call.args[0] == "GET" and sapi_call.kwargs["data"] is None
+    assert sapi_call.kwargs["allow_redirects"] is False
+    sapi_url = sapi_call.args[1]
+    assert sapi_url.startswith(
+        "https://sapi-test.binance.com/sapi/v1/account/apiRestrictions?"
+    )
+    payload, signature = sapi_url.split("?", 1)[1].split("&signature=")
+    assert (
+        signature == hmac.new(b"secret", payload.encode(), hashlib.sha256).hexdigest()
+    )
+    assert sapi_call.kwargs["headers"]["X-MBX-APIKEY"] == "key"
+    assert payload == f"timestamp={NOW}&recvWindow=5000"
+
+
+@pytest.mark.parametrize("url", ["http://example.org", "https://a@b", "https://a/?x"])
+def test_binance_requires_https_sapi_origin(url: str) -> None:
+    with pytest.raises(ValueError):
+        p.BinancePrivateClient("key", "secret", sapi_base_url=url)
+
+
 WALLET = dict(
     currency="USDT",
     total="500",
@@ -1032,6 +1167,360 @@ def test_gate_documented_id_required_and_checked() -> None:
             live("gate", wallet, detail).account_info()
 
 
+GATE_DETAIL = dict(
+    user_id=217, key=dict(mode=1), tier=2, ip_whitelist=[], copy_trading_role=0
+)
+GATE_WRITE = dict(name="futures", read_only=False)
+GATE_READ = dict(name="futures", read_only=True)
+GATE_SIGNER = "fixturekey12" + "0" * 20
+GATE_OTHER_SIGNER = GATE_SIGNER[:12] + "1" * 20
+GATE_KEY = dict(state=1, mode=1, user_id=217, key=GATE_SIGNER, perms=[GATE_WRITE])
+GATE_MASKED_KEY = dict(GATE_KEY, key=GATE_SIGNER[:12] + "*****")
+
+
+@pytest.mark.parametrize(
+    "signer", [GATE_SIGNER, GATE_OTHER_SIGNER], ids=["first", "second"]
+)
+@pytest.mark.parametrize(
+    "filters",
+    [{}, dict(ip_whitelist=["192.0.2.1"], currency_pairs=[])],
+    ids=["prefix-only", "matching-restrictions"],
+)
+def test_gate_masked_inventory_cannot_identify_either_signer(
+    signer: str, filters: dict[str, Any]
+) -> None:
+    client = p.GatePrivateClient(signer, "fixture", session=Mock(), environ={})
+    detail = dict(GATE_DETAIL, **filters)
+    record = dict(GATE_MASKED_KEY, **filters)
+    request = Mock(side_effect=[WALLET, detail, [record]])
+    setattr(client, "_request", request)
+    assert_futures_grant(client.account_info(), None)
+
+
+@pytest.mark.parametrize(
+    "detail_key,record",
+    [
+        pytest.param(
+            dict(permissions=["futures"], read_only=False, perms=[GATE_READ]),
+            GATE_KEY,
+            id="detail-aliases-disagree",
+        ),
+        pytest.param(
+            dict(key=GATE_OTHER_SIGNER, permissions=["futures"], read_only=False),
+            GATE_KEY,
+            id="detail-names-another-signer",
+        ),
+        pytest.param(
+            dict(perms=[dict(GATE_WRITE, write=False)]),
+            GATE_KEY,
+            id="detail-conflicting-write-flag",
+        ),
+        pytest.param({}, dict(GATE_KEY, read_only=True), id="inventory-read-only"),
+        pytest.param(
+            {},
+            dict(GATE_KEY, perms=[GATE_WRITE, dict(name="spot", read_only=True)]),
+            id="second-grant-read-only",
+        ),
+        pytest.param(
+            {},
+            dict(GATE_KEY, perms=[dict(GATE_WRITE, write=1)]),
+            id="malformed-grant-write-flag",
+        ),
+        pytest.param(
+            dict(perms=[GATE_WRITE, GATE_READ]), GATE_KEY, id="detail-duplicate-futures"
+        ),
+        pytest.param(
+            dict(read_only=True, perms=[GATE_WRITE]), GATE_KEY, id="detail-read-only"
+        ),
+        pytest.param(
+            dict(perms=[GATE_WRITE]),
+            dict(GATE_KEY, perms=[GATE_READ]),
+            id="inventory-denies-detail-grant",
+        ),
+        pytest.param(
+            dict(perms=[GATE_READ]), GATE_KEY, id="detail-denies-inventory-grant"
+        ),
+        pytest.param(dict(futures=dict(write=True)), GATE_MASKED_KEY, id="masked-only"),
+        pytest.param(
+            {}, dict(GATE_KEY, permissions=[GATE_READ]), id="inventory-aliases"
+        ),
+        pytest.param(
+            {}, dict(GATE_KEY, futures=False), id="inventory-futures-disabled"
+        ),
+        pytest.param(
+            {},
+            dict(GATE_KEY, perms=[dict(GATE_WRITE, write=False)]),
+            id="inventory-write-flag",
+        ),
+    ],
+)
+def test_gate_conflicting_permission_evidence_blocks_open(
+    detail_key: dict[str, Any], record: dict[str, Any]
+) -> None:
+    detail = dict(GATE_DETAIL, key=dict(mode=1, **detail_key))
+    client = p.GatePrivateClient(GATE_SIGNER, "fixture", session=Mock(), environ={})
+    setattr(client, "_request", Mock(side_effect=[WALLET, detail, [record]]))
+    info = client.account_info()
+    assert (info["userId"], info["usdtEquity"], info["available"]) == (
+        "217",
+        "500",
+        "500",
+    )
+    assert info["permType"] in {"unknown", "read_only"}
+    assert info["permissions"] in (None, [])
+    assert isolated_margin_capability_error(info)
+
+
+@pytest.mark.parametrize(
+    "records,expected",
+    [
+        ([GATE_KEY], True),
+        ([dict(GATE_KEY, key=GATE_OTHER_SIGNER)], None),
+        ([dict(GATE_KEY, key=GATE_OTHER_SIGNER), GATE_KEY], True),
+        ([dict(GATE_KEY, key="other"), GATE_KEY], True),
+        ([dict(GATE_KEY, perms=[dict(name="spot", read_only=False)])], False),
+        ([dict(GATE_KEY, perms=[dict(name="delivery", read_only=False)])], False),
+        (
+            [
+                dict(GATE_KEY, key="other"),
+                dict(GATE_KEY, perms=[dict(GATE_WRITE, read_only=True)]),
+            ],
+            False,
+        ),
+        ([dict(GATE_KEY, perms=[dict(name="copy", read_only=False)])], False),
+        (
+            [dict(GATE_KEY, perms=[GATE_WRITE, dict(name="copy", read_only=False)])],
+            False,
+        ),
+        ([dict(GATE_KEY, perms=[GATE_WRITE, dict(GATE_WRITE, read_only=True)])], None),
+        ([dict(GATE_KEY, perms=[dict(name="futures")])], None),
+        ([dict(GATE_KEY, perms=[dict(GATE_WRITE, read_only=0)])], None),
+        ([dict(GATE_KEY, perms=[dict(GATE_WRITE, read_only="false")])], None),
+        ([dict(GATE_KEY, perms=[GATE_WRITE, None])], None),
+        ([dict(GATE_KEY, perms=None)], None),
+        ([dict(GATE_KEY, perms=["futures"])], None),
+        ([dict(GATE_KEY, state=2)], None),
+        ([dict(GATE_KEY, state=3)], None),
+        ([dict(GATE_KEY, state=True)], None),
+        ([dict(GATE_KEY, user_id=218)], None),
+        ([dict(GATE_KEY, mode=2)], None),
+        ([dict(GATE_KEY, key=dict(mode=1))], None),
+        ([dict(GATE_KEY, key="other")], None),
+        ([dict(GATE_KEY, key=GATE_SIGNER[:3] + "*****")], None),
+        ([dict(GATE_KEY, key=GATE_SIGNER[:12] + "*")], None),
+        ([GATE_KEY, GATE_KEY], None),
+        ([GATE_MASKED_KEY, GATE_MASKED_KEY], None),
+        ([GATE_KEY, GATE_MASKED_KEY], None),
+        ([GATE_MASKED_KEY, dict(GATE_KEY, state=2)], None),
+        ([GATE_KEY, {}], None),
+        ([], None),
+        (None, None),
+        (dict(key=dict(mode=1), perms=[GATE_WRITE]), None),
+    ],
+)
+def test_gate_grant_requires_futures_write_on_the_calling_key(
+    records: Any, expected: bool | None
+) -> None:
+    client = p.GatePrivateClient(GATE_SIGNER, "fixture", session=Mock(), environ={})
+    request = Mock(side_effect=[WALLET, GATE_DETAIL, records])
+    setattr(client, "_request", request)
+    assert_futures_grant(client.account_info(), expected)
+    assert request.call_args.args == ("GET", "/account/main_keys")
+
+
+@pytest.mark.parametrize(
+    "detail,expected",
+    [
+        (
+            dict(
+                GATE_DETAIL, key=dict(mode=1, permissions=["futures"], read_only=False)
+            ),
+            None,
+        ),
+        (dict(GATE_DETAIL, copy_trading_role=1), False),
+        (dict(GATE_DETAIL, copy_trading_role=2), False),
+        (dict(GATE_DETAIL, copy_trading_role=3), False),
+        (dict(GATE_DETAIL, read_only=True), None),
+        (dict(GATE_DETAIL, write=False), None),
+        (dict(GATE_DETAIL, permissions=["spot"]), None),
+        (dict(GATE_DETAIL, perms=[GATE_READ]), None),
+        (dict(GATE_DETAIL, futures=dict(read_only=True)), None),
+        (dict(GATE_DETAIL, key=dict(mode=1, futures=dict(write=True))), None),
+        (dict(GATE_DETAIL, key=dict(mode=1, perms=[GATE_WRITE])), None),
+        (dict(GATE_DETAIL, key=dict(mode=1, read_only=True)), None),
+        (dict(GATE_DETAIL, key=dict(mode=2)), None),
+        (dict(GATE_DETAIL, key=None), None),
+    ],
+)
+@pytest.mark.parametrize(
+    "wallet",
+    [WALLET, dict(WALLET, permissions=["futures"], read_only=False)],
+    ids=["plain-wallet", "wallet-claims-write"],
+)
+def test_gate_detail_and_wallet_permission_evidence(
+    wallet: dict[str, Any], detail: dict[str, Any], expected: bool | None
+) -> None:
+    client = p.GatePrivateClient(GATE_SIGNER, "fixture", session=Mock(), environ={})
+    setattr(client, "_request", Mock(side_effect=[wallet, detail, [GATE_KEY]]))
+    assert_futures_grant(client.account_info(), expected)
+
+
+@pytest.mark.parametrize(
+    "field,value",
+    [
+        ("read_only", True),
+        ("permissions", ["spot"]),
+        ("perms", [GATE_READ]),
+        ("write", False),
+        ("futures", dict(read_only=True)),
+        ("copy_trading_role", 1),
+        ("copy_trading_role", False),
+    ],
+)
+def test_gate_wallet_permission_conflict_blocks_open(field: str, value: Any) -> None:
+    wallet = {**WALLET, field: value}
+    client = p.GatePrivateClient(GATE_SIGNER, "fixture", session=Mock(), environ={})
+    setattr(client, "_request", Mock(side_effect=[wallet, GATE_DETAIL, [GATE_KEY]]))
+    assert_futures_grant(client.account_info(), None)
+
+
+@pytest.mark.parametrize(
+    "role,expected",
+    [(1, None), (False, None), (0.0, None), ("0", None), (None, None), (0, True)],
+)
+def test_gate_matching_key_requires_strict_zero_copy_trading_role(
+    role: Any, expected: bool | None
+) -> None:
+    record = dict(GATE_KEY, copy_trading_role=role)
+    client = p.GatePrivateClient(GATE_SIGNER, "fixture", session=Mock(), environ={})
+    setattr(client, "_request", Mock(side_effect=[WALLET, GATE_DETAIL, [record]]))
+    assert_futures_grant(client.account_info(), expected)
+
+
+def test_gate_unified_mode_cannot_authorize_isolated_open() -> None:
+    client = p.GatePrivateClient(GATE_SIGNER, "fixture", session=Mock(), environ={})
+    detail = dict(GATE_DETAIL, key=dict(mode=2))
+    record = dict(GATE_KEY, mode=2)
+    setattr(
+        client,
+        "_request",
+        Mock(side_effect=[dict(WALLET, margin_mode=1), detail, [record]]),
+    )
+    info = client.account_info()
+    assert_futures_grant(info, None)
+    assert info["isolatedMarginSupported"] is False
+
+
+@pytest.mark.parametrize(
+    "changes,expected",
+    [
+        ({}, True),
+        (dict(perms=[GATE_READ]), False),
+        (dict(perms=[dict(name="spot", read_only=False)]), False),
+        (dict(key="z" * 12 + "*****"), None),
+        (dict(ip_whitelist=[]), None),
+        (dict(currency_pairs=["ETH_USDT"]), None),
+        (dict(user_id=999), None),
+        (dict(mode=2), None),
+        (dict(state=2), None),
+    ],
+)
+def test_gate_main_key_inventory_matches_signer_restrictions(
+    changes: dict[str, Any], expected: bool | None
+) -> None:
+    # Both fields are supplied by the signed /account/detail and by main_keys.
+    filters = dict(ip_whitelist=["192.0.2.1"], currency_pairs=[])
+    detail = dict(GATE_DETAIL, **filters)
+    row = dict(GATE_KEY, **filters, name="fixture", created_at=1753030929)
+    row.update(changes)
+    client = p.GatePrivateClient(GATE_SIGNER, "fixture", session=Mock(), environ={})
+    other = dict(row, key="b" * 12 + "*****", perms=[GATE_READ])
+    setattr(client, "_request", Mock(side_effect=[WALLET, detail, [other, row]]))
+    assert_futures_grant(client.account_info(), expected)
+
+
+def test_gate_duplicate_masked_keys_fail_closed_even_with_matching_restrictions() -> (
+    None
+):
+    filters = dict(ip_whitelist=["192.0.2.1"], currency_pairs=[])
+    detail = dict(GATE_DETAIL, **filters)
+    row = dict(GATE_MASKED_KEY, **filters)
+    client = p.GatePrivateClient(GATE_SIGNER, "fixture", session=Mock(), environ={})
+    setattr(
+        client,
+        "_request",
+        Mock(side_effect=[WALLET, detail, [row, dict(row, perms=[GATE_READ])]]),
+    )
+    assert_futures_grant(client.account_info(), None)
+
+
+def test_gate_main_keys_signed_lookup_does_not_cache_or_export_grants() -> None:
+    session = Mock()
+    session.request.side_effect = [
+        Mock(status_code=200, json=Mock(return_value=response))
+        for response in (WALLET, GATE_DETAIL, [GATE_KEY], WALLET, GATE_DETAIL)
+    ] + [Mock(status_code=403, json=lambda: {"label": "FORBIDDEN"})]
+    client = p.GatePrivateClient(
+        GATE_SIGNER, "fixture", session=session, now_seconds=NOW / 1000, environ={}
+    )
+    info = client.account_info()
+    assert_futures_grant(info, True)
+    assert "fixturekey12" not in repr(info)
+    denied = client.account_info()
+    assert_futures_grant(denied, None)
+    assert denied["userId"] == "217" and denied["usdtEquity"] == "500"
+    paths = ["/futures/usdt/accounts", "/account/detail", "/account/main_keys"]
+    assert [call.args for call in session.request.call_args_list] == [
+        ("GET", "https://api.gateio.ws/api/v4" + path) for path in paths * 2
+    ]
+    headers = session.request.call_args.kwargs["headers"]
+    digest = hashlib.sha512(b"").hexdigest()
+    payload = f"GET\n/api/v4/account/main_keys\n\n{digest}\n{NOW // 1000}"
+    assert headers["KEY"] == GATE_SIGNER
+    assert (
+        headers["SIGN"] == hmac.new(b"fixture", payload.encode(), "sha512").hexdigest()
+    )
+
+
+@pytest.mark.parametrize(
+    "inventory,expected",
+    [
+        ([GATE_KEY], True),
+        (
+            [
+                dict(GATE_KEY, key="z" * 12 + "*****"),
+                dict(GATE_KEY, perms=[dict(GATE_WRITE, read_only=True)]),
+            ],
+            False,
+        ),
+        ([dict(GATE_KEY, perms=[dict(GATE_WRITE, read_only=True)])], False),
+        ([dict(GATE_KEY, perms=[dict(name="spot", read_only=False)])], False),
+        ([dict(GATE_KEY, user_id=218)], None),
+        ([dict(GATE_KEY, state=2)], None),
+        ([dict(GATE_KEY, key="otherkey1234*****")], None),
+        ([dict(GATE_KEY, key=GATE_SIGNER[:4] + "*****")], None),
+        ([dict(GATE_KEY, key=dict(mode=1))], None),
+        ([dict(GATE_KEY, perms=[dict(name="futures")])], None),
+        ([GATE_KEY, dict(GATE_KEY, perms=[])], None),
+        ([GATE_MASKED_KEY, dict(GATE_KEY, perms=[])], None),
+        ([GATE_KEY, {}], None),
+        ([], None),
+    ],
+)
+def test_gate_main_keys_requires_unique_active_signer(
+    inventory: list[dict[str, Any]], expected: bool | None
+) -> None:
+    session = Mock()
+    session.request.side_effect = [
+        Mock(status_code=200, json=Mock(return_value=body))
+        for body in (WALLET, GATE_DETAIL, inventory)
+    ]
+    client = p.GatePrivateClient(
+        GATE_SIGNER, "fixture", session=session, now_seconds=NOW / 1000, environ={}
+    )
+    assert_futures_grant(client.account_info(), expected)
+
+
 def test_gate_order_value_min_enforces_minimum_notional() -> None:
     raw = dict(GATE, order_value_min=5)
     c = live("gate", contracts={S: raw})
@@ -1044,7 +1533,7 @@ def test_gate_order_value_min_enforces_minimum_notional() -> None:
 @pytest.mark.parametrize(
     "venue,responses",
     [
-        ("binance", [dict(uid="5", canTrade=True)]),
+        ("binance", [dict(uid="5", canTrade=True), {}]),
         ("gate", [WALLET, {"user_id": 5}]),
         ("okx", [[dict(uid="5", acctLv="2")]]),
         ("bitget", [dict(permissions=["spot_trade"], permType="read_and_write")]),
@@ -1059,6 +1548,141 @@ def test_account_capability_does_not_prove_key_grant(
         info.get("permissions") or []
     )
     assert isolated_margin_capability_error(info)
+
+
+@pytest.mark.parametrize(
+    "permissions,access,expected",
+    [
+        (["uta_trade"], "read_and_write", True),
+        (["futures_order", "futures_position"], "read_and_write", True),
+        (["uta_trade"], "read_only", False),
+        (["spot_trade"], "read_and_write", False),
+        (["futures_order"], "read_and_write", False),
+        (["uta_trade", "copy_futures_order"], "read_and_write", False),
+        (["uta_trade", "copy_futures_position"], "read_and_write", False),
+        (["uta_trade", None], "read_and_write", None),
+        (["uta_trade"], None, None),
+        (["uta_trade"], "unknown", None),
+        ("uta_trade", "read_and_write", None),
+        (None, "read_and_write", None),
+        ([], "read_and_write", None),
+    ],
+)
+def test_bitget_futures_key_permissions(
+    permissions: Any, access: str | None, expected: bool | None
+) -> None:
+    key: dict[str, Any] = dict(userId="5", permType=access)
+    if permissions is not None:
+        key["permissions"] = permissions
+    client = live("bitget", key)
+    info = client.account_info()
+    assert info["permissionsKnown"] is (expected is not None)
+    assert (info["permType"] == "read_and_write") is (expected is True)
+    assert (isolated_margin_capability_error(info) is None) is (expected is True)
+    client._request.assert_called_once_with("GET", "/api/v3/account/info")
+
+
+@pytest.mark.parametrize(
+    "key,expected",
+    [
+        (dict(readOnly=0, permissions={"ContractTrade": ["Order", "Position"]}), True),
+        (dict(readOnly=0, permissions={"Derivatives": ["DerivativesTrade"]}), True),
+        (dict(readOnly=1, permissions={"ContractTrade": ["Order", "Position"]}), False),
+        (dict(readOnly=0, permissions={"Spot": ["SpotTrade"]}), False),
+        (dict(readOnly=0, permissions={"ContractTrade": ["Order"]}), False),
+        (
+            dict(
+                readOnly=0,
+                permissions={
+                    "Derivatives": ["DerivativesTrade"],
+                    "ContractTrade": [],
+                    "CopyTrading": [],
+                },
+            ),
+            True,
+        ),
+        (dict(readOnly=0, permissions={"CopyTrading": ["CopyTradingTrade"]}), False),
+        (
+            dict(
+                readOnly=0,
+                permissions={
+                    "CopyTrading": ["CopyTradingTrade"],
+                    "ContractTrade": ["Order", "Position"],
+                },
+            ),
+            False,
+        ),
+        (
+            dict(readOnly=0, permissions={"ContractTrade": ["Order", "Position", {}]}),
+            None,
+        ),
+        (dict(readOnly=0, permissions={"Derivatives": "DerivativesTrade"}), None),
+        (
+            dict(
+                readOnly=0,
+                permissions={
+                    "ContractTrade": ["Order", "Position"],
+                    "Derivatives": None,
+                },
+            ),
+            None,
+        ),
+        (
+            dict(
+                readOnly=0,
+                permissions={
+                    "ContractTrade": ["Order", "Position"],
+                    "CopyTrading": False,
+                },
+            ),
+            None,
+        ),
+        (dict(readOnly=False, permissions={"Derivatives": ["DerivativesTrade"]}), None),
+        (dict(readOnly="0", permissions={"Derivatives": ["DerivativesTrade"]}), None),
+        (dict(permissions={"Derivatives": ["DerivativesTrade"]}), None),
+        (dict(readOnly=0), None),
+    ],
+)
+def test_bybit_futures_key_permissions(
+    key: dict[str, Any], expected: bool | None
+) -> None:
+    info = live(
+        "bybit",
+        dict(marginMode="ISOLATED_MARGIN", unifiedMarginStatus=5),
+        dict(key, userID=5),
+    ).account_info()
+    assert_futures_grant(info, expected)
+
+
+@pytest.mark.parametrize(
+    "config,expected",
+    [
+        (
+            dict(acctLv="2", posMode="net_mode", perm="read_only,trade", roleType="0"),
+            True,
+        ),
+        (dict(acctLv="3", posMode="long_short_mode", perm="trade"), True),
+        (dict(acctLv="2", posMode="net_mode", perm="read_only"), False),
+        (dict(acctLv="1", posMode="net_mode", perm="read_only,trade"), False),
+        (dict(acctLv="4", posMode="net_mode", perm="read_only,trade"), False),
+        (dict(acctLv="2", posMode="net_mode", perm="trade", roleType="1"), False),
+        (dict(acctLv="2", posMode="net_mode", perm="trade", roleType="2"), False),
+        (dict(acctLv="2", posMode="net_mode", perm="copy_trade"), False),
+        (dict(acctLv="2", posMode="net_mode", perm=""), None),
+        (dict(acctLv="2", posMode="net_mode", perm=["trade"]), None),
+        (dict(acctLv="2", posMode="net_mode"), None),
+        (dict(acctLv="2", posMode="unknown", perm="trade"), None),
+        (dict(acctLv="2", posMode=[], perm="trade"), None),
+        (dict(acctLv="2", perm="trade"), None),
+        (dict(posMode="net_mode", perm="trade"), None),
+        (dict(acctLv="2"), None),
+    ],
+)
+def test_okx_futures_key_permissions(
+    config: dict[str, Any], expected: bool | None
+) -> None:
+    info = live("okx", [dict(config, uid="5")]).account_info()
+    assert_futures_grant(info, expected)
 
 
 @pytest.mark.parametrize(

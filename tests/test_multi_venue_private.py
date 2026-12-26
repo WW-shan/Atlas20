@@ -145,7 +145,9 @@ class _Wire:
         assert (
             split.hostname
             == {
-                "binance": "fapi.binance.com",
+                "binance": "api.binance.com"
+                if split.path == "/sapi/v1/account/apiRestrictions"
+                else "fapi.binance.com",
                 "gate": "api.gateio.ws",
                 "bybit": "api.bybit.com",
                 "okx": "www.okx.com",
@@ -536,19 +538,34 @@ class _Exchange:
             return {
                 "accountAlias": "abc",
                 "canTrade": True,
+                "multiAssetsMargin": False,
                 "totalMarginBalance": str(wallet),
                 "totalWalletBalance": str(wallet),
                 "availableBalance": available,
             }
+        if path == "/sapi/v1/account/apiRestrictions":
+            return {"enableReading": True, "enableFutures": True}
         if path == "/fapi/v2/balance":
             return [
                 {"asset": "USDT", "balance": str(wallet), "availableBalance": available}
             ]
-        if path.endswith("/account/detail"):
-            return {"user_id": 123}
+        if path == "/api/v4/account/detail":
+            return {"user_id": 123, "key": {"mode": 1}, "copy_trading_role": 0}
+        if path == "/api/v4/account/main_keys":
+            return [
+                {
+                    "user_id": 123,
+                    "key": "key",
+                    "mode": 1,
+                    "state": 1,
+                    "perms": [{"name": "futures", "read_only": False}],
+                }
+            ]
         if path.endswith("/accounts"):
             return {
-                "user": 123,
+                "currency": "USDT",
+                "position_mode": "single",
+                "margin_mode": 0,
                 "total": str(wallet),
                 "available": available,
                 "in_dual_mode": False,
@@ -570,7 +587,7 @@ class _Exchange:
                 ]
             }
         if path == "/v5/account/info":
-            return {"marginMode": "ISOLATED_MARGIN"}
+            return {"marginMode": "ISOLATED_MARGIN", "unifiedMarginStatus": 5}
         if path.endswith("/query-api"):
             return {
                 "userID": 123,
@@ -944,24 +961,6 @@ def test_live_executor_full_isolated_rebalance_and_cash_exit(
 ) -> None:
     exchange = _Exchange(venue, maker=maker)
     client = exchange.wire.client()
-    if venue in {"gate", "binance"}:
-        # These account endpoints cannot attest the key's grants. Exercise
-        # the executor with a separate positive test grant after checking that.
-        read_account = client.account_info
-
-        def verified_account() -> Row:
-            info = read_account()
-            assert not info["permissionsKnown"] and isolated_margin_capability_error(
-                info
-            )
-            return dict(
-                info,
-                permissions=["futures"],
-                permissionsKnown=True,
-                permType="read_and_write",
-            )
-
-        setattr(client, "account_info", verified_account)
     _rebalance(client, paper=False, maker=maker)
     assert len(exchange.orders) == 2 and exchange.qty == 0
 
@@ -2639,7 +2638,7 @@ def test_bybit_actual_key_grants(grants: Row, ok: bool) -> None:
         {"readOnly": 0, "permissions": grants},
     )
     account = client.account_info()
-    assert ("futures" in account["permissions"]) is ok
+    assert ("futures" in (account["permissions"] or [])) is ok
     assert (account["permType"] == "read_and_write") is ok
 
 
