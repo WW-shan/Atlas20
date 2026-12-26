@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 
@@ -17,6 +18,7 @@ from atlas20.derivatives.account import (
     isolated_margin_capability_error,
 )
 from atlas20.derivatives.bitget import BitgetAPIError, BitgetClient
+from atlas20.derivatives.data_audit import GateSafeAuditCache, audit_derivatives_data
 from atlas20.derivatives.mapping import LiveSymbolMap, build_symbol_map
 
 
@@ -45,9 +47,55 @@ def test_non_ascii_tickers_never_bind_to_an_ascii_contract(
     raw = _bitget_row(base)
     meta = public.BitgetVenuePublicClient()._metadata(raw)
     panel = pd.DataFrame([{"coin_id": "other", "symbol": ticker}])
-    assert build_symbol_map(panel, [raw]).iloc[0].bitget_symbol == ""
+    row = build_symbol_map(panel, [raw]).iloc[0]
+    assert row.bitget_symbol == ""
+    assert row.panel_symbol == ticker.strip()
     for assets in (panel, [ticker], {"other": {"ticker": ticker}}):
         assert public.build_venue_symbol_map("bitget", [meta], assets) == ({}, {})
+
+
+def test_unmapped_unicode_panel_symbol_passes_data_audit(tmp_path: Path) -> None:
+    panel = pd.DataFrame(
+        [
+            {
+                "date": "2026-12-25",
+                "coin_id": "bianrensheng",
+                "symbol": "币安人生",
+                "price": 0.5453355116,
+                "volume_usd": 1_000_000,
+                "market_cap": 100_000_000,
+            }
+        ]
+    )
+    contracts = [_bitget_row("BIANRENSHENG")]
+    mapping = build_symbol_map(panel, contracts)
+    panel_path = tmp_path / "panel_daily.csv"
+    panel.to_csv(panel_path, index=False)
+    mapping.to_csv(tmp_path / "symbol_map.csv", index=False)
+    (tmp_path / "contracts.json").write_text(json.dumps(contracts), encoding="utf-8")
+    (tmp_path / "funding_manifest.json").write_text("{}", encoding="utf-8")
+
+    report = audit_derivatives_data(
+        tmp_path,
+        panel_path,
+        now=pd.Timestamp("2026-12-26T00:30:00Z"),
+        min_panel_assets=1,
+        cache=GateSafeAuditCache(),
+    )
+    checks = {check["name"]: check["passed"] for check in report.checks}
+    assert checks["symbol_map.latest_panel_symbols"], report.hard_failures
+    assert report.passed, report.hard_failures
+    row = mapping.set_index("coin_id").loc["bianrensheng"]
+    assert row.panel_symbol == "币安人生"
+    assert row.bitget_symbol == ""
+    assert row.contract_status == "missing"
+
+
+def test_non_ascii_ticker_cannot_use_bitway_id_only_alias() -> None:
+    panel = pd.DataFrame([{"coin_id": "bitway", "symbol": " ВTW "}])
+    row = build_symbol_map(panel, [_bitget_row("BTW")]).iloc[0]
+    assert row.bitget_symbol == ""
+    assert row.panel_symbol == "ВTW"  # Cyrillic В
 
 
 def test_unicode_native_ids_are_rejected_before_live_lookup() -> None:

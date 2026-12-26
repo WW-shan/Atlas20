@@ -392,7 +392,6 @@ def _panel_symbols(panel: pd.DataFrame) -> pd.DataFrame:
         str(value).strip() if _normalise_base(value) else ""
         for value in frame["coin_id"]
     ]
-    frame["symbol"] = [_normalise_base(value) for value in frame["symbol"]]
     frame = frame[frame["coin_id"].ne("")]
     # Keep the most recent symbol for a rebranded coin id.  Do not trust CSV
     # row order: a shuffled or concatenated panel must still select the
@@ -441,12 +440,18 @@ def build_symbol_map(
     rows: list[dict[str, Any]] = []
     for record in _panel_symbols(panel).to_dict("records"):
         coin_id = str(record["coin_id"])
-        panel_symbol = _normalise_base(record["symbol"])
+        raw_symbol = record["symbol"]
+        # Keep Unicode for the panel audit. Check before stripping, since even
+        # non-ASCII whitespace must disqualify direct and alias matches.
+        ascii_ticker = str(raw_symbol).isascii()
+        panel_symbol = (
+            _normalise_base(raw_symbol) if ascii_ticker else str(raw_symbol).strip()
+        )
         panel_name = str(record.get("name") or "")
         # Bitway has a verified ID-only Bitget mapping. Other panel rows need a ticker.
         candidates = (
             asset_candidates(coin_id, panel_symbol, alias_first=False)
-            if panel_symbol or coin_id == "bitway"
+            if ascii_ticker and (panel_symbol or coin_id == "bitway")
             else []
         )
         chosen: dict[str, Any] | None = None
